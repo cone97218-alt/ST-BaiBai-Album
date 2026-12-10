@@ -536,7 +536,7 @@ onBeforeUnmount(() => {
 
             <div class="bba-voice-options">
               <label class="bba-voice-field">
-                <span>随机种子</span>
+                <span>变化种子</span>
                 <input v-model.number="seed" type="number" min="0" step="1" />
                 <button type="button" class="bba-voice-mini" @click="seed = randomSeed()">换一个</button>
               </label>
@@ -556,7 +556,7 @@ onBeforeUnmount(() => {
             </div>
 
             <p class="bba-voice-seed-hint">
-              种子只决定「随机挑哪组场景和人物关系」。同一个种子会得到相近的结果，换一个就换一套；它不会写进角色卡，也不影响聊天。
+              种子只影响模板留白处的随机发挥。角色、历史和要求越具体，它影响越小；换一个只换随机细节，不会改角色设定或聊天记录。
             </p>
 
             <div class="bba-voice-auto">

@@ -36,20 +36,20 @@ const MARKER_LABEL: Record<string, string> = {
   charCard: '角色卡',
   persona: '用户描述',
   worldInfo: '世界书',
-  history: '历史上下文',
-  library: '角色外貌库',
-  target: '目标正文（本次需求）',
-  request: '本次需求（旧）',
+  library: '历史上下文',
+  history: '最近正文',
+  target: '本级要求',
+  request: '本级要求（旧）',
 };
 
 const MARKER_HINT: Record<string, string> = {
-  charCard: '动态注入当前聊天激活的角色卡设定（如有）。',
+  charCard: '动态注入当前聊天激活的角色卡设定（描述 / 性格 / 情景）。',
   persona: '动态注入用户人设与主角描述（如有）。',
   worldInfo: '动态扫描最近楼层激活的世界书条目。',
-  history: '动态携带清洗后的最近剧情，作为「之前发生过什么」的上下文。',
-  library: '动态注入柏宝书角色记忆与固定外貌库。',
-  target: '动态插入你在新建页输入的临时要求和随机种子；不是最近剧情，也不是固定文本。',
-  request: '旧版名字，等同「目标正文（本次需求）」。',
+  library: '柏宝书的压缩历史摘要（正常记忆注入同一套节点）；不是最近楼层原文。',
+  history: '最近 N 楼的正文原文，含当前最新一条；只作剧情衔接和语感参考。',
+  target: '动态插入你在新建页输入的本级要求 + 随机种子；不是最近正文，也不是固定文本。',
+  request: '旧版名字，等同「本级要求」。',
 };
 
 const presetOptions = computed(() =>
