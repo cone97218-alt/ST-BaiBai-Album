@@ -168,7 +168,15 @@ onBeforeUnmount(() => {
       </button>
 
       <Transition name="bba-page" mode="out-in">
-        <img v-if="src" :key="src" class="bba-reader-page" :src="src" :alt="`${title} ${chapterTitle} 第 ${index + 1} 页`" decoding="async" />
+        <img
+          v-if="src"
+          :key="src"
+          class="bba-reader-page"
+          :src="src"
+          :alt="`${title} ${chapterTitle} 第 ${index + 1} 页`"
+          decoding="async"
+          draggable="false"
+        />
       </Transition>
 
       <button

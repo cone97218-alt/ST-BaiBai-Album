@@ -295,6 +295,11 @@ export async function generateScrollChapter(
     showToast('这本画卷还没选预设', 'warning');
     return null;
   }
+  const chatId = currentChatId();
+  if (work.chatId && work.chatId !== 'local' && chatId && work.chatId !== chatId) {
+    showToast('这本画卷属于另一个聊天档，先切回那个聊天再画', 'warning');
+    return null;
+  }
 
   controller = new AbortController();
   scrollGen.running = true;
