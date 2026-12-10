@@ -1,0 +1,49 @@
+<script setup lang="ts">
+withDefaults(defineProps<{ name: string; size?: number }>(), { size: 18 });
+
+const icons: Record<string, string[]> = {
+  close: ['M6 6l12 12', 'M18 6L6 18'],
+  search: ['M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16Z', 'M21 21l-4.3-4.3'],
+  heart: ['M20.8 8.6c0 4.4-8.8 10.4-8.8 10.4S3.2 13 3.2 8.6a4.8 4.8 0 0 1 8.8-2.7 4.8 4.8 0 0 1 8.8 2.7Z'],
+  download: ['M12 3v12', 'M7 11l5 5 5-5', 'M4 20h16'],
+  copy: ['M9 9h10v10H9z', 'M5 15V5h10'],
+  trash: ['M4 7h16', 'M9 7V4h6v3', 'M6 7l1 13h10l1-13', 'M10 11v6', 'M14 11v6'],
+  settings: ['M4 7h10', 'M18 7h2', 'M4 17h2', 'M10 17h10', 'M14 7a2.5 2.5 0 1 0 0 .01', 'M6 17a2.5 2.5 0 1 0 0 .01'],
+  refresh: ['M20 12a8 8 0 1 1-2.3-5.6', 'M20 4v5h-5'],
+  grid: ['M4 4h6v6H4z', 'M14 4h6v6h-6z', 'M4 14h6v6H4z', 'M14 14h6v6h-6z'],
+  masonry: ['M4 4h6v9H4z', 'M14 4h6v5h-6z', 'M4 17h6v3H4z', 'M14 13h6v7h-6z'],
+  image: ['M4 5h16v14H4z', 'M8.5 11a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z', 'M4 16l5-4 4 3 3-2 4 4'],
+  sparkles: ['M12 3l1.6 4.8L18 9.4l-4.4 1.6L12 16l-1.6-5L6 9.4l4.4-1.6L12 3Z', 'M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z'],
+  chevronLeft: ['M15 6l-6 6 6 6'],
+  chevronRight: ['M9 6l6 6-6 6'],
+  chevronDown: ['M6 9l6 6 6-6'],
+  chevronUp: ['M6 15l6-6 6 6'],
+  info: ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z', 'M12 11v6', 'M12 8h.01'],
+  check: ['M5 12l5 5L20 7'],
+  more: ['M6 12h.01', 'M12 12h.01', 'M18 12h.01'],
+  jump: ['M14 4h6v6', 'M20 4l-9 9', 'M19 14v5H5V5h5'],
+  user: ['M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z', 'M4.5 20a7.5 7.5 0 0 1 15 0'],
+  clock: ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z', 'M12 7v5l3 2'],
+  wand: ['M4 20L15 9', 'M14 4l1 3 3 1-3 1-1 3-1-3-3-1 3-1 1-3Z'],
+  play: ['M8 5l11 7-11 7V5Z'],
+};
+
+const paths = (name: string): string[] => icons[name] || icons.image;
+</script>
+
+<template>
+  <svg
+    class="bba-icon"
+    :width="size"
+    :height="size"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.7"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+  >
+    <path v-for="(d, i) in paths(name)" :key="i" :d="d" />
+  </svg>
+</template>

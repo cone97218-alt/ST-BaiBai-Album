@@ -1,0 +1,17 @@
+node_modules/
+dist/style.css
+public/mock/
+.venv/
+*.log
+.dev.log
+.build.log
+.typecheck.log
+.DS_Store
+Thumbs.db
+.tools/
+
+# 只保留 README 用到的三张，其余本地截图不入库
+shots/*
+!shots/desktop.png
+!shots/lightbox.png
+!shots/mobile.png

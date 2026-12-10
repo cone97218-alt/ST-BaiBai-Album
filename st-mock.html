@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>柏宝绘相册 · ST 集成自测</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23ff9d7a'/%3E%3C/svg%3E"
+    />
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #14151a;
+        color: #ddd;
+        font-family: sans-serif;
+      }
+      #fake-chat {
+        padding: 20px;
+        font-size: 13px;
+        color: #666;
+      }
+      #extensionsMenu {
+        position: fixed;
+        left: 16px;
+        bottom: 16px;
+        display: flex;
+        gap: 8px;
+        padding: 8px;
+        border-radius: 12px;
+        background: #23242b;
+      }
+      #extensionsMenu .menu_button {
+        padding: 6px 10px;
+        border-radius: 8px;
+        background: #2f313a;
+        color: #ddd;
+        cursor: pointer;
+      }
+      #result {
+        position: fixed;
+        right: 14px;
+        bottom: 14px;
+        z-index: 200000;
+        max-width: 46vw;
+        padding: 10px 14px;
+        border-radius: 10px;
+        background: #000c;
+        color: #9f9;
+        font: 12px/1.6 monospace;
+        white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="fake-chat">酒馆聊天占位</div>
+    <div id="extensionsMenu"></div>
+    <div id="result">loading…</div>
+    <script type="module" src="/dev/st-mock.ts"></script>
+  </body>
+</html>

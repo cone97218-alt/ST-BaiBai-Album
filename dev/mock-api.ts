@@ -1,0 +1,72 @@
+/** 假酒馆数据 + /api/images 服务，供 st-mock 与 iframe 集成测试共用。 */
+
+export const FOLDERS: Record<string, string[]> = {
+  柏宝绘_公路求生: ['01.jpg', '02.jpg', '03.jpg', '04.jpg', '05.jpg', '06.jpg'],
+  柏宝绘_城堡: ['07.jpg', '08.jpg'],
+  柏宝绘_银河_伊尔泽·黑曜: ['09.jpg'],
+  柏宝绘_明明明月: ['10.jpg'],
+};
+
+export const PROMPT =
+  '<bbi_image>masterpiece, watercolor, empty van interior at dusk, metal cot, white sheets, toolbox, soft light<nl>黄昏里空荡的房车车厢，金属床架与白色床单，工具箱靠在门边。</nl><size>landscape</size></bbi_image>';
+
+export const NOW = Date.now();
+
+export function buildChat(): any[] {
+  return Object.entries(FOLDERS).flatMap(([folder, list], fi) =>
+    list.map((file, i) => {
+      const character = folder.replace('柏宝绘_', '');
+      return {
+        name: character,
+        is_user: false,
+        message: `第 ${i + 1} 条消息`,
+        message_id: fi * 10 + i,
+        extra: {
+          bbiImage: {
+            '0': {
+              [character]: [
+                {
+                  generationId: `g-${fi}-${i}`,
+                  path: `/user/images/${folder}/${file}`,
+                  prompt: PROMPT,
+                  seed: 1000 + i,
+                  status: 'ready',
+                  createdAt: NOW - i * 86400000,
+                  slotSeq: 0,
+                  meta: {
+                    backend: 'nai',
+                    model: 'nai-diffusion-4-5-full',
+                    width: 1216,
+                    height: 832,
+                    params: { steps: 28 },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      };
+    }),
+  );
+}
+
+export function installFetch(target: Window): void {
+  const originalFetch = target.fetch.bind(target);
+  target.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const path = url.replace(location.origin, '');
+
+    const json = (data: unknown): Response =>
+      new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
+
+    if (path === '/api/images/folders') return json(Object.keys(FOLDERS));
+    if (path === '/api/images/list') {
+      const body = JSON.parse(String(init?.body || '{}'));
+      return json(FOLDERS[body.folder] || []);
+    }
+    if (path.startsWith('/user/files/')) {
+      return json({ v: 2, character: '公路求生', prompt: PROMPT, seed: 42, createdAt: NOW - 3600000 });
+    }
+    return originalFetch(input as any, init);
+  };
+}

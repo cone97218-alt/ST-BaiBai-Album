@@ -1,0 +1,40 @@
+/** 解析柏宝绘的 `<bbi_image>…</bbi_image>` 提示词壳，拆成可读的正文与中文描述。 */
+
+export interface ParsedPrompt {
+  /** 英文/自然语言主体，已去掉控制标签 */
+  main: string;
+  /** `<nl>` 里的中文补充设定 */
+  nl: string;
+  /** `<size>` 画幅方向 */
+  size: string;
+  /** 用于复制/重生成的纯提示词 */
+  plain: string;
+}
+
+const TAG_RE = /<(bbi_image|\/bbi_image|nl|\/nl|size|\/size)>/gi;
+
+export function parsePrompt(raw: string | null | undefined): ParsedPrompt {
+  const text = String(raw ?? '').trim();
+  if (!text) return { main: '', nl: '', size: '', plain: '' };
+
+  const nl = /<nl>([\s\S]*?)<\/nl>/i.exec(text)?.[1]?.trim() ?? '';
+  const size = /<size>([\s\S]*?)<\/size>/i.exec(text)?.[1]?.trim() ?? '';
+  let main = text
+    .replace(/<bbi_image>/gi, '')
+    .replace(/<\/bbi_image>/gi, '')
+    .replace(/<nl>[\s\S]*?<\/nl>/gi, '')
+    .replace(/<size>[\s\S]*?<\/size>/gi, '')
+    .replace(TAG_RE, '')
+    .replace(/\r\n/g, '\n')
+    .trim();
+
+  // 老数据可能整段都是自然语言，没有壳；此时 main 就是原文。
+  main = main.replace(/\n{3,}/g, '\n\n').trim();
+  const plain = [main, nl].filter(Boolean).join('\n');
+  return { main, nl, size, plain };
+}
+
+/** 复制到剪贴板时给出更克制的文本（主体 + 中文设定）。 */
+export function promptForCopy(raw: string | null | undefined): string {
+  return parsePrompt(raw).plain;
+}

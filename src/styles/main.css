@@ -1,0 +1,75 @@
+/* 全局：变量、字体、宿主页面联动、公共动画。组件样式在各 SFC 里。 */
+
+.bba-root {
+  --bba-font:
+    'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
+    'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+  --bba-serif: 'Iowan Old Style', 'Palatino Linotype', 'Songti SC', 'Noto Serif SC', 'STSong', serif;
+  --bba-text: #f4f2ef;
+  --bba-dim: rgba(244, 242, 239, 0.5);
+  --bba-line: rgba(255, 255, 255, 0.08);
+  --bba-panel-bg: rgba(19, 19, 25, 0.88);
+  --bba-accent: #ff9d7a;
+  --bba-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+.bba-root,
+.bba-root * {
+  box-sizing: border-box;
+}
+
+.bba-root button,
+.bba-root input {
+  font-family: inherit;
+}
+
+.bba-root button:focus-visible,
+.bba-root input:focus-visible,
+.bba-root [tabindex]:focus-visible {
+  outline: 2px solid rgba(255, 157, 122, 0.7);
+  outline-offset: 2px;
+}
+
+/* 锁定酒馆页面滚动，避免面板打开时背景跟着滚 */
+body.bba-lock {
+  overflow: hidden !important;
+  overscroll-behavior: none;
+}
+
+/* 从相册跳到楼层时的提示光晕 */
+#chat .mes.bba-floor-flash {
+  animation: bba-floor-flash 1.6s ease;
+}
+@keyframes bba-floor-flash {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 157, 122, 0.55);
+  }
+  35% {
+    box-shadow: 0 0 0 3px rgba(255, 157, 122, 0.45), 0 0 26px rgba(255, 157, 122, 0.28);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(255, 157, 122, 0);
+  }
+}
+
+@keyframes bba-shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+/* 扩展菜单里的入口 */
+#bba-menu-entry {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#bba-menu-entry i {
+  font-size: 0.9em;
+}
