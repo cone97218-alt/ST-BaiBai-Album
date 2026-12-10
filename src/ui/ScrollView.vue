@@ -14,6 +14,7 @@ import {
   scrollGen,
   scrollSeries,
   setActiveWork,
+  visibleWorks,
   updateChapter,
   type ScrollChapter,
   type ScrollWork,
@@ -30,7 +31,21 @@ const editorOpen = ref(false);
 const editorWork = ref<ScrollWork | null>(null);
 const reader = ref<{ workId: string; chapterId: string; page: number } | null>(null);
 
+const isPixiv = computed(() => settings.scrollSkin === 'pixiv');
 const selectedWork = computed(() => scroll.works.find((work) => work.id === selectedId.value) ?? null);
+
+interface PixivCard {
+  work: ScrollWork;
+  chapter: ScrollChapter;
+}
+/** Pixiv 式画集：不先分书，直接把每一话当成一张作品铺开。 */
+const pixivFeed = computed<PixivCard[]>(() =>
+  visibleWorks.value
+    .flatMap((work) => work.chapters.map((chapter) => ({ work, chapter })))
+    .sort((left, right) => right.chapter.createdAt - left.chapter.createdAt),
+);
+/** 画集里也要能看见“建了但还没画第一话”的作品，否则没有入口编辑。 */
+const pixivPendingWorks = computed(() => visibleWorks.value.filter((work) => !work.chapters.length));
 const readerWork = computed(() => scroll.works.find((work) => work.id === reader.value?.workId) ?? null);
 const readerChapter = computed<ScrollChapter | null>(
   () => readerWork.value?.chapters.find((chapter) => chapter.id === reader.value?.chapterId) ?? null,
@@ -40,6 +55,10 @@ function openWork(work: ScrollWork): void {
   selectedId.value = work.id;
   setActiveWork(work.id);
   mode.value = 'detail';
+}
+
+function openPixivWork(work: ScrollWork): void {
+  openWork(work);
 }
 
 function back(): void {
@@ -135,7 +154,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="bba-scroll-view">
+  <div class="bba-scroll-view" :class="isPixiv ? 'is-pixiv' : 'is-picacg'">
     <header class="bba-scroll-head">
       <div class="bba-scroll-brand">
         <button v-if="mode === 'detail'" class="bba-scroll-icon-btn" type="button" aria-label="返回书柜" @click="back">
@@ -143,10 +162,11 @@ onBeforeUnmount(() => {
         </button>
         <span v-else class="bba-scroll-seal"><Icon name="seal" :size="22" /></span>
         <div>
-          <h1>{{ mode === 'detail' && selectedWork ? selectedWork.title : '书柜' }}</h1>
+          <h1>{{ mode === 'detail' && selectedWork ? selectedWork.title : isPixiv ? '画集' : '书柜' }}</h1>
           <p v-if="mode === 'detail' && selectedWork">
             {{ selectedWork.character }} · {{ selectedWork.chapters.length }} 话 · {{ pageCount(selectedWork) }} 页
           </p>
+          <p v-else-if="isPixiv">{{ pixivFeed.length }} 篇作品 · {{ scroll.works.length }} 本</p>
           <p v-else>{{ scrollSeries.length }} 个系列 · {{ scroll.works.length }} 本</p>
         </div>
       </div>
@@ -173,13 +193,50 @@ onBeforeUnmount(() => {
       <template v-if="mode === 'shelf'">
         <div v-if="!scroll.loaded" class="bba-scroll-loading">正在读取画卷…</div>
 
-        <div v-else-if="!scrollSeries.length" class="bba-scroll-empty">
+        <div v-else-if="isPixiv && !pixivFeed.length && !pixivPendingWorks.length" class="bba-scroll-empty">
+          <span class="bba-scroll-empty-seal"><Icon name="seal" :size="34" /></span>
+          <h2>画集还是空的</h2>
+          <p>新建一本，回正文点楼层上的「画卷」画第一话；这里会把每一话当成一张作品铺开。</p>
+          <button class="bba-scroll-primary is-large" type="button" @click="newWork">新建第一本</button>
+        </div>
+
+        <div v-else-if="!isPixiv && !scrollSeries.length" class="bba-scroll-empty">
           <span class="bba-scroll-empty-seal"><Icon name="seal" :size="34" /></span>
           <h2>还没有画卷</h2>
           <p>新建一本，回正文翻到喜欢的一楼，点楼层上的「画卷」，就能把那一楼画成第一话。</p>
           <button class="bba-scroll-primary is-large" type="button" @click="newWork">新建第一本画卷</button>
         </div>
 
+        <!-- Pixiv 式：按「话」铺开的作品流，不先经过书架 -->
+        <div v-else-if="isPixiv" class="bba-pixiv-feed">
+          <article v-for="card in pixivFeed" :key="`${card.work.id}-${card.chapter.id}`" class="bba-pixiv-card" @click="openPixivWork(card.work)">
+            <div class="bba-pixiv-cover">
+              <img v-if="card.chapter.pages[0]" :src="imageSrc(card.chapter.pages[0].path)" :alt="`${card.work.title} ${card.chapter.title}`" loading="lazy" />
+              <span v-else class="bba-pixiv-empty"><Icon name="seal" :size="26" /></span>
+              <span class="bba-pixiv-pages">{{ card.chapter.pages.length }}P</span>
+              <span class="bba-pixiv-open"><Icon name="play" :size="12" /> 查看</span>
+            </div>
+            <div class="bba-pixiv-info">
+              <h3>{{ card.work.title }}</h3>
+              <p>{{ card.chapter.title }} · {{ card.work.character }}</p>
+              <small>{{ card.work.recipe.presetName }}<template v-if="card.work.recipe.artistName"> · {{ card.work.recipe.artistName }}</template></small>
+            </div>
+          </article>
+          <article v-for="work in pixivPendingWorks" :key="`pending-${work.id}`" class="bba-pixiv-card is-pending" @click="openPixivWork(work)">
+            <div class="bba-pixiv-cover">
+              <img v-if="work.cover" :src="work.cover" :alt="work.title" loading="lazy" />
+              <span v-else class="bba-pixiv-empty"><Icon name="seal" :size="26" /></span>
+              <span class="bba-pixiv-pages">待画</span>
+            </div>
+            <div class="bba-pixiv-info">
+              <h3>{{ work.title }}</h3>
+              <p>还没有第一话 · {{ work.character }}</p>
+              <small>{{ work.recipe.presetName }}</small>
+            </div>
+          </article>
+        </div>
+
+        <!-- 哔咔式：先书架，再进作品看话 -->
         <template v-else>
           <section v-for="series in scrollSeries" :key="series.name" class="bba-series">
             <header class="bba-series-head">
@@ -193,6 +250,7 @@ onBeforeUnmount(() => {
                   <img v-if="work.cover" :src="work.cover" :alt="work.title" loading="lazy" />
                   <span v-else class="bba-work-cover-empty"><Icon name="seal" :size="26" /></span>
                   <em v-if="work.id === scroll.activeId">当前</em>
+                  <span v-if="work.chapters.length" class="bba-work-progress">已画 {{ work.chapters.length }} 话</span>
                 </div>
                 <div class="bba-work-info">
                   <h3>{{ work.title }}</h3>
@@ -237,6 +295,34 @@ onBeforeUnmount(() => {
           <p>回正文，在喜欢的楼层点「画卷」，选这本作品，就能画第一话。</p>
         </div>
 
+        <!-- Pixiv 式作品页：每一话是一张作品卡，而不是章节行 -->
+        <section v-else-if="isPixiv" class="bba-pixiv-chapters">
+          <header class="bba-chapters-head">
+            <h2>作品</h2>
+            <span>{{ selectedWork.chapters.length }}</span>
+            <i />
+          </header>
+          <div class="bba-pixiv-chapter-grid">
+            <article v-for="chapter in selectedWork.chapters" :key="chapter.id" class="bba-pixiv-chapter-card">
+              <button class="bba-pixiv-chapter-cover" type="button" @click="openReader(selectedWork, chapter, 0)">
+                <img v-if="chapter.pages[0]" :src="imageSrc(chapter.pages[0].path)" alt="" loading="lazy" />
+                <span v-else><Icon name="seal" :size="24" /></span>
+                <em>{{ chapter.pages.length }}P</em>
+              </button>
+              <div class="bba-pixiv-chapter-info">
+                <h3>{{ chapter.title }}</h3>
+                <p>{{ floorText(chapter.floors) }} · {{ formatDate(chapter.createdAt) }}</p>
+                <div class="bba-pixiv-chapter-actions">
+                  <button type="button" @click="openReader(selectedWork, chapter, 0)">阅读</button>
+                  <button type="button" @click="renameChapter(selectedWork, chapter)">改名</button>
+                  <button type="button" class="is-danger" @click="removeChapter(selectedWork, chapter)">删除</button>
+                </div>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- 哔咔式作品页：章节列表 -->
         <section v-else class="bba-chapters">
           <header class="bba-chapters-head">
             <h2>话</h2>
@@ -526,6 +612,196 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.bba-work-progress {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  padding: 2px 7px;
+  border-radius: 20px;
+  background: rgba(0, 0, 0, 0.5);
+  color: rgba(255, 255, 255, 0.86);
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  backdrop-filter: blur(6px);
+}
+/* —— Pixiv 式画集：按话铺开的作品流 —— */
+.bba-pixiv-feed {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 18px 14px;
+  padding: 8px 2px 20px;
+}
+.bba-pixiv-card {
+  min-width: 0;
+  cursor: pointer;
+}
+.bba-pixiv-cover {
+  position: relative;
+  aspect-ratio: 3 / 4;
+  overflow: hidden;
+  border-radius: 5px;
+  background: rgba(var(--bba-ink-rgb), 0.055);
+  box-shadow: var(--bba-shadow-card);
+}
+.bba-pixiv-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.35s var(--bba-ease);
+}
+.bba-pixiv-card:hover .bba-pixiv-cover img {
+  transform: scale(1.025);
+}
+.bba-pixiv-empty {
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: rgba(var(--bba-ink-rgb), 0.28);
+}
+.bba-pixiv-card.is-pending .bba-pixiv-cover {
+  border: 1px dashed rgba(var(--bba-ink-rgb), 0.14);
+  box-shadow: none;
+}
+.bba-pixiv-pages {
+  position: absolute;
+  right: 7px;
+  top: 7px;
+  padding: 2px 7px;
+  border-radius: 20px;
+  background: rgba(0, 0, 0, 0.55);
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  backdrop-filter: blur(6px);
+}
+.bba-pixiv-open {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 27px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.52);
+  color: #fff;
+  font-size: 10px;
+  opacity: 0;
+  transform: translateY(5px);
+  transition: opacity 0.22s ease, transform 0.22s ease;
+  backdrop-filter: blur(8px);
+}
+.bba-pixiv-card:hover .bba-pixiv-open {
+  opacity: 1;
+  transform: none;
+}
+.bba-pixiv-info {
+  padding: 7px 1px 0;
+}
+.bba-pixiv-info h3 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bba-pixiv-info p {
+  margin: 2px 0;
+  font-size: 10.5px;
+  color: var(--bba-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bba-pixiv-info small {
+  display: block;
+  font-size: 9.5px;
+  color: rgba(var(--bba-ink-rgb), 0.32);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bba-pixiv-chapters {
+  padding-bottom: 20px;
+}
+.bba-pixiv-chapter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 18px 14px;
+}
+.bba-pixiv-chapter-card {
+  min-width: 0;
+}
+.bba-pixiv-chapter-cover {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: rgba(var(--bba-ink-rgb), 0.055);
+  box-shadow: var(--bba-shadow-card);
+  color: rgba(var(--bba-ink-rgb), 0.28);
+  cursor: pointer;
+}
+.bba-pixiv-chapter-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.bba-pixiv-chapter-cover > span {
+  height: 100%;
+  display: grid;
+  place-items: center;
+}
+.bba-pixiv-chapter-cover em {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  padding: 2px 7px;
+  border-radius: 20px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 9px;
+  font-style: normal;
+  backdrop-filter: blur(6px);
+}
+.bba-pixiv-chapter-info {
+  padding: 7px 1px 0;
+}
+.bba-pixiv-chapter-info h3 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.bba-pixiv-chapter-info p {
+  margin: 2px 0 5px;
+  font-size: 10px;
+  color: var(--bba-dim);
+}
+.bba-pixiv-chapter-actions {
+  display: flex;
+  gap: 4px;
+}
+.bba-pixiv-chapter-actions button {
+  border: 0;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: rgba(var(--bba-ink-rgb), 0.045);
+  color: var(--bba-dim);
+  font-size: 9.5px;
+  cursor: pointer;
+}
+.bba-pixiv-chapter-actions button.is-danger {
+  color: #ff9a92;
+}
 .bba-detail-hero {
   display: flex;
   gap: 16px;
@@ -785,6 +1061,14 @@ onBeforeUnmount(() => {
   .bba-work-grid {
     grid-template-columns: repeat(auto-fill, minmax(122px, 1fr));
     gap: 9px;
+  }
+  .bba-pixiv-feed {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 14px 9px;
+  }
+  .bba-pixiv-chapter-grid {
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 14px 9px;
   }
 }
 </style>

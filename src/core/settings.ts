@@ -3,6 +3,8 @@ import { kvGet, kvSet } from './db';
 
 export type Appearance = 'auto' | 'light' | 'dark';
 export type LightboxMeta = 'compact' | 'hidden' | 'panel';
+/** 画卷版式：书架（哔咔式阅读） / 画集（Pixiv 式作品流）。 */
+export type ScrollSkin = 'picacg' | 'pixiv';
 
 export interface AlbumSettings {
   /** 魔法棒菜单入口 */
@@ -23,6 +25,8 @@ export interface AlbumSettings {
   scrollCss: string;
   /** 画卷阅读方向：false = 左→右；true = 右→左（日漫） */
   scrollRtl: boolean;
+  /** 画卷版式：两种结构不同的 UI，不是日夜配色。 */
+  scrollSkin: ScrollSkin;
 }
 
 export const DEFAULT_SETTINGS: AlbumSettings = {
@@ -35,6 +39,7 @@ export const DEFAULT_SETTINGS: AlbumSettings = {
   lightboxMeta: 'compact',
   scrollCss: '',
   scrollRtl: false,
+  scrollSkin: 'picacg',
 };
 
 const KEY = 'album:settings:v2';
@@ -57,6 +62,9 @@ export async function loadSettings(): Promise<void> {
       noir: 'sheet',
     };
     if (legacySkin[settings.skin]) settings.skin = legacySkin[settings.skin];
+    if (settings.scrollSkin !== 'pixiv' && settings.scrollSkin !== 'picacg') {
+      settings.scrollSkin = 'picacg';
+    }
   }
 }
 

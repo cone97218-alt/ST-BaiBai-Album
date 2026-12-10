@@ -105,6 +105,13 @@ function chooseSkin(id: string, name: string): void {
               />
             </div>
             <div class="bba-set-row">
+              <div class="bba-set-text"><span>画卷版式</span><small>两套不同结构：书架偏阅读，画集偏作品流</small></div>
+              <div class="bba-seg">
+                <button type="button" :class="{ 'is-on': settings.scrollSkin === 'picacg' }" @click="settings.scrollSkin = 'picacg'">书架</button>
+                <button type="button" :class="{ 'is-on': settings.scrollSkin === 'pixiv' }" @click="settings.scrollSkin = 'pixiv'">画集</button>
+              </div>
+            </div>
+            <div class="bba-set-row">
               <div class="bba-set-text"><span>阅读方向</span><small>日漫从右往左；条漫/国漫从左往右</small></div>
               <div class="bba-seg">
                 <button type="button" :class="{ 'is-on': !settings.scrollRtl }" @click="settings.scrollRtl = false">左 → 右</button>

@@ -87,6 +87,8 @@ async function waitFor<T extends Element>(selector: string, timeout = 6000): Pro
   return null;
 }
 
+const pixivMode = new URLSearchParams(location.search).get('skin') === 'pixiv';
+if (pixivMode) api?.setScrollSkin?.('pixiv');
 api?.openScroll();
 await waitFor('.bba-scroll-view');
 await waitFor('.bba-scroll-empty, .bba-work-grid');
@@ -108,14 +110,17 @@ check('画卷已创建并进入详情', Boolean(await waitFor('.bba-detail-hero'
 (await waitFor<HTMLButtonElement>('.bba-scroll-action'))?.click();
 check('楼层画卷确认面板', Boolean(await waitFor('.bba-floor-card')));
 (await waitFor<HTMLButtonElement>('.bba-floor-actions .bba-floor-primary'))?.click();
-check('生成后详情有话', Boolean(await waitFor('.bba-chapter', 8000)));
+check(
+  pixivMode ? '生成后画集有作品卡' : '生成后详情有话',
+  Boolean(await waitFor(pixivMode ? '.bba-pixiv-chapter-card' : '.bba-chapter', 8000)),
+);
 
 const stage = new URLSearchParams(location.search).get('stage');
 if (stage === 'shelf') {
   (await waitFor<HTMLButtonElement>('.bba-scroll-icon-btn'))?.click();
   await wait(300);
 } else if (stage !== 'detail') {
-  (await waitFor<HTMLButtonElement>('.bba-page-thumb'))?.click();
+  (await waitFor<HTMLButtonElement>(pixivMode ? '.bba-pixiv-chapter-cover' : '.bba-page-thumb'))?.click();
   check('阅读器打开并有图', Boolean(await waitFor('.bba-reader-page')));
 }
 

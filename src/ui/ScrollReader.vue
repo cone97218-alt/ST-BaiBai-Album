@@ -137,7 +137,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="bba-reader" @pointerdown="onPointerDown" @pointerup="onPointerUp">
+  <div
+    class="bba-reader"
+    :class="{ 'is-pixiv': settings.scrollSkin === 'pixiv' }"
+    @pointerdown="onPointerDown"
+    @pointerup="onPointerUp"
+  >
     <header class="bba-reader-head">
       <button class="bba-reader-btn" type="button" aria-label="返回" @click="emit('close')">
         <Icon name="chevronLeft" :size="18" />
@@ -358,6 +363,13 @@ onBeforeUnmount(() => {
   border-radius: inherit;
   background: #ff9d7a;
   transition: width 0.25s ease;
+}
+/* Pixiv 式阅读：去掉底部进度条，只保留顶部计数，画面更完整 */
+.bba-reader.is-pixiv .bba-reader-foot {
+  display: none;
+}
+.bba-reader.is-pixiv .bba-reader-head {
+  background: linear-gradient(to bottom, rgba(8, 8, 11, 0.78), transparent);
 }
 .bba-prompt {
   position: absolute;
