@@ -24,8 +24,8 @@
   var KEY_HASH = 'bundle_hash';
   var KEY_VERSION = 'bundle_version';
   var LOADER_VERSION = '1.1.0';
-  var BOOTSTRAP_SHA = '1febe04ba263489b848dc901f4104e275b3bc165';
-  var BOOTSTRAP_VERSION = '0.6.10';
+  var BOOTSTRAP_SHA = '075afa10deb512e30e56b43a16eb47f95776a050';
+  var BOOTSTRAP_VERSION = '0.7.0';
 
   var host = window.parent && window.parent !== window ? window.parent : window;
   var state = { busy: false, last: null };
