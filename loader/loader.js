@@ -256,6 +256,13 @@
     } catch (e) {}
     // GitHub API 在国内常被限流/拦截；ungh.cc 是带 CORS 的只读元数据镜像，
     // 只用来拿一个 commit sha，真正的内容仍然走 jsDelivr/raw 的 immutable 地址。
+    // 用 /files/<branch> 的 meta.sha：/branches 那份缓存很旧（实测落后几十个 commit）。
+    try {
+      var filesText = await fetchText('https://ungh.cc/repos/' + OWNER + '/' + REPO + '/files/' + BRANCH, 5000);
+      var filesData = JSON.parse(filesText);
+      var headSha = filesData && filesData.meta && filesData.meta.sha;
+      if (typeof headSha === 'string' && /^[0-9a-f]{7,40}$/i.test(headSha)) return headSha;
+    } catch (e) {}
     try {
       var text2 = await fetchText('https://ungh.cc/repos/' + OWNER + '/' + REPO + '/branches', 4500);
       var data2 = JSON.parse(text2);
