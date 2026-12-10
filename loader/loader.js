@@ -7,7 +7,7 @@
  *    version.json，按「版本号最高、同版本取 builtAt 最新」选，避免 gcore 之类的
  *    镜像把 0.1.1 缓存当成最新版；
  * 2. 下载 bundle 时所有镜像并行校验 buildHash，谁先给出正确字节就用谁；
- * 3. 内置一个固定 commit 的 bootstrap（0.6.4），即使分支缓存全旧也能先救回来；
+ * 3. 内置一个固定 commit 的 bootstrap（0.8.0），即使分支缓存全旧也能先救回来；
  * 4. 强制更新 / 修复入口：STBaiBaiAlbumLoader.forceUpdate() / repair()。
  */
 (function () {
@@ -24,8 +24,8 @@
   var KEY_HASH = 'bundle_hash';
   var KEY_VERSION = 'bundle_version';
   var LOADER_VERSION = '1.1.0';
-  var BOOTSTRAP_SHA = 'bd9cf215372820753445519475a7ae9197f65209';
-  var BOOTSTRAP_VERSION = '0.7.1';
+  var BOOTSTRAP_SHA = '0ca1c994e0fef0c4596f4d91013948bb30184bf8';
+  var BOOTSTRAP_VERSION = '0.8.0';
 
   var host = window.parent && window.parent !== window ? window.parent : window;
   var state = { busy: false, last: null };
