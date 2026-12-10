@@ -81,6 +81,9 @@ function drawBase(): void {
     tint.addColorStop(1, 'rgba(32, 26, 48, 0.11)');
     ctx.fillStyle = tint;
     ctx.fillRect(0, 0, w, h);
+    // 一层很薄的雾，让底图从「模糊照片」变成「玻璃」。
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+    ctx.fillRect(0, 0, w, h);
     ctx.restore();
     el.style.filter = 'none';
   } else {
@@ -89,9 +92,59 @@ function drawBase(): void {
     el.style.filter = 'blur(26px) saturate(1.24) brightness(0.68) contrast(1.05)';
   }
 
+  // 冷凝水：雾面不是一块纯色，上面要有一层细密的小水珠，擦掉才会露出清晰的图。
+  drawCondensation(w, h);
+
   // 重放已擦轨迹
   for (const stroke of strokes) eraseAt(stroke.x * w, stroke.y * h, stroke.r * Math.min(w, h), false);
+  for (const stroke of strokes) drawEdgeBeads(stroke.x * w, stroke.y * h, stroke.r * Math.min(w, h));
   ready.value = true;
+}
+
+function drawCondensation(w: number, h: number): void {
+  const el = canvas.value;
+  const ctx = el?.getContext('2d');
+  if (!ctx) return;
+  const count = Math.min(900, Math.max(120, Math.round((w * h) / 2800)));
+  ctx.save();
+  for (let i = 0; i < count; i += 1) {
+    const x = Math.random() * w;
+    const y = Math.random() * h;
+    const r = Math.random() < 0.82 ? 0.4 + Math.random() * 1.1 : 1.4 + Math.random() * 1.9;
+    ctx.fillStyle = `rgba(255,255,255,${(0.08 + Math.random() * 0.16).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    if (r > 1.3) {
+      ctx.fillStyle = 'rgba(18, 28, 42, 0.08)';
+      ctx.beginPath();
+      ctx.arc(x + r * 0.2, y + r * 0.3, r * 0.75, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+function drawEdgeBeads(x: number, y: number, radius: number): void {
+  const el = canvas.value;
+  const ctx = el?.getContext('2d');
+  if (!ctx) return;
+  ctx.save();
+  ctx.globalAlpha = 0.5;
+  for (const side of [-1, 1]) {
+    const bx = x + side * radius * 1.02;
+    const by = y + (Math.random() - 0.5) * radius * 0.4;
+    const r = Math.max(0.7, dpr * (0.9 + Math.random() * 1.2));
+    const gradient = ctx.createRadialGradient(bx - r * 0.25, by - r * 0.3, 0, bx, by, r);
+    gradient.addColorStop(0, 'rgba(255,255,255,.8)');
+    gradient.addColorStop(0.6, 'rgba(220,238,255,.28)');
+    gradient.addColorStop(1, 'rgba(20,30,45,0)');
+    ctx.fillStyle = gradient;
+    ctx.beginPath();
+    ctx.arc(bx, by, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
 }
 
 function eraseAt(x: number, y: number, radius: number, record = true): void {
@@ -117,6 +170,7 @@ function eraseAt(x: number, y: number, radius: number, record = true): void {
   ctx.arc(x, y, radius, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
+  if (record) drawEdgeBeads(x, y, radius);
 }
 
 function pointFrom(event: PointerEvent): { x: number; y: number } {

@@ -78,6 +78,66 @@ function size(): void {
   draw(0);
 }
 
+let bead: HTMLCanvasElement | null = null;
+
+/** 参考 rainyday.js 的透镜水滴贴图：上暗下亮、底部水膜反光、左上高光。 */
+function beadSprite(): HTMLCanvasElement {
+  if (bead) return bead;
+  const size = 64;
+  const cv = document.createElement('canvas');
+  cv.width = size;
+  cv.height = size;
+  const g = cv.getContext('2d');
+  if (!g) return cv;
+  const c = size / 2;
+  const r = size / 2 - 2;
+
+  const lg = g.createLinearGradient(0, c - r, 0, c + r);
+  lg.addColorStop(0, 'rgba(0,0,0,.46)');
+  lg.addColorStop(0.45, 'rgba(0,0,0,.26)');
+  lg.addColorStop(0.78, 'rgba(0,0,0,.05)');
+  lg.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = lg;
+  g.beginPath();
+  g.arc(c, c, r, 0, Math.PI * 2);
+  g.fill();
+
+  let rg = g.createRadialGradient(c, c + r * 0.45, 0, c, c + r * 0.45, r * 0.75);
+  rg.addColorStop(0, 'rgba(255,255,255,.32)');
+  rg.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = rg;
+  g.beginPath();
+  g.arc(c, c, r, 0, Math.PI * 2);
+  g.fill();
+
+  g.globalCompositeOperation = 'destination-in';
+  const mg = g.createRadialGradient(c, c + r * 0.2, r * 0.8, c, c + r * 0.2, r * 1.2);
+  mg.addColorStop(0, 'rgba(0,0,0,1)');
+  mg.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = mg;
+  g.fillRect(0, 0, size, size);
+  g.globalCompositeOperation = 'source-over';
+
+  const cg = g.createLinearGradient(c - r, 0, c + r, 0);
+  cg.addColorStop(0, 'rgba(255,255,255,0)');
+  cg.addColorStop(0.5, 'rgba(255,255,255,.9)');
+  cg.addColorStop(1, 'rgba(255,255,255,0)');
+  g.strokeStyle = cg;
+  g.lineWidth = r * 0.15;
+  g.lineCap = 'round';
+  g.beginPath();
+  g.arc(c, c, r * 0.82, Math.PI * 0.14, Math.PI * 0.86);
+  g.stroke();
+
+  rg = g.createRadialGradient(c - r * 0.3, c - r * 0.36, 0, c - r * 0.3, c - r * 0.36, r * 0.22);
+  rg.addColorStop(0, 'rgba(255,255,255,.65)');
+  rg.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = rg;
+  g.fillRect(0, 0, size, size);
+  bead = cv;
+  return cv;
+}
+
 function drawDrop(drop: Drop): void {
   if (!ctx) return;
   const { x, y, r, alpha } = drop;
@@ -107,45 +167,8 @@ function drawDrop(drop: Drop): void {
     }
   }
 
-  // 水滴主体：暗边 + 中间透光 + 左上高光，做出透镜感。
-  const body = ctx.createRadialGradient(
-    x - r * 0.32,
-    y - r * 0.42,
-    r * 0.05,
-    x,
-    y,
-    r * 1.22,
-  );
-  body.addColorStop(0, 'rgba(255,255,255,0.92)');
-  body.addColorStop(0.28, 'rgba(225,240,255,0.34)');
-  body.addColorStop(0.7, 'rgba(120,150,180,0.14)');
-  body.addColorStop(0.93, 'rgba(18,28,42,0.26)');
-  body.addColorStop(1, 'rgba(10,16,26,0.03)');
-  ctx.fillStyle = body;
-  ctx.beginPath();
-  ctx.ellipse(x, y, r * 0.82, r * 1.04, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // 底部暗边：让水滴有重量。
-  ctx.strokeStyle = 'rgba(15, 24, 36, 0.2)';
-  ctx.lineWidth = Math.max(0.5, r * 0.16);
-  ctx.beginPath();
-  ctx.ellipse(x, y + r * 0.12, r * 0.74, r * 0.94, 0, Math.PI * 0.12, Math.PI * 0.9);
-  ctx.stroke();
-
-  // 底部一圈很细的反射光，像水膜的边缘。
-  ctx.strokeStyle = 'rgba(235, 248, 255, 0.2)';
-  ctx.lineWidth = Math.max(0.4, r * 0.08);
-  ctx.beginPath();
-  ctx.ellipse(x, y + r * 0.2, r * 0.62, r * 0.8, 0, Math.PI * 0.18, Math.PI * 0.82);
-  ctx.stroke();
-
-  // 左上镜面高光。
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
-  ctx.beginPath();
-  ctx.ellipse(x - r * 0.28, y - r * 0.4, r * 0.2, r * 0.12, -0.55, 0, Math.PI * 2);
-  ctx.fill();
-
+  const sprite = beadSprite();
+  ctx.drawImage(sprite, x - r, y - r, r * 2, r * 2.1);
   ctx.restore();
 }
 
