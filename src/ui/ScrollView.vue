@@ -513,7 +513,7 @@ onMounted(() => {
           </header>
           <article v-for="chapter in selectedWork.chapters" :key="chapter.id" class="bba-chapter">
             <header class="bba-chapter-head">
-              <div>
+              <div class="bba-chapter-main">
                 <div class="bba-chapter-title-row">
                   <h3>{{ chapterDisplayTitle(selectedWork, chapter) }}</h3>
                   <span
@@ -527,12 +527,13 @@ onMounted(() => {
                     @change="setChapterVariant(selectedWork.id, chapter.id, $event)"
                   />
                 </div>
-                <p>
+                <p class="bba-chapter-meta">
                   <button type="button" @click="jumpToFloor(chapter.floors[0])">{{ floorText(chapter.floors) }}</button>
-                  · {{ chapterPageCount(chapter) }}<template v-if="chapter.plan?.pages.length">/{{ chapter.plan.pages.length }}</template> 页
-                  <template v-if="chapterNeedsResume(chapter)"> · 未完成</template>
-                  <template v-if="chapter.lastReadPage"> · 读到第 {{ chapter.lastReadPage + 1 }} 页</template>
-                  · {{ chapterActiveArtistName(chapter) || '无画师串' }} · {{ formatDate(chapterActiveCreatedAt(chapter)) }}
+                  <span>{{ chapterPageCount(chapter) }}<template v-if="chapter.plan?.pages.length">/{{ chapter.plan.pages.length }}</template> 页</span>
+                  <span v-if="chapterNeedsResume(chapter)">未完成</span>
+                  <span v-if="chapter.lastReadPage">读到第 {{ chapter.lastReadPage + 1 }} 页</span>
+                  <span>{{ chapterActiveArtistName(chapter) || '无画师串' }}</span>
+                  <span class="bba-meta-date">{{ formatDate(chapterActiveCreatedAt(chapter)) }}</span>
                 </p>
               </div>
               <div class="bba-chapter-actions">
@@ -1097,6 +1098,18 @@ onMounted(() => {
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
+  /* 允许整行换行：放不下时让右侧按钮**整块掉到下一行**，
+     而不是去挤左边那段信息——两个视觉列本来就该互不干扰 */
+  flex-wrap: wrap;
+}
+/* 左列：可收缩，但有个下限，太窄时宁可让按钮换行 */
+.bba-chapter-main {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+/* 右列：不收缩、靠右；自己独占一行时也是右对齐 */
+.bba-chapter-actions {
+  margin-left: auto;
 }
 .bba-chapter-title-row {
   display: flex;
@@ -1139,6 +1152,29 @@ onMounted(() => {
   margin: 3px 0 0;
   font-size: 10px;
   color: var(--bba-dim);
+}
+/*
+ * 信息行：每个片段都是「不可断开」的原子块，段与段之间才允许换行。
+ * 这样日期（含时间）永远整块出现，不会被折成「2026/12/10」+「21:30」两行；
+ * 分隔点用 ::before 画，省得模板里到处塞「·」还要跟着换行逻辑走。
+ */
+.bba-chapter-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  row-gap: 1px;
+}
+.bba-chapter-meta > * {
+  white-space: nowrap;
+}
+.bba-chapter-meta > * + *::before {
+  content: '·';
+  margin: 0 5px;
+  opacity: 0.55;
+}
+/* 时间是最后一块：即使整行折行，它也只是整体换到下一行 */
+.bba-meta-date {
+  font-variant-numeric: tabular-nums;
 }
 .bba-chapter-head p button {
   border: 0;
