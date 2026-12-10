@@ -104,9 +104,6 @@ const readerChapter = computed<ScrollChapter | null>(
   () => readerWork.value?.chapters.find((chapter) => chapter.id === reader.value?.chapterId) ?? null,
 );
 const readerPages = computed(() => (readerChapter.value ? chapterPages(readerChapter.value) : []));
-const readerPageTexts = computed(
-  () => readerPages.value[reader.value?.page ?? 0]?.texts ?? [],
-);
 
 // 覆盖导入/删除作品后，之前选中的作品可能已经不存在：自动退回书架，避免空白详情页。
 watch(selectedWork, (work) => {
@@ -582,7 +579,6 @@ onMounted(() => {
       :start-index="reader.page"
       :title="readerWork.title"
       :chapter-title="readerChapterTitle"
-      :texts="readerPageTexts"
       :redrawing="pageRedrawing"
       @progress="onReaderProgress"
       @redraw-page="redrawCurrentPage"

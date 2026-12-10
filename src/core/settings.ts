@@ -25,8 +25,6 @@ export interface AlbumSettings {
   scrollRtl: boolean;
   /** 画卷版式：两种结构不同的 UI，不是日夜配色。 */
   scrollSkin: ScrollSkin;
-  /** 自动嵌字（实验）：用本地 TextSeg 模型找字、擦字、重新排中文。 */
-  lettering: boolean;
 }
 
 export const DEFAULT_SETTINGS: AlbumSettings = {
@@ -39,7 +37,6 @@ export const DEFAULT_SETTINGS: AlbumSettings = {
   lightboxMeta: 'compact',
   scrollRtl: false,
   scrollSkin: 'grid',
-  lettering: false,
 };
 
 const KEY = 'album:settings:v2';
