@@ -249,10 +249,22 @@
     try {
       var text = await fetchText(
         'https://api.github.com/repos/' + OWNER + '/' + REPO + '/commits/' + BRANCH,
-        4500,
+        3500,
       );
       var data = JSON.parse(text);
       if (data && typeof data.sha === 'string' && data.sha.length >= 7) return data.sha;
+    } catch (e) {}
+    // GitHub API 在国内常被限流/拦截；ungh.cc 是带 CORS 的只读元数据镜像，
+    // 只用来拿一个 commit sha，真正的内容仍然走 jsDelivr/raw 的 immutable 地址。
+    try {
+      var text2 = await fetchText('https://ungh.cc/repos/' + OWNER + '/' + REPO + '/branches', 4500);
+      var data2 = JSON.parse(text2);
+      var list = (data2 && data2.branches) || [];
+      for (var i = 0; i < list.length; i++) {
+        if (list[i] && list[i].name === BRANCH && list[i].commit && /^[0-9a-f]{7,40}$/i.test(list[i].commit.sha)) {
+          return list[i].commit.sha;
+        }
+      }
     } catch (e) {}
     return null;
   }
