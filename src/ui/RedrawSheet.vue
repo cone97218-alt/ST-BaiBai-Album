@@ -8,6 +8,7 @@ import {
   type ScrollWork,
 } from '@/state/scroll';
 import Icon from './Icon.vue';
+import ArtistSelect from './ArtistSelect.vue';
 
 const props = defineProps<{
   work: ScrollWork;
@@ -109,10 +110,7 @@ function confirm(): void {
 
       <label class="bba-redraw-field">
         <span>这次用哪个画师串</span>
-        <select v-model="artistId" :disabled="loading">
-          <option value="">不使用画师串</option>
-          <option v-for="artist in artists" :key="artist.id" :value="artist.id">{{ artist.name }}</option>
-        </select>
+        <ArtistSelect v-model="artistId" :artists="artists" :disabled="loading" />
       </label>
 
       <label v-if="mode === 'artist'" class="bba-redraw-field">
@@ -257,7 +255,6 @@ function confirm(): void {
   font-size: 10px;
   color: var(--bba-dim);
 }
-.bba-redraw-field select,
 .bba-redraw-field input {
   width: 100%;
   height: 35px;

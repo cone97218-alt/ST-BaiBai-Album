@@ -14,6 +14,7 @@ import {
   chapterPages,
   chapterVersionLabel,
   deleteChapter,
+  deleteChapterVersion,
   deleteWork,
   generateArtistVariant,
   generateChapterRewrite,
@@ -34,6 +35,7 @@ import {
 } from '@/state/scroll';
 import { formatDate } from './format';
 import AppDialog from './AppDialog.vue';
+import ChapterDeleteSheet from './ChapterDeleteSheet.vue';
 import Icon from './Icon.vue';
 import SealIcon from './SealIcon.vue';
 import RedrawSheet from './RedrawSheet.vue';
@@ -48,6 +50,7 @@ const editorWork = ref<ScrollWork | null>(null);
 const reader = ref<{ workId: string; chapterId: string; page: number } | null>(null);
 const redraw = ref<{ work: ScrollWork; chapter: ScrollChapter; mode?: 'artist' | 'rewrite' } | null>(null);
 const redrawBusy = ref(false);
+const deleteTarget = ref<{ work: ScrollWork; chapter: ScrollChapter } | null>(null);
 
 interface DialogRequest {
   title: string;
@@ -158,22 +161,22 @@ async function doRedraw(payload: {
 }): Promise<void> {
   const target = redraw.value;
   if (!target || redrawBusy.value) return;
+  // 点开始后立刻收起弹窗，生成在后台继续；不要把用户锁在弹窗里等完。
+  redraw.value = null;
   redrawBusy.value = true;
   try {
     const artistName = payload.artistId
       ? listRecipeArtists().find((artist) => artist.id === payload.artistId)?.name || '画师串'
       : '不使用画师串';
-    const variant =
-      payload.mode === 'rewrite'
-        ? await generateChapterRewrite(target.work, target.chapter, payload.artistId, artistName)
-        : await generateArtistVariant(
-            target.work,
-            target.chapter,
-            payload.artistId,
-            artistName,
-            payload.seed,
-          );
-    if (variant) redraw.value = null;
+    await (payload.mode === 'rewrite'
+      ? generateChapterRewrite(target.work, target.chapter, payload.artistId, artistName)
+      : generateArtistVariant(
+          target.work,
+          target.chapter,
+          payload.artistId,
+          artistName,
+          payload.seed,
+        ));
   } finally {
     redrawBusy.value = false;
   }
@@ -203,6 +206,10 @@ async function removeWork(work: ScrollWork): Promise<void> {
 }
 
 async function recoverImages(work: ScrollWork): Promise<void> {
+  if (scrollGen.running) {
+    showToast('正在画图，等这一轮结束再找回；否则会把画到一半的页也收进来', 'warning', 6000);
+    return;
+  }
   const ok = await askConfirm({
     title: '找回画卷图片？',
     text: `会扫描柏宝汇里的「柏宝绘_画卷_${work.title}」文件夹，把还没进画卷的图接回来。已经收录的图不会重复加入。`,
@@ -212,14 +219,26 @@ async function recoverImages(work: ScrollWork): Promise<void> {
   await recoverScrollImages(work);
 }
 
-async function removeChapter(work: ScrollWork, chapter: ScrollChapter): Promise<void> {  const ok = await askConfirm({
-    title: `删除「${chapterDisplayTitle(work, chapter)}」？`,
-    text: '这一话和它的所有版本都会从目录移走。图片仍留在柏宝汇；但之后「找回图片」会跳过这些图，不会再把删掉的话找回来。',
-    confirmText: '删除这一话',
-    danger: true,
-  });
-  if (!ok) return;
-  deleteChapter(work.id, chapter.id);
+function removeChapter(work: ScrollWork, chapter: ScrollChapter): void {
+  deleteTarget.value = { work, chapter };
+}
+
+function doDeleteCurrent(): void {
+  const target = deleteTarget.value;
+  if (!target) return;
+  const label = chapterVersionLabel(target.chapter);
+  deleteTarget.value = null;
+  if (deleteChapterVersion(target.work.id, target.chapter.id)) {
+    showToast(`已删除当前版本「${label}」；图片仍留在柏宝汇`, 'info', 5000);
+  }
+}
+
+function doDeleteAll(): void {
+  const target = deleteTarget.value;
+  if (!target) return;
+  deleteTarget.value = null;
+  deleteChapter(target.work.id, target.chapter.id);
+  showToast('已删除这一话的所有版本；图片仍留在柏宝汇', 'info', 5000);
 }
 
 async function renameChapter(work: ScrollWork, chapter: ScrollChapter): Promise<void> {
@@ -425,7 +444,7 @@ onMounted(() => {
                 <Icon name="play" :size="12" /> 继续阅读
               </button>
               <button class="bba-scroll-chip" type="button" @click="editWork(selectedWork)">设置</button>
-              <button class="bba-scroll-chip" type="button" @click="recoverImages(selectedWork)">找回图片</button>
+              <button class="bba-scroll-chip" type="button" :disabled="scrollGen.running" @click="recoverImages(selectedWork)">找回图片</button>
               <button class="bba-scroll-chip is-danger" type="button" @click="removeWork(selectedWork)">删除</button>
             </div>
           </div>
@@ -436,7 +455,7 @@ onMounted(() => {
           <h3>还没有第一话</h3>
           <p>回正文，在喜欢的楼层点「画卷」，选这本作品，就能画第一话。</p>
           <p>如果柏宝汇里已经有图，也可以直接找回。</p>
-          <button class="bba-scroll-chip" type="button" @click="recoverImages(selectedWork)">找回图片</button>
+          <button class="bba-scroll-chip" type="button" :disabled="scrollGen.running" @click="recoverImages(selectedWork)">找回图片</button>
         </div>
 
         <!-- Pixiv 式作品页：每一话是一张作品卡，而不是章节行 -->
@@ -458,7 +477,7 @@ onMounted(() => {
                   <h3>{{ chapterDisplayTitle(selectedWork, chapter) }}</h3>
                   <label v-if="chapterHasVariants(chapter)" class="bba-version-select" @click.stop>
                     <select :value="chapter.activeVariantId || ''" aria-label="切换这一话的版本" @change="switchVersion(selectedWork, chapter, $event)">
-                      <option value="">原版</option>
+                      <option value="">原版 · {{ chapter.recipe.artistName || '无画师串' }}</option>
                       <option v-for="variant in chapter.variants" :key="variant.id" :value="variant.id">{{ variant.label }}</option>
                     </select>
                   </label>
@@ -492,7 +511,7 @@ onMounted(() => {
                   <h3>{{ chapterDisplayTitle(selectedWork, chapter) }}</h3>
                   <label v-if="chapterHasVariants(chapter)" class="bba-version-select" @click.stop>
                     <select :value="chapter.activeVariantId || ''" aria-label="切换这一话的版本" @change="switchVersion(selectedWork, chapter, $event)">
-                      <option value="">原版</option>
+                      <option value="">原版 · {{ chapter.recipe.artistName || '无画师串' }}</option>
                       <option v-for="variant in chapter.variants" :key="variant.id" :value="variant.id">{{ variant.label }}</option>
                     </select>
                   </label>
@@ -536,6 +555,15 @@ onMounted(() => {
       :initial-mode="redraw.mode"
       @close="redraw = null"
       @confirm="doRedraw"
+    />
+
+    <ChapterDeleteSheet
+      v-if="deleteTarget"
+      :work="deleteTarget.work"
+      :chapter="deleteTarget.chapter"
+      @close="deleteTarget = null"
+      @delete-current="doDeleteCurrent"
+      @delete-all="doDeleteAll"
     />
 
     <AppDialog
@@ -642,6 +670,10 @@ onMounted(() => {
 }
 .bba-scroll-chip.is-danger {
   color: #ff9a92;
+}
+.bba-scroll-chip:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 .bba-scroll-primary {
   background: var(--bba-strong-bg);

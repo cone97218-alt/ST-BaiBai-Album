@@ -141,7 +141,16 @@ await wait(150);
   ?.click();
 check('重画弹窗打开', Boolean(await waitFor('.bba-redraw')));
 check('重画区分两种方式', document.querySelectorAll('.bba-redraw-mode').length === 2);
+check(
+  '画师选择器不是浏览器原生下拉',
+  Boolean(document.querySelector('.bba-artist-trigger')) && !document.querySelector('.bba-redraw select'),
+);
+(document.querySelector<HTMLButtonElement>('.bba-artist-trigger'))?.click();
+check('画师选择器使用脚本弹层', Boolean(await waitFor('.bba-artist-pop')));
+(document.querySelector<HTMLButtonElement>('.bba-artist-trigger'))?.click();
 (await waitFor<HTMLButtonElement>('.bba-redraw-actions .bba-redraw-btn:not(.is-quiet)'))?.click();
+await wait(80);
+check('开始重画后弹窗自动关闭', !document.querySelector('.bba-redraw'));
 const versionSelect = await waitFor<HTMLSelectElement>('.bba-version-select select', 9000);
 check(
   '换画师后出现版本下拉',
@@ -168,8 +177,24 @@ while (Date.now() < deadline) {
   await wait(120);
 }
 check('重写提示词后版本下拉有 3 项', versionOptions >= 3, `${versionOptions} 项`);
+const runDeadline = Date.now() + 5000;
+while (document.querySelector('.bba-gen-banner') && Date.now() < runDeadline) await wait(120);
 
 const chapterSelector = pixivMode ? '.bba-pixiv-chapter-card' : '.bba-chapter';
+const countBeforeVersionDelete = document.querySelectorAll(chapterSelector).length;
+document.querySelector<HTMLButtonElement>(`${chapterSelector} .is-danger`)?.click();
+check('删除版本有范围选择', Boolean(await waitFor('.bba-del')));
+document.querySelector<HTMLButtonElement>('.bba-del-choice:not(.is-danger)')?.click();
+await wait(300);
+const optionsAfterVersionDelete =
+  document.querySelector<HTMLSelectElement>('.bba-version-select select')?.options.length || 0;
+check(
+  '删除当前版本后其它版本保留',
+  optionsAfterVersionDelete === 2 &&
+    document.querySelectorAll(chapterSelector).length === countBeforeVersionDelete,
+  `剩 ${optionsAfterVersionDelete} 项`,
+);
+
 const beforeRecovery = document.querySelectorAll(chapterSelector).length;
 [...document.querySelectorAll<HTMLButtonElement>('.bba-detail-actions button')]
   .find((button) => button.textContent?.includes('找回图片'))
@@ -192,8 +217,8 @@ const recoveredCard = [...document.querySelectorAll(chapterSelector)].find((node
   node.textContent?.includes('找回的图片'),
 );
 recoveredCard?.querySelector<HTMLButtonElement>('.is-danger')?.click();
-check('删除找回的话有确认', Boolean(await waitFor('.bba-dialog')));
-(document.querySelector<HTMLButtonElement>('.bba-dialog-actions .is-danger'))?.click();
+check('删除找回的话有删除范围弹窗', Boolean(await waitFor('.bba-del')));
+(document.querySelector<HTMLButtonElement>('.bba-del-choice.is-danger'))?.click();
 await wait(250);
 const afterDelete = document.querySelectorAll(chapterSelector).length;
 [...document.querySelectorAll<HTMLButtonElement>('.bba-detail-actions button')]
@@ -229,13 +254,13 @@ check(
 check('已画楼层出现重复提示', Boolean(document.querySelector('.bba-floor-dupe')));
 const floorActionButtons = [...document.querySelectorAll<HTMLButtonElement>('.bba-floor-dupe-actions button')];
 check(
-  '重复楼层只给重新生成/换画师',
+  '重复楼层只给换画师/重写提示词',
   floorActionButtons.length === 2 &&
-    floorActionButtons.some((button) => button.textContent?.includes('重新生成')) &&
-    floorActionButtons.some((button) => button.textContent?.includes('换画师')),
+    floorActionButtons[0]?.textContent?.includes('换画师') &&
+    floorActionButtons[1]?.textContent?.includes('重写提示词'),
 );
 check('已画楼层不再提供新增一话', !document.querySelector('.bba-floor-actions .bba-floor-primary')?.textContent?.includes('再画'));
-floorActionButtons.find((button) => button.textContent?.includes('重新生成'))?.click();
+floorActionButtons[1]?.click();
 check(
   '重新生成可跳到重画',
   Boolean(await waitFor('.bba-panel')) && Boolean(await waitFor('.bba-redraw')),

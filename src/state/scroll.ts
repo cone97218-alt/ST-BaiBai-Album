@@ -494,18 +494,56 @@ export function deleteChapter(workId: string, chapterId: string): void {
   if (index < 0) return;
   const [removed] = work.chapters.splice(index, 1);
   // 图片本身不删，但必须记住“用户主动删过”，否则「找回图片」会把它们复活。
-  const ignored = new Set((work.ignoredPaths ?? []).map(normalizePath));
-  for (const page of removed.pages) ignored.add(normalizePath(page.path));
-  for (const variant of removed.variants ?? []) {
-    for (const page of variant.pages) ignored.add(normalizePath(page.path));
-  }
-  work.ignoredPaths = [...ignored];
+  markIgnored(work, removed.pages);
+  for (const variant of removed.variants ?? []) markIgnored(work, variant.pages);
   work.updatedAt = Date.now();
   persist();
 }
 
 function normalizePath(path: string): string {
   return String(path || '').replace(/^\/+/, '');
+}
+
+function markIgnored(work: ScrollWork, pages: ScrollPage[]): void {
+  const ignored = new Set((work.ignoredPaths ?? []).map(normalizePath));
+  for (const page of pages) ignored.add(normalizePath(page.path));
+  work.ignoredPaths = [...ignored];
+}
+
+export function chapterTotalPageCount(chapter: ScrollChapter): number {
+  return (chapter.variants ?? []).reduce(
+    (sum, variant) => sum + variant.pages.length,
+    chapter.pages.length,
+  );
+}
+
+export function chapterVersionCount(chapter: ScrollChapter): number {
+  return 1 + (chapter.variants?.length ?? 0);
+}
+
+/** 删当前版本：有其它版本时保留它们；原版被删则把一个其它版本提为新原版。 */
+export function deleteChapterVersion(workId: string, chapterId: string): boolean {
+  const work = scroll.works.find((item) => item.id === workId);
+  const chapter = work?.chapters.find((item) => item.id === chapterId);
+  if (!work || !chapter) return false;
+  const active = chapterActiveVariant(chapter);
+  if (active) {
+    markIgnored(work, active.pages);
+    chapter.variants = (chapter.variants ?? []).filter((variant) => variant.id !== active.id);
+    chapter.activeVariantId = undefined;
+  } else if (!chapter.variants?.length) {
+    deleteChapter(workId, chapterId);
+    return true;
+  } else {
+    markIgnored(work, chapter.pages);
+    const promoted = chapter.variants.shift()!;
+    chapter.pages = promoted.pages;
+    chapter.recipe = { ...promoted.recipe };
+    chapter.activeVariantId = undefined;
+  }
+  work.updatedAt = Date.now();
+  persist();
+  return true;
 }
 
 export interface ScrollRecovery {
@@ -519,6 +557,10 @@ export interface ScrollRecovery {
  * 扫描该作品文件夹，把还没进画卷的图接回来，避免“图明明画完了却看不到”。
  */
 export async function recoverScrollImages(work: ScrollWork): Promise<ScrollRecovery | null> {
+  if (scrollGen.running) {
+    showToast('正在画图，先等这一轮结束再找回；否则会把画到一半的页也收进来', 'warning', 6000);
+    return null;
+  }
   const folderName = `柏宝绘_画卷_${safeFolder(work.title)}`;
   let folders;
   try {

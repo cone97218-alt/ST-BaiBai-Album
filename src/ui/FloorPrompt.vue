@@ -140,8 +140,14 @@ function cancel(): void {
             </div>
           </div>
           <div class="bba-floor-dupe-actions">
-            <button type="button" @click="openExisting('rewrite')">重新生成</button>
-            <button type="button" @click="openExisting('artist')">换画师</button>
+            <button class="is-primary" type="button" @click="openExisting('artist')">
+              <strong>换画师</strong>
+              <small>保留提示词，只换画风</small>
+            </button>
+            <button type="button" @click="openExisting('rewrite')">
+              <strong>重写提示词</strong>
+              <small>重新写 tag 再画</small>
+            </button>
           </div>
         </div>
 
@@ -346,19 +352,36 @@ function cancel(): void {
   line-height: 1.55;
 }
 .bba-floor-dupe-actions {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 6px;
-  margin-top: 8px;
+  margin-top: 9px;
 }
 .bba-floor-dupe-actions button {
-  height: 27px;
-  padding: 0 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 7px 9px;
   border: 1px solid rgba(255, 190, 110, 0.28);
-  border-radius: 7px;
+  border-radius: 8px;
   background: transparent;
   color: #ffc47e;
-  font-size: 9.5px;
+  text-align: left;
   cursor: pointer;
+}
+.bba-floor-dupe-actions button strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+.bba-floor-dupe-actions button small {
+  font-size: 9px;
+  color: var(--bba-dim);
+  line-height: 1.35;
+}
+.bba-floor-dupe-actions button.is-primary {
+  background: rgba(255, 190, 110, 0.1);
+  border-color: rgba(255, 190, 110, 0.42);
 }
 .bba-floor-error {
   margin: 10px 0 0;
