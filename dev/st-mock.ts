@@ -157,6 +157,19 @@ check(
   document.querySelectorAll('.bba-editor-panel select').length === 0 &&
     document.querySelectorAll('.bba-editor-panel .bba-select-trigger').length >= 2,
 );
+const editorTriggers = [...document.querySelectorAll<HTMLButtonElement>('.bba-editor-panel .bba-select-trigger')];
+editorTriggers[2]?.click();
+await waitFor('.bba-select-pop');
+const sizeOptionLabels = [...document.querySelectorAll('.bba-editor-panel .bba-select-option')].map(
+  (node) => node.textContent || '',
+);
+check(
+  '画幅可切换且包含 704×1408',
+  sizeOptionLabels.length >= 5 && sizeOptionLabels.some((label) => label.includes('704×1408')),
+  `${sizeOptionLabels.length} 项`,
+);
+editorTriggers[2]?.click();
+await wait(120);
 (document.querySelector<HTMLButtonElement>('.bba-cover-pick'))?.click();
 await waitFor('.bba-cover-sheet');
 const coverButtons = document.querySelectorAll('.bba-cover-grid button');

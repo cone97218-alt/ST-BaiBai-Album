@@ -35,7 +35,7 @@ import {
   visibleWorks,
   updateChapter,
   workFolderName,
-  workPageSize,
+  workSizeLabel,
   type ScrollChapter,
   type ScrollWork,
 } from '@/state/scroll';
@@ -420,7 +420,7 @@ onMounted(() => {
               <span>{{ selectedWork.recipe.presetName }}</span>
               <span>{{ selectedWork.recipe.artistName || '无画师串' }}</span>
               <span>{{ selectedWork.recipe.minPages }}{{ selectedWork.recipe.maxPages !== selectedWork.recipe.minPages ? `-${selectedWork.recipe.maxPages}` : '' }} 页/话</span>
-              <span>{{ workPageSize(selectedWork.recipe).width }}×{{ workPageSize(selectedWork.recipe).height }}</span>
+              <span>{{ workSizeLabel(selectedWork.recipe) }}</span>
             </div>
             <p v-if="selectedWork.note" class="bba-detail-note">{{ selectedWork.note }}</p>
             <div class="bba-detail-actions">

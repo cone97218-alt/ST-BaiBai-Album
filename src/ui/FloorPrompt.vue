@@ -12,7 +12,7 @@ import {
   scroll,
   scrollGen,
   setActiveWork,
-  workPageSize,
+  workSizeLabel,
 } from '@/state/scroll';
 import Icon from './Icon.vue';
 import SealIcon from './SealIcon.vue';
@@ -125,7 +125,7 @@ function cancel(): void {
               <span>{{ work.recipe.presetName }}</span>
               <span>{{ work.recipe.artistName || '无画师串' }}</span>
               <span>{{ work.recipe.minPages }}{{ work.recipe.maxPages !== work.recipe.minPages ? `-${work.recipe.maxPages}` : '' }} 页</span>
-              <span>{{ workPageSize(work.recipe).width }}×{{ workPageSize(work.recipe).height }}</span>
+              <span>{{ workSizeLabel(work.recipe) }}</span>
             </div>
           </div>
         </div>

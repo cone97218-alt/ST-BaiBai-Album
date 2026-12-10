@@ -17,6 +17,7 @@ import {
   createWork,
   updateWork,
   type ScrollRecipe,
+  type ScrollSize,
   type ScrollWork,
 } from '@/state/scroll';
 import Icon from './Icon.vue';
@@ -36,12 +37,27 @@ const error = ref('');
 const pickingCover = ref(false);
 const uploading = ref(false);
 
+type SizeMode = 'auto' | 'portrait' | 'landscape' | 'comic' | 'custom';
+
+function sizeModeOf(recipe: ScrollRecipe | undefined): SizeMode {
+  if (!recipe) return 'comic';
+  if (recipe.width && recipe.height) {
+    return recipe.width === COMIC_PAGE_WIDTH && recipe.height === COMIC_PAGE_HEIGHT
+      ? 'comic'
+      : 'custom';
+  }
+  return recipe.size;
+}
+
 const draft = reactive({
   title: props.work?.title ?? '',
   cover: props.work?.cover ?? '',
   note: props.work?.note ?? '',
   presetId: props.work?.recipe.presetId ?? '',
   artistId: props.work?.recipe.artistId ?? '',
+  sizeMode: sizeModeOf(props.work?.recipe) as SizeMode,
+  customWidth: props.work?.recipe.width ?? COMIC_PAGE_WIDTH,
+  customHeight: props.work?.recipe.height ?? COMIC_PAGE_HEIGHT,
   minPages: props.work?.recipe.minPages ?? 2,
   maxPages: props.work?.recipe.maxPages ?? 4,
   contextMessages: props.work?.recipe.contextMessages ?? 0,
@@ -60,7 +76,19 @@ const coverCandidates = computed(() => {
   );
 });
 
-const comicSizeLabel = `${COMIC_PAGE_WIDTH} × ${COMIC_PAGE_HEIGHT}`;
+const comicSizeLabel = `${COMIC_PAGE_WIDTH}×${COMIC_PAGE_HEIGHT}`;
+const sizeOptions: Array<{ value: SizeMode; label: string }> = [
+  { value: 'auto', label: '自动（百宝绘按画面）' },
+  { value: 'portrait', label: '竖屏（百宝绘尺寸）' },
+  { value: 'landscape', label: '横屏（百宝绘尺寸）' },
+  { value: 'comic', label: `${comicSizeLabel}（画卷推荐）` },
+  { value: 'custom', label: '自定义尺寸…' },
+];
+const isCustomSize = computed(() => draft.sizeMode === 'custom');
+
+function chooseSizeMode(value: string): void {
+  draft.sizeMode = value as SizeMode;
+}
 const presetOptions = computed(() =>
   presets.value.map((preset) => ({
     value: preset.id,
@@ -173,14 +201,44 @@ function save(): void {
     }
   }
 
+  let width: number | undefined;
+  let height: number | undefined;
+  if (draft.sizeMode === 'comic') {
+    width = COMIC_PAGE_WIDTH;
+    height = COMIC_PAGE_HEIGHT;
+  } else if (draft.sizeMode === 'custom') {
+    width = Math.round(Number(draft.customWidth));
+    height = Math.round(Number(draft.customHeight));
+    const valid =
+      Number.isFinite(width) &&
+      Number.isFinite(height) &&
+      width >= 256 &&
+      height >= 256 &&
+      width <= 2048 &&
+      height <= 2048 &&
+      width % 64 === 0 &&
+      height % 64 === 0;
+    if (!valid) {
+      showToast('自定义宽高需为 64 的倍数，范围 256–2048', 'warning', 5000);
+      return;
+    }
+  }
+  // 固定尺寸时也带一个方向，旧版百宝绘忽略 width/height 时还能按方向出图。
+  const size: ScrollSize =
+    draft.sizeMode === 'auto' || draft.sizeMode === 'portrait' || draft.sizeMode === 'landscape'
+      ? draft.sizeMode
+      : width && height && width >= height
+        ? 'landscape'
+        : 'portrait';
+
   const recipe: ScrollRecipe = {
     presetId: preset.id,
     presetName: preset.name,
     artistId: preset.backend === 'nai' ? (artist?.id ?? '') : '',
     artistName: preset.backend === 'nai' ? (artist?.name ?? '不使用画师串') : '不使用画师串',
-    size: 'portrait',
-    width: COMIC_PAGE_WIDTH,
-    height: COMIC_PAGE_HEIGHT,
+    size,
+    width,
+    height,
     minPages,
     maxPages,
     contextMessages: Math.max(0, Math.round(Number(draft.contextMessages) || 0)),
@@ -275,8 +333,8 @@ function save(): void {
         <div class="bba-field-row">
           <label class="bba-field">
             <span>画幅</span>
-            <input :value="comicSizeLabel" type="text" readonly />
-            <small>画卷专用，覆盖柏宝绘里的横竖尺寸</small>
+            <SelectMenu :model-value="draft.sizeMode" :options="sizeOptions" @update:model-value="chooseSizeMode" />
+            <small v-if="draft.sizeMode === 'comic'">画卷推荐；也可以换成百宝绘尺寸或自定义</small>
           </label>
           <label class="bba-field">
             <span>携带最近 AI 楼数</span>
@@ -284,6 +342,18 @@ function save(): void {
             <small>0 = 跟随柏宝绘设置</small>
           </label>
         </div>
+
+        <div v-if="isCustomSize" class="bba-field-row">
+          <label class="bba-field">
+            <span>宽</span>
+            <input v-model.number="draft.customWidth" type="number" min="256" max="2048" step="64" />
+          </label>
+          <label class="bba-field">
+            <span>高</span>
+            <input v-model.number="draft.customHeight" type="number" min="256" max="2048" step="64" />
+          </label>
+        </div>
+        <p v-if="isCustomSize" class="bba-size-note">宽高需为 64 的倍数，范围 256–2048（NAI 限制）。</p>
 
         <div v-if="isComic" class="bba-field-row">
           <label class="bba-field">
@@ -504,6 +574,12 @@ function save(): void {
 .bba-field small {
   color: var(--bba-dim);
   font-size: 10px;
+}
+.bba-size-note {
+  margin: -2px 2px 10px;
+  color: var(--bba-dim);
+  font-size: 10px;
+  line-height: 1.5;
 }
 .bba-field-row {
   display: grid;
