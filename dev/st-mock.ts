@@ -2,6 +2,7 @@
  * ST 集成自测页：伪造最小可用的 SillyTavern 上下文与 /api/images 服务，
  * 然后加载构建产物 dist/st-baibai-album.js，验证菜单注入、取图、当前聊天提示词与窗口 API。
  */
+import { buildPageLineMap, extractPageTexts, parseDialogueText } from '../src/core/dialogue';
 import { buildChat, installFetch } from './mock-api';
 
 installFetch(window);
@@ -51,6 +52,34 @@ function check(name: string, ok: boolean, detail = ''): void {
   checks.push(`${ok ? '✓' : '✗'} ${name}${detail ? ` — ${detail}` : ''}`);
   result.textContent = checks.join('\n');
 }
+
+// 对白格式契约：解析、Text 提取、页 ↔ 句匹配（不依赖构建产物）。
+const dialogueSample =
+  '“你终于来了。”<tts>林夏|低语|You finally came.</tts>\n雨水敲在车窗上。\n“嗯。”<tts>我|平静|嗯。</tts>';
+const dialogue = parseDialogueText(dialogueSample);
+check(
+  '对白解析：角色/情绪/原文/译文',
+  dialogue.lines.some(
+    (line) =>
+      line.role === '林夏' &&
+      line.emotion === '低语' &&
+      line.text === 'You finally came.' &&
+      line.translation === '你终于来了。',
+  ),
+  `${dialogue.lines.length} 行`,
+);
+check(
+  '对白解析：旁白保留',
+  dialogue.lines.some((line) => line.narration && line.text.includes('雨水敲在车窗上')),
+);
+const pageTexts = extractPageTexts('..., Text: 你终于来了。\n\nText: 嗯。');
+check('页面 Text 提取', pageTexts.length === 2, pageTexts.join(' / '));
+const pageMap = buildPageLineMap([['你终于来了。'], ['嗯。'], []], dialogue.lines);
+check(
+  '页 ↔ 台词匹配',
+  pageMap[0]?.[0] === 0 && pageMap[1]?.[0] === 2 && pageMap[2]?.length === 0,
+  JSON.stringify(pageMap),
+);
 
 await new Promise<void>((resolve, reject) => {
   const script = document.createElement('script');

@@ -30,12 +30,16 @@ const promptError = ref('');
 const chromeVisible = ref(true);
 const showHint = ref(false);
 const ready = ref(false);
+const waiting = ref(false);
 const failed = ref(false);
 const prevSrc = ref('');
 const dragX = ref(0);
 const dragging = ref(false);
 const stageEl = ref<HTMLElement>();
 let hintTimer: ReturnType<typeof setTimeout> | null = null;
+let waitTimer: ReturnType<typeof setTimeout> | null = null;
+/** 已经解码完成的图片地址：切回同一张时直接显示，不再闪转圈。 */
+const loadedSrc = new Set<string>();
 
 const page = computed(() => props.pages[index.value] ?? null);
 const src = computed(() => (page.value ? imageSrc(page.value.path) : ''));
@@ -79,8 +83,13 @@ function warm(url: string, decode = false): void {
   try {
     const img = new hostWindow.Image();
     img.decoding = 'async';
+    img.onload = () => {
+      loadedSrc.add(url);
+      if (img.decode && decode) img.decode().then(() => loadedSrc.add(url)).catch(() => {});
+    };
+    img.onerror = () => loadedSrc.add(url);
     img.src = url;
-    if (decode) img.decode?.().catch(() => {});
+    if (decode && img.decode) img.decode().then(() => loadedSrc.add(url)).catch(() => {});
   } catch {
     /* ignore */
   }
@@ -88,27 +97,50 @@ function warm(url: string, decode = false): void {
 
 function onImageLoad(): void {
   ready.value = true;
+  waiting.value = false;
   failed.value = false;
+  if (src.value) loadedSrc.add(src.value);
+  clearWaitTimer();
 }
 
 function onImageError(): void {
   ready.value = true;
+  waiting.value = false;
   failed.value = true;
+  clearWaitTimer();
+}
+
+function clearWaitTimer(): void {
+  if (waitTimer) clearTimeout(waitTimer);
+  waitTimer = null;
 }
 
 watch(
   src,
   (value, previous) => {
     if (previous && previous !== value) prevSrc.value = previous;
-    ready.value = false;
+    // 预加载过的图直接当作已就绪，避免切页时先闪一下转圈。
+    ready.value = Boolean(value && loadedSrc.has(value));
     failed.value = false;
+    clearWaitTimer();
+    waiting.value = false;
+    if (value && !ready.value) {
+      waitTimer = setTimeout(() => {
+        if (!ready.value) waiting.value = true;
+      }, 180);
+    }
     if (!value) return;
     warm(value, true);
     preloadAround();
     // 缓存命中时 load 事件可能已经错过，下一拍再确认一次。
     void nextTick(() => {
       const img = stageEl.value?.querySelector<HTMLImageElement>('.bba-reader-page.is-top');
-      if (img?.complete && img.naturalWidth > 0) ready.value = true;
+      if (img?.complete && img.naturalWidth > 0) {
+        ready.value = true;
+        waiting.value = false;
+        loadedSrc.add(value);
+        clearWaitTimer();
+      }
     });
   },
   { immediate: true },
@@ -273,6 +305,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   hostWindow.removeEventListener('keydown', onKey);
   if (hintTimer) clearTimeout(hintTimer);
+  clearWaitTimer();
   if (showHint.value) markHintSeen();
 });
 </script>
@@ -310,7 +343,7 @@ onBeforeUnmount(() => {
         />
       </div>
 
-      <div v-if="src && !ready" class="bba-reader-wait"><i /></div>
+      <div v-if="src && waiting && !ready" class="bba-reader-wait"><i /></div>
       <p v-if="failed" class="bba-reader-error">这一页图片没加载出来，检查柏宝绘图库里的文件是否还在。</p>
 
       <button
@@ -444,11 +477,14 @@ onBeforeUnmount(() => {
   border-radius: 50%;
   border: 2px solid rgba(255, 255, 255, 0.16);
   border-top-color: rgba(255, 255, 255, 0.7);
-  animation: bba-reader-spin 0.8s linear infinite;
+  animation: bba-reader-spin 0.8s linear infinite, bba-reader-wait-in 0.2s ease both;
   pointer-events: none;
 }
 @keyframes bba-reader-spin {
   to { transform: rotate(360deg); }
+}
+@keyframes bba-reader-wait-in {
+  from { opacity: 0; }
 }
 .bba-reader-error {
   position: absolute;

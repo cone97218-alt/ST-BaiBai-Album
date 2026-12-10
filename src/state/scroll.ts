@@ -1,8 +1,9 @@
 import { computed, reactive } from 'vue';
 import { coverPathFromSrc, imageSrc, isUploadedCover } from '../core/cover';
+import { extractPageTexts } from '../core/dialogue';
 import { kvGet, kvGetStrict, kvSet, kvSetStrict } from '../core/db';
 import { currentCharacterName, currentChatId } from '../core/env';
-import { FOLDER_PREFIX, deleteImage, listGallery } from '../core/images';
+import { FOLDER_PREFIX, deleteImage, getImageMeta, listGallery } from '../core/images';
 import {
   generateFromRecipe,
   recipeReady,
@@ -33,6 +34,11 @@ export interface ScrollRecipe {
 export interface ScrollPage {
   /** 只存图片路径；提示词/种子/时间以百宝汇 sidecar 为唯一来源。 */
   path: string;
+  /**
+   * 这一页画面上出现的台词（从生成时的 Text: 提取）。
+   * 只存提取后的短文本，不复制整份提示词；用于把页和 TTS 台词对上。
+   */
+  texts?: string[];
 }
 
 export type ScrollVariantKind = 'artist' | 'rewrite';
@@ -540,7 +546,13 @@ function normalizeRecipe(raw: any, fallback?: ScrollRecipe): ScrollRecipe {
 function normalizePages(raw: unknown): ScrollPage[] {
   if (!Array.isArray(raw)) return [];
   return raw
-    .map((page) => (page && typeof page.path === 'string' && page.path.trim() ? { path: page.path.trim() } : null))
+    .map((page): ScrollPage | null => {
+      if (!page || typeof page.path !== 'string' || !page.path.trim()) return null;
+      const texts = Array.isArray(page.texts)
+        ? page.texts.filter((text: unknown): text is string => typeof text === 'string' && Boolean(text.trim()))
+        : undefined;
+      return { path: page.path.trim(), texts: texts?.length ? texts : undefined };
+    })
     .filter((page): page is ScrollPage => Boolean(page))
     .slice(0, 2000);
 }
@@ -879,6 +891,41 @@ function repairDeletedCover(work: ScrollWork, deleted: string[]): void {
   work.cover = first ? imageSrc(first) : '';
 }
 
+const pageTextTried = new Set<string>();
+
+/**
+ * 旧画卷的页没有存 texts：打开阅读器时按需读侧写，把 Text: 补出来。
+ * 每页只试一次；补到后由调用方 persist。
+ */
+export async function backfillPageTexts(pages: ScrollPage[]): Promise<boolean> {
+  const missing = pages.filter(
+    (page) => !page.texts?.length && !pageTextTried.has(normalizePath(page.path)),
+  );
+  if (!missing.length) return false;
+  let changed = false;
+  let cursor = 0;
+  const worker = async (): Promise<void> => {
+    while (cursor < missing.length) {
+      const page = missing[cursor];
+      cursor += 1;
+      const key = normalizePath(page.path);
+      try {
+        const meta = await getImageMeta(`/${key}`);
+        const texts = extractPageTexts(meta?.prompt || '');
+        if (texts.length) {
+          page.texts = texts;
+          changed = true;
+        }
+      } catch {
+        /* 读不到侧写就当这页没有台词 */
+      }
+      pageTextTried.add(key);
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  return changed;
+}
+
 export interface DeleteOptions {
   /** 同时从柏宝汇删除图片文件；默认只删画卷目录。 */
   deleteImages?: boolean;
@@ -1174,7 +1221,7 @@ export async function generateArtistVariant(
         },
         { signal: controller.signal },
       );
-      if (result.path) pages.push({ path: result.path });
+      if (result.path) pages.push({ path: result.path, texts: extractPageTexts(result.prompt) });
     }
     if (!pages.length) throw new Error('重画没有产出可用的图片');
     // 生成期间画卷可能被重新读取/切换，必须挂回当前数组里的同一本、同一话。
@@ -1258,7 +1305,7 @@ export async function generateChapterRewrite(
 
     const pages: ScrollPage[] = result.pages
       .filter((page) => Boolean(page.path))
-      .map((page) => ({ path: page.path! }));
+      .map((page) => ({ path: page.path!, texts: extractPageTexts(page.prompt) }));
     if (!pages.length) throw new Error('重写后没有产出可用的图片');
     const liveWork = scroll.works.find((item) => item.id === work.id);
     const liveChapter = liveWork?.chapters.find((item) => item.id === chapter.id);
@@ -1347,7 +1394,7 @@ export async function generateScrollChapter(
     const now = Date.now();
     const pages: ScrollPage[] = result.pages
       .filter((page) => Boolean(page.path))
-      .map((page) => ({ path: page.path! }));
+      .map((page) => ({ path: page.path!, texts: extractPageTexts(page.prompt) }));
     if (!pages.length) throw new Error('图已经生成，但落盘失败，没有可加入画卷的页');
 
     // 生成期间画卷可能被重新读取；必须挂回当前数组里的同一本，不能再往旧对象上挂。
