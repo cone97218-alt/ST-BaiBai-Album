@@ -18,7 +18,9 @@ declare global {
 const RT_KEY = '__ST_BAI_BAI_ALBUM_DISPOSE__';
 const MENU_ID = 'bba-menu-entry';
 const ROOT_ID = 'st-baibai-album-root';
-const BUILD = BUILD_HASH === '__ALBUM_BUILD_HASH__' ? 'dev' : BUILD_HASH;
+// 构建会把占位符替换成真实 hash；开发态保留占位符。这里用格式判断，
+// 避免占位符同时出现在比较式里被一起替换，导致永远显示 dev。
+const BUILD = /^[0-9a-f]{8,16}$/.test(BUILD_HASH) ? BUILD_HASH : 'dev';
 
 interface Runtime {
   dispose: () => void;

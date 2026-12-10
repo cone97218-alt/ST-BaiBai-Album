@@ -17,8 +17,8 @@ const cacheCount = ref<number | null>(null);
 
 void thumbsCount().then((n) => (cacheCount.value = n));
 
-const buildLabel = computed(() => (BUILD_HASH === '__ALBUM_BUILD_HASH__' ? 'dev' : BUILD_HASH));
-const versionLabel = computed(() => (VERSION === '__ALBUM_VERSION__' ? '0.1.0-dev' : VERSION));
+const buildLabel = computed(() => (/^[0-9a-f]{8,16}$/.test(BUILD_HASH) ? BUILD_HASH : 'dev'));
+const versionLabel = computed(() => (/^\d+\.\d+/.test(VERSION) ? VERSION : '0.1.0-dev'));
 
 async function checkUpdate(): Promise<void> {
   if (checking.value) return;
