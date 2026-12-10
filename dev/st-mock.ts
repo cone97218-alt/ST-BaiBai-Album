@@ -8,7 +8,7 @@ installFetch(window);
 
 (window as any).SillyTavern = {
   getContext: () => ({
-    chat: buildChat(),
+    chat: buildChat(new URLSearchParams(location.search).get('slow') === '1'),
     chatId: 'mock-chat',
     name2: '公路求生',
     characters: [{ name: '公路求生' }],

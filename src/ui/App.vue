@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { hostDocument, hostWindow } from '@/core/env';
 import { settings } from '@/core/settings';
+import { allSkins, ensureSkin } from '@/theme/skins';
 import {
   album,
   characters,
@@ -23,6 +24,56 @@ const scrollEl = ref<HTMLElement>();
 const searchEl = ref<HTMLInputElement>();
 let savedScroll = 0;
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+/* —— 明暗：跟随酒馆时用正文颜色判断，避免只看 media query 而忽略酒馆主题 —— */
+const hostDark = ref(true);
+
+function parseRgb(input: string): [number, number, number] | null {
+  const m = /rgba?\(([^)]+)\)/.exec(input || '');
+  if (!m) return null;
+  const parts = m[1].split(',').map((v) => Number.parseFloat(v));
+  if (parts.length < 3 || parts.some((v) => Number.isNaN(v))) return null;
+  return [parts[0], parts[1], parts[2]];
+}
+
+function luminance([r, g, b]: [number, number, number]): number {
+  const f = (c: number): number => {
+    const x = c / 255;
+    return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+}
+
+function detectHostMode(): boolean {
+  try {
+    const body = hostDocument.body;
+    const cs = hostWindow.getComputedStyle(body);
+    const rgb = parseRgb(cs.color) || parseRgb(cs.backgroundColor);
+    if (rgb) return luminance(rgb) > 0.55;
+    const custom = hostWindow
+      .getComputedStyle(hostDocument.documentElement)
+      .getPropertyValue('--SmartThemeBodyColor');
+    const customRgb = parseRgb(custom);
+    if (customRgb) return luminance(customRgb) > 0.55;
+  } catch {
+    /* ignore */
+  }
+  try {
+    return hostWindow.matchMedia('(prefers-color-scheme: dark)').matches;
+  } catch {
+    return true;
+  }
+}
+
+const resolvedMode = computed<'light' | 'dark'>(() =>
+  settings.appearance === 'auto' ? (hostDark.value ? 'dark' : 'light') : settings.appearance,
+);
+
+function toggleMode(): void {
+  settings.appearance = resolvedMode.value === 'dark' ? 'light' : 'dark';
+}
+
+const skins = computed(() => allSkins());
 
 const hero = computed<AlbumItem | null>(() => (filteredItems.value.length ? filteredItems.value[0] : null));
 
@@ -53,10 +104,10 @@ const sections = computed<Section[]>(() => {
   if (!settings.timeline) return [{ key: 'all', label: '', items }];
   const map = new Map<string, Section>();
   for (const item of items) {
-    const key = monthKey(item.createdAt);
+    const key = monthKey(item.sortAt ?? item.createdAt);
     const existing = map.get(key);
     if (existing) existing.items.push(item);
-    else map.set(key, { key, label: monthLabel(item.createdAt), items: [item] });
+    else map.set(key, { key, label: monthLabel(item.sortAt ?? item.createdAt), items: [item] });
   }
   const out = [...map.values()];
   out.sort((a, b) => {
@@ -96,6 +147,17 @@ function scheduleRefresh(): void {
     refreshTimer = null;
     if (ui.open) void refreshAlbum(true);
   }, 700);
+}
+
+/** 从别处（柏宝绘自己的画廊）删了图，回到相册时自动重读磁盘，保持同步。 */
+function onWindowFocus(): void {
+  if (!ui.open) return;
+  if (Date.now() - album.refreshedAt < 20_000) return;
+  scheduleRefresh();
+}
+
+function onVisibilityChange(): void {
+  if (hostDocument.visibilityState === 'visible') onWindowFocus();
 }
 
 function close(): void {
@@ -201,13 +263,31 @@ watch([() => album.character, () => album.query, () => album.favoritesOnly], () 
   if (ui.lightboxId) ui.lightboxId = '';
 });
 
+let themeObserver: MutationObserver | null = null;
+
 onMounted(() => {
+  hostDark.value = detectHostMode();
+  const Observer = hostWindow.MutationObserver || MutationObserver;
+  themeObserver = new Observer(() => {
+    hostDark.value = detectHostMode();
+  });
+  themeObserver.observe(hostDocument.documentElement, {
+    attributes: true,
+    attributeFilter: ['class', 'style', 'data-theme'],
+  });
+  themeObserver.observe(hostDocument.body, { attributes: true, attributeFilter: ['class', 'style'] });
   hostWindow.addEventListener('keydown', onKey);
+  hostWindow.addEventListener('focus', onWindowFocus);
+  hostDocument.addEventListener('visibilitychange', onVisibilityChange);
   bindChatEvents();
 });
 
 onBeforeUnmount(() => {
+  themeObserver?.disconnect();
+  themeObserver = null;
   hostWindow.removeEventListener('keydown', onKey);
+  hostWindow.removeEventListener('focus', onWindowFocus);
+  hostDocument.removeEventListener('visibilitychange', onVisibilityChange);
   unbindChatEvents();
   lockBody(false);
   if (refreshTimer) clearTimeout(refreshTimer);
@@ -215,24 +295,38 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="bba-root" :class="{ 'bba-no-motion': !settings.motion }">
+  <div
+    class="bba-root"
+    :class="{ 'bba-no-motion': !settings.motion }"
+    :data-mode="resolvedMode"
+    :data-skin="settings.skin"
+  >
     <Transition name="bba-scrim">
       <div v-if="ui.open" class="bba-scrim" @click="close" />
     </Transition>
 
     <Transition name="bba-panel">
-      <section v-if="ui.open" class="bba-panel" role="dialog" aria-label="柏宝绘相册">
+      <section v-if="ui.open" class="bba-panel" role="dialog" aria-label="相册">
         <div class="bba-ambient" aria-hidden="true"><i /><i /><i /></div>
 
         <header class="bba-head">
           <div class="bba-brand">
             <span class="bba-logo"><Icon name="image" :size="17" /></span>
             <div class="bba-brand-text">
-              <strong>柏宝绘相册</strong>
+              <strong>相册</strong>
               <small>{{ album.items.length }} 张 · {{ totalChars }} 个角色</small>
             </div>
           </div>
           <div class="bba-head-actions">
+            <button
+              class="bba-round-btn"
+              type="button"
+              :aria-label="resolvedMode === 'dark' ? '切换到浅色' : '切换到深色'"
+              :title="settings.appearance === 'auto' ? '跟随酒馆（点击固定为相反明暗）' : '切换明暗'"
+              @click="toggleMode"
+            >
+              <Icon :name="resolvedMode === 'dark' ? 'sun' : 'moon'" :size="17" />
+            </button>
             <button class="bba-round-btn" type="button" aria-label="刷新" @click="doRefresh">
               <Icon name="refresh" :size="17" />
             </button>
@@ -245,8 +339,8 @@ onBeforeUnmount(() => {
           </div>
         </header>
 
-        <div ref="scrollEl" class="bba-scroll">
-          <div v-if="hero && !album.query.trim() && !album.favoritesOnly" class="bba-hero" @click="openAt(0)">
+        <div ref="scrollEl" class="bba-scroll" :class="{ 'bba-hide-scrollbar': settings.hideScrollbar }">
+          <div v-if="hero && album.ready && !album.query.trim() && !album.favoritesOnly" class="bba-hero" @click="openAt(0)">
             <img class="bba-hero-img" :src="hero.src" :alt="hero.character" decoding="async" />
             <div class="bba-hero-veil" />
             <div class="bba-hero-body">
@@ -264,7 +358,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div v-if="characters.length" class="bba-rail" role="tablist" aria-label="角色">
+          <div v-if="album.ready && characters.length" class="bba-rail" role="tablist" aria-label="角色">
             <button
               class="bba-char"
               type="button"
@@ -323,7 +417,15 @@ onBeforeUnmount(() => {
           <div v-if="album.hydrating" class="bba-progress"><i :style="{ width: progress + '%' }" /></div>
 
           <div class="bba-body">
-            <div v-if="album.loading && !album.items.length" class="bba-grid is-skeleton">
+            <div v-if="!album.ready" class="bba-preparing">
+              <div class="bba-preparing-orb"><i /><i /><i /></div>
+              <h3>正在整理相册</h3>
+              <p>第一次打开需要读一遍图片的时间与提示词，之后就快了。</p>
+              <div class="bba-preparing-bar"><i :style="{ width: Math.max(6, progress) + '%' }" /></div>
+              <span class="bba-preparing-num">{{ album.hydrateDone }} / {{ album.hydrateTotal }}</span>
+            </div>
+
+            <div v-else-if="album.loading && !album.items.length" class="bba-grid is-skeleton">
               <div v-for="n in 12" :key="n" class="bba-skel" :style="{ animationDelay: n * 40 + 'ms' }" />
             </div>
 
@@ -410,7 +512,7 @@ onBeforeUnmount(() => {
 .bba-scrim {
   position: fixed;
   inset: 0;
-  background: rgba(4, 4, 8, 0.62);
+  background: var(--bba-scrim);
   backdrop-filter: blur(10px) saturate(0.9);
   -webkit-backdrop-filter: blur(10px) saturate(0.9);
 }
@@ -423,14 +525,12 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border-radius: 26px;
+  border-radius: var(--bba-radius-panel);
   background: var(--bba-panel-bg);
-  border: 1px solid var(--bba-line);
-  box-shadow:
-    0 60px 140px -40px rgba(0, 0, 0, 0.85),
-    0 0 0 1px rgba(255, 255, 255, 0.02) inset;
-  backdrop-filter: blur(30px) saturate(1.15);
-  -webkit-backdrop-filter: blur(30px) saturate(1.15);
+  border: 1px solid var(--bba-panel-border);
+  box-shadow: var(--bba-shadow-panel);
+  backdrop-filter: blur(var(--bba-blur)) saturate(1.15);
+  -webkit-backdrop-filter: blur(var(--bba-blur)) saturate(1.15);
 }
 .bba-ambient {
   position: absolute;
@@ -475,8 +575,8 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 16px;
   padding: 16px 20px 12px 22px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-  background: linear-gradient(to bottom, rgba(20, 20, 26, 0.6), transparent);
+  border-bottom: 1px solid rgba(var(--bba-ink-rgb), 0.05);
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--bba-bar-bg) 62%, transparent), transparent);
 }
 .bba-brand {
   display: flex;
@@ -521,14 +621,14 @@ onBeforeUnmount(() => {
   place-items: center;
   border: 1px solid transparent;
   border-radius: 50%;
-  color: rgba(255, 255, 255, 0.72);
-  background: rgba(255, 255, 255, 0.055);
+  color: rgba(var(--bba-ink-rgb), 0.72);
+  background: rgba(var(--bba-ink-rgb), 0.055);
   cursor: pointer;
   transition: background 0.2s ease, color 0.2s ease, transform 0.2s ease;
 }
 .bba-round-btn:hover {
-  background: rgba(255, 255, 255, 0.12);
-  color: #fff;
+  background: rgba(var(--bba-ink-rgb), 0.12);
+  color: var(--bba-text-strong);
 }
 .bba-round-btn:active {
   transform: scale(0.93);
@@ -545,21 +645,21 @@ onBeforeUnmount(() => {
   overflow-x: hidden;
   padding: 0 22px 0;
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+  scrollbar-color: rgba(var(--bba-ink-rgb), 0.16) transparent;
   overscroll-behavior: contain;
 }
 .bba-scroll::-webkit-scrollbar {
   width: 8px;
 }
 .bba-scroll::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(var(--bba-ink-rgb), 0.14);
   border-radius: 8px;
 }
 .bba-hero {
   position: relative;
   margin-top: 14px;
-  height: 250px;
-  border-radius: 20px;
+  height: var(--bba-hero-h);
+  border-radius: calc(var(--bba-radius-card) + 6px);
   overflow: hidden;
   cursor: pointer;
   isolation: isolate;
@@ -625,16 +725,32 @@ onBeforeUnmount(() => {
   gap: 8px;
   margin-top: 13px;
 }
+/* Hero 永远压在照片上，按钮/文字要保持「照片上的白色」，不跟随明暗反转 */
+.bba-hero .bba-cta {
+  background: rgba(255, 255, 255, 0.94);
+  color: #1a1414;
+  border-color: rgba(255, 255, 255, 0.16);
+}
+.bba-hero .bba-cta:hover {
+  background: #fff;
+}
+.bba-hero .bba-cta.is-ghost {
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.88);
+}
+.bba-hero .bba-cta.is-ghost:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
 .bba-cta {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   height: 33px;
   padding: 0 15px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(var(--bba-ink-rgb), 0.16);
   border-radius: 11px;
-  background: rgba(255, 255, 255, 0.94);
-  color: #1a1414;
+  background: var(--bba-strong-bg);
+  color: var(--bba-strong-text);
   font-size: 11.5px;
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -642,17 +758,17 @@ onBeforeUnmount(() => {
   transition: transform 0.2s ease, background 0.2s ease;
 }
 .bba-cta:hover {
-  background: #fff;
+  background: var(--bba-strong-bg-hover);
   transform: translateY(-1px);
 }
 .bba-cta.is-ghost {
-  background: rgba(255, 255, 255, 0.1);
-  color: rgba(255, 255, 255, 0.88);
+  background: rgba(var(--bba-ink-rgb), 0.1);
+  color: rgba(var(--bba-ink-rgb), 0.88);
   backdrop-filter: blur(10px);
   font-weight: 500;
 }
 .bba-cta.is-ghost:hover {
-  background: rgba(255, 255, 255, 0.18);
+  background: rgba(var(--bba-ink-rgb), 0.18);
 }
 .bba-rail {
   display: flex;
@@ -687,8 +803,8 @@ onBeforeUnmount(() => {
   overflow: hidden;
   display: grid;
   place-items: center;
-  background: rgba(255, 255, 255, 0.07);
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
+  background: rgba(var(--bba-ink-rgb), 0.07);
+  box-shadow: 0 0 0 1px rgba(var(--bba-ink-rgb), 0.08);
   transition: box-shadow 0.24s ease, transform 0.24s ease;
 }
 .bba-char-avatar :deep(img) {
@@ -699,25 +815,25 @@ onBeforeUnmount(() => {
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(var(--bba-ink-rgb), 0.1);
 }
 .bba-char-avatar.is-all {
-  color: rgba(255, 255, 255, 0.72);
+  color: rgba(var(--bba-ink-rgb), 0.72);
   background: linear-gradient(140deg, rgba(255, 157, 122, 0.35), rgba(126, 140, 255, 0.28));
 }
 .bba-char:hover .bba-char-avatar {
   transform: translateY(-1px);
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.22);
+  box-shadow: 0 0 0 2px rgba(var(--bba-ink-rgb), 0.22);
 }
 .bba-char.is-active .bba-char-avatar {
   box-shadow:
-    0 0 0 2px rgba(255, 255, 255, 0.9),
-    0 0 0 5px rgba(255, 157, 122, 0.32);
+    0 0 0 2px rgba(var(--bba-ink-rgb), 0.9),
+    0 0 0 5px rgba(var(--bba-accent-rgb), 0.32);
 }
 .bba-char-name {
   width: 100%;
   font-size: 10.5px;
-  color: rgba(255, 255, 255, 0.6);
+  color: rgba(var(--bba-ink-rgb), 0.6);
   text-align: center;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -725,12 +841,12 @@ onBeforeUnmount(() => {
   transition: color 0.2s ease;
 }
 .bba-char.is-active .bba-char-name {
-  color: #fff;
+  color: var(--bba-text-strong);
 }
 .bba-char-count {
   font-size: 9px;
   line-height: 1;
-  color: rgba(255, 255, 255, 0.3);
+  color: rgba(var(--bba-ink-rgb), 0.3);
   font-variant-numeric: tabular-nums;
   margin-top: -2px;
 }
@@ -743,7 +859,7 @@ onBeforeUnmount(() => {
   gap: 9px;
   margin: 6px -22px 10px;
   padding: 10px 22px;
-  background: linear-gradient(to bottom, rgba(19, 19, 25, 0.94) 55%, rgba(19, 19, 25, 0.72) 85%, transparent);
+  background: linear-gradient(to bottom, var(--bba-bar-bg) 55%, color-mix(in srgb, var(--bba-bar-bg) 72%, transparent) 85%, transparent);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
 }
@@ -756,14 +872,14 @@ onBeforeUnmount(() => {
   height: 36px;
   padding: 0 12px;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.055);
-  color: rgba(255, 255, 255, 0.42);
+  background: rgba(var(--bba-ink-rgb), 0.06);
+  border: 1px solid rgba(var(--bba-ink-rgb), 0.055);
+  color: rgba(var(--bba-ink-rgb), 0.42);
   transition: background 0.2s ease, border-color 0.2s ease;
 }
 .bba-search:focus-within {
-  background: rgba(255, 255, 255, 0.09);
-  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(var(--bba-ink-rgb), 0.09);
+  border-color: rgba(var(--bba-ink-rgb), 0.14);
 }
 .bba-search input {
   flex: 1;
@@ -771,12 +887,12 @@ onBeforeUnmount(() => {
   border: 0;
   outline: 0;
   background: none;
-  color: rgba(255, 255, 255, 0.92);
+  color: rgba(var(--bba-ink-rgb), 0.92);
   font-size: 12.5px;
   font-family: inherit;
 }
 .bba-search input::placeholder {
-  color: rgba(255, 255, 255, 0.32);
+  color: rgba(var(--bba-ink-rgb), 0.32);
 }
 .bba-search input::-webkit-search-cancel-button {
   display: none;
@@ -788,8 +904,8 @@ onBeforeUnmount(() => {
   place-items: center;
   border: 0;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.12);
-  color: rgba(255, 255, 255, 0.7);
+  background: rgba(var(--bba-ink-rgb), 0.12);
+  color: rgba(var(--bba-ink-rgb), 0.7);
   cursor: pointer;
 }
 .bba-chip {
@@ -799,21 +915,21 @@ onBeforeUnmount(() => {
   height: 36px;
   padding: 0 13px;
   flex: none;
-  border: 1px solid rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(var(--bba-ink-rgb), 0.07);
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.045);
-  color: rgba(255, 255, 255, 0.6);
+  background: rgba(var(--bba-ink-rgb), 0.045);
+  color: rgba(var(--bba-ink-rgb), 0.6);
   font-size: 11.5px;
   cursor: pointer;
   transition: all 0.2s ease;
 }
 .bba-chip:hover {
-  background: rgba(255, 255, 255, 0.09);
+  background: rgba(var(--bba-ink-rgb), 0.09);
 }
 .bba-chip.is-on {
-  color: #ffb0a6;
-  background: rgba(255, 120, 110, 0.12);
-  border-color: rgba(255, 120, 110, 0.28);
+  color: var(--bba-accent);
+  background: var(--bba-accent-soft);
+  border-color: var(--bba-accent-line);
 }
 .bba-chip.is-on :deep(path) {
   fill: currentColor;
@@ -824,7 +940,7 @@ onBeforeUnmount(() => {
   padding: 3px;
   flex: none;
   border-radius: 11px;
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(var(--bba-ink-rgb), 0.05);
 }
 .bba-viewtoggle button {
   width: 30px;
@@ -834,20 +950,20 @@ onBeforeUnmount(() => {
   border: 0;
   border-radius: 8px;
   background: none;
-  color: rgba(255, 255, 255, 0.4);
+  color: rgba(var(--bba-ink-rgb), 0.4);
   cursor: pointer;
   transition: background 0.2s ease, color 0.2s ease;
 }
 .bba-viewtoggle button.is-on {
-  background: rgba(255, 255, 255, 0.12);
-  color: #fff;
+  background: rgba(var(--bba-ink-rgb), 0.12);
+  color: var(--bba-text-strong);
 }
 .bba-filter-count {
   flex: none;
   min-width: 26px;
   text-align: right;
   font-size: 10.5px;
-  color: rgba(255, 255, 255, 0.34);
+  color: rgba(var(--bba-ink-rgb), 0.34);
   font-variant-numeric: tabular-nums;
 }
 .bba-progress {
@@ -855,13 +971,13 @@ onBeforeUnmount(() => {
   margin: -6px 0 10px;
   border-radius: 2px;
   overflow: hidden;
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(var(--bba-ink-rgb), 0.06);
 }
 .bba-progress i {
   display: block;
   height: 100%;
   border-radius: 2px;
-  background: linear-gradient(90deg, #ff9d7a, #ffd1a8);
+  background: linear-gradient(90deg, var(--bba-accent), color-mix(in srgb, var(--bba-accent) 45%, #fff));
   transition: width 0.3s ease;
 }
 .bba-body {
@@ -869,22 +985,22 @@ onBeforeUnmount(() => {
 }
 .bba-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(122px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(var(--bba-tile-min), 1fr));
+  gap: var(--bba-gap);
   padding-bottom: 4px;
 }
 .bba-grid.is-masonry {
   display: block;
-  column-width: 140px;
-  column-gap: 10px;
+  column-width: calc(var(--bba-tile-min) + 18px);
+  column-gap: var(--bba-gap);
 }
 .bba-grid.is-skeleton {
   margin-top: 6px;
 }
 .bba-skel {
   aspect-ratio: 1;
-  border-radius: 14px;
-  background: linear-gradient(100deg, rgba(255, 255, 255, 0.035) 20%, rgba(255, 255, 255, 0.075) 38%, rgba(255, 255, 255, 0.035) 56%);
+  border-radius: var(--bba-radius-card);
+  background: linear-gradient(100deg, rgba(var(--bba-ink-rgb), 0.035) 20%, rgba(var(--bba-ink-rgb), 0.075) 38%, rgba(var(--bba-ink-rgb), 0.035) 56%);
   background-size: 200% 100%;
   animation: bba-shimmer 1.5s infinite linear;
 }
@@ -892,16 +1008,14 @@ onBeforeUnmount(() => {
   margin-bottom: 14px;
 }
 .bba-month-head {
-  position: sticky;
-  top: 50px;
+  position: relative;
+  top: auto;
   z-index: 6;
   display: flex;
   align-items: baseline;
   gap: 8px;
-  padding: 8px 2px 8px;
-  background: linear-gradient(to bottom, rgba(20, 20, 26, 0.95) 60%, transparent);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  padding: 14px 2px 9px;
+  background: none;
 }
 .bba-month-head h2 {
   margin: 0;
@@ -909,17 +1023,89 @@ onBeforeUnmount(() => {
   font-size: 17px;
   font-weight: 600;
   letter-spacing: 0.04em;
-  color: rgba(255, 255, 255, 0.9);
+  color: rgba(var(--bba-ink-rgb), 0.9);
 }
 .bba-month-head span {
   font-size: 10px;
-  color: rgba(255, 255, 255, 0.32);
+  color: rgba(var(--bba-ink-rgb), 0.32);
   font-variant-numeric: tabular-nums;
 }
 .bba-month-head i {
   flex: 1;
   height: 1px;
-  background: linear-gradient(to right, rgba(255, 255, 255, 0.08), transparent);
+  background: linear-gradient(to right, rgba(var(--bba-ink-rgb), 0.08), transparent);
+}
+.bba-preparing {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 56px 20px 46px;
+}
+.bba-preparing-orb {
+  position: relative;
+  width: 58px;
+  height: 58px;
+  margin-bottom: 16px;
+}
+.bba-preparing-orb i {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  border-top-color: var(--bba-accent);
+  animation: bba-spin 1.1s linear infinite;
+}
+.bba-preparing-orb i:nth-child(2) {
+  inset: 7px;
+  border-top-color: transparent;
+  border-right-color: color-mix(in srgb, var(--bba-accent) 55%, transparent);
+  animation-duration: 1.6s;
+  animation-direction: reverse;
+}
+.bba-preparing-orb i:nth-child(3) {
+  inset: 16px;
+  border-top-color: transparent;
+  border-bottom-color: color-mix(in srgb, var(--bba-accent) 35%, transparent);
+  animation-duration: 2.1s;
+}
+@keyframes bba-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.bba-preparing h3 {
+  margin: 0 0 5px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.bba-preparing p {
+  margin: 0;
+  font-size: 11.5px;
+  color: rgba(var(--bba-ink-rgb), 0.4);
+  line-height: 1.7;
+}
+.bba-preparing-bar {
+  width: min(220px, 60vw);
+  height: 3px;
+  margin-top: 16px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: rgba(var(--bba-ink-rgb), 0.07);
+}
+.bba-preparing-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--bba-accent), color-mix(in srgb, var(--bba-accent) 40%, #fff));
+  transition: width 0.3s ease;
+}
+.bba-preparing-num {
+  margin-top: 7px;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: rgba(var(--bba-ink-rgb), 0.28);
+  font-variant-numeric: tabular-nums;
 }
 .bba-empty {
   display: flex;
@@ -934,9 +1120,9 @@ onBeforeUnmount(() => {
   display: grid;
   place-items: center;
   border-radius: 22px;
-  color: rgba(255, 255, 255, 0.5);
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  color: rgba(var(--bba-ink-rgb), 0.5);
+  background: rgba(var(--bba-ink-rgb), 0.05);
+  border: 1px solid rgba(var(--bba-ink-rgb), 0.06);
   margin-bottom: 14px;
 }
 .bba-empty h3 {
@@ -947,15 +1133,15 @@ onBeforeUnmount(() => {
 .bba-empty p {
   margin: 0;
   font-size: 11.5px;
-  color: rgba(255, 255, 255, 0.4);
+  color: rgba(var(--bba-ink-rgb), 0.4);
   line-height: 1.7;
 }
 .bba-empty-actions {
   margin-top: 16px;
 }
 .bba-empty-actions .bba-cta {
-  background: rgba(255, 255, 255, 0.1);
-  color: rgba(255, 255, 255, 0.9);
+  background: rgba(var(--bba-ink-rgb), 0.1);
+  color: rgba(var(--bba-ink-rgb), 0.9);
   backdrop-filter: blur(8px);
 }
 .bba-foot {
@@ -964,7 +1150,7 @@ onBeforeUnmount(() => {
   gap: 6px;
   padding: 22px 0 24px;
   font-size: 10px;
-  color: rgba(255, 255, 255, 0.24);
+  color: rgba(var(--bba-ink-rgb), 0.24);
   letter-spacing: 0.05em;
 }
 .bba-dot {
@@ -976,13 +1162,13 @@ onBeforeUnmount(() => {
   padding: 6px 0 20px;
 }
 .bba-more .bba-cta {
-  background: rgba(255, 255, 255, 0.08);
-  color: rgba(255, 255, 255, 0.82);
-  border-color: rgba(255, 255, 255, 0.1);
+  background: rgba(var(--bba-ink-rgb), 0.08);
+  color: rgba(var(--bba-ink-rgb), 0.82);
+  border-color: rgba(var(--bba-ink-rgb), 0.1);
   backdrop-filter: blur(8px);
 }
 .bba-more .bba-cta:hover {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(var(--bba-ink-rgb), 0.14);
 }
 .bba-toast {
   position: fixed;
@@ -993,10 +1179,10 @@ onBeforeUnmount(() => {
   max-width: min(86vw, 460px);
   padding: 10px 16px;
   border-radius: 13px;
-  background: rgba(24, 24, 30, 0.94);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: 0 18px 40px -14px rgba(0, 0, 0, 0.7);
-  color: rgba(255, 255, 255, 0.92);
+  background: var(--bba-toast-bg);
+  border: 1px solid rgba(var(--bba-ink-rgb), 0.1);
+  box-shadow: 0 18px 40px -14px rgba(0, 0, 0, 0.4);
+  color: rgba(var(--bba-ink-rgb), 0.92);
   font-size: 12px;
   text-align: center;
   backdrop-filter: blur(16px);
@@ -1107,7 +1293,7 @@ onBeforeUnmount(() => {
     column-gap: 7px;
   }
   .bba-month-head {
-    top: 54px;
+    top: auto;
   }
   .bba-filter-count {
     display: none;

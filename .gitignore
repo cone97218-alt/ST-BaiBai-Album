@@ -9,9 +9,16 @@ public/mock/
 .DS_Store
 Thumbs.db
 .tools/
+shots2/
 
-# 只保留 README 用到的三张，其余本地截图不入库
+# 只保留 README / SKINS 用到的截图，其余本地截图不入库
 shots/*
 !shots/desktop.png
-!shots/lightbox.png
+!shots/light.png
+!shots/noir.png
+!shots/lightbox-compact.png
+!shots/lightbox-hidden.png
+!shots/lightbox-panel.png
 !shots/mobile.png
+!shots/mobile-light.png
+!shots/settings.png

@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { copyText, hostDocument, hostWindow, notify } from '@/core/env';
-import { deleteUserImage } from '@/core/images';
 import { parsePrompt, promptForCopy } from '@/core/prompt';
+import { settings } from '@/core/settings';
+import { cachedThumbUrl } from '@/core/thumbs';
 import {
   album,
-  indexOfItem,
   isFavorite,
   jumpToFloor,
   refreshAlbum,
@@ -13,30 +13,41 @@ import {
   toggleFavorite,
 } from '@/state/album';
 import type { AlbumItem } from '@/state/album';
-import { formatDate, formatClock, formatSize } from './format';
+import { formatDate, formatClock } from './format';
 import Icon from './Icon.vue';
 
 const props = defineProps<{ items: AlbumItem[]; startIndex: number }>();
-const emit = defineEmits<{ (e: 'close'): void; (e: 'index', value: number): void }>();
+const emit = defineEmits<{ (e: 'close'): void }>();
 
+const mode = computed(() => settings.lightboxMeta);
 const index = ref(props.startIndex);
-const current = computed<AlbumItem | undefined>(() => props.items[index.value]);
-const parsed = computed(() => parsePrompt(current.value?.prompt));
-const loaded = ref(false);
+const direction = ref(1);
+const infoOpen = ref(mode.value === 'panel');
+const chromeVisible = ref(true);
 const zoomed = ref(false);
+const loaded = ref(false);
 const expanded = ref(false);
 const confirming = ref(false);
 const regenerating = ref(false);
 const regenError = ref('');
 const dragging = ref(false);
 const dragX = ref(0);
-const dragStartX = ref(0);
-const dragStartY = ref(0);
-const sheetOpen = ref(false);
+
+const current = computed<AlbumItem | undefined>(() => props.items[index.value]);
+const parsed = computed(() => parsePrompt(current.value?.prompt));
+const counter = computed(() => `${index.value + 1} / ${props.items.length}`);
+const placeholder = computed(() => {
+  const item = current.value;
+  return item ? cachedThumbUrl(item.id, settings.thumbWidth) || '' : '';
+});
+
+const transitionName = computed(() => (direction.value >= 0 ? 'bba-next' : 'bba-prev'));
 
 watch(
   () => props.startIndex,
-  (v) => (index.value = v),
+  (v) => {
+    index.value = v;
+  },
 );
 
 watch(
@@ -48,8 +59,16 @@ watch(
     confirming.value = false;
     dragX.value = 0;
     regenError.value = '';
+    preloadNeighbors();
   },
+  { immediate: true },
 );
+
+watch(mode, (m) => {
+  infoOpen.value = m === 'panel';
+  chromeVisible.value = true;
+  if (m === 'hidden') armChromeTimer();
+});
 
 const metaRows = computed(() => {
   const item = current.value;
@@ -78,11 +97,27 @@ const ext = computed(() => {
   return m ? m[1].toLowerCase() : 'png';
 });
 
+function preloadNeighbors(): void {
+  const list = props.items;
+  for (const offset of [1, -1]) {
+    const item = list[index.value + offset];
+    if (!item) continue;
+    try {
+      const img = new hostWindow.Image();
+      img.decoding = 'async';
+      img.src = item.src;
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 function go(delta: number): void {
   const next = index.value + delta;
   if (next < 0 || next >= props.items.length) return;
+  direction.value = delta;
   index.value = next;
-  emit('index', next);
+  if (mode.value === 'hidden') armChromeTimer();
 }
 
 function download(): void {
@@ -177,30 +212,64 @@ async function regenerate(): Promise<void> {
   }
 }
 
-function onKey(e: KeyboardEvent): void {
-  if (e.key === 'Escape') emit('close');
-  else if (e.key === 'ArrowLeft') go(-1);
-  else if (e.key === 'ArrowRight') go(1);
+/* —— chrome 自动隐藏（只在「隐藏」模式） —— */
+let chromeTimer: ReturnType<typeof setTimeout> | null = null;
+
+function armChromeTimer(): void {
+  if (chromeTimer) clearTimeout(chromeTimer);
+  if (mode.value !== 'hidden' || infoOpen.value) return;
+  chromeTimer = setTimeout(() => {
+    chromeTimer = null;
+    chromeVisible.value = false;
+  }, 3400);
 }
 
+function showChrome(): void {
+  chromeVisible.value = true;
+  if (mode.value === 'hidden') armChromeTimer();
+}
+
+function onActivity(): void {
+  if (!chromeVisible.value) chromeVisible.value = true;
+  if (mode.value === 'hidden') armChromeTimer();
+}
+
+let lastTap = 0;
+function onStageClick(): void {
+  const now = Date.now();
+  if (now - lastTap < 280) {
+    zoomed.value = !zoomed.value;
+    lastTap = 0;
+    return;
+  }
+  lastTap = now;
+  if (!chromeVisible.value) showChrome();
+}
+
+/* —— 手势 —— */
+let startX = 0;
+let startY = 0;
+
 function onPointerDown(e: PointerEvent): void {
-  if ((e.target as HTMLElement).closest('.bba-lb-info, .bba-lb-bar, .bba-lb-actions, button')) return;
-  dragStartX.value = e.clientX;
-  dragStartY.value = e.clientY;
+  if (zoomed.value) return;
+  if ((e.target as HTMLElement).closest('button, .bba-lb-drawer, .bba-lb-bar, .bba-lb-dock')) return;
+  startX = e.clientX;
+  startY = e.clientY;
   dragging.value = true;
   dragX.value = 0;
 }
 
 function onPointerMove(e: PointerEvent): void {
   if (!dragging.value) return;
-  const dx = e.clientX - dragStartX.value;
-  const dy = e.clientY - dragStartY.value;
-  if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 20) {
+  const dx = e.clientX - startX;
+  const dy = e.clientY - startY;
+  if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 24) {
     dragging.value = false;
     dragX.value = 0;
     return;
   }
   dragX.value = dx;
+  if (!chromeVisible.value) showChrome();
 }
 
 function onPointerUp(): void {
@@ -211,11 +280,26 @@ function onPointerUp(): void {
   if (Math.abs(dx) > 60) go(dx < 0 ? 1 : -1);
 }
 
+function onKey(e: KeyboardEvent): void {
+  if (e.key === 'Escape') {
+    if (infoOpen.value && mode.value !== 'panel') {
+      infoOpen.value = false;
+      return;
+    }
+    emit('close');
+  } else if (e.key === 'ArrowLeft') go(-1);
+  else if (e.key === 'ArrowRight') go(1);
+  else if (e.key === 'i' || e.key === 'I') infoOpen.value = !infoOpen.value;
+}
+
 onMounted(() => {
   hostWindow.addEventListener('keydown', onKey);
+  if (mode.value === 'hidden') armChromeTimer();
 });
+
 onBeforeUnmount(() => {
   hostWindow.removeEventListener('keydown', onKey);
+  if (chromeTimer) clearTimeout(chromeTimer);
 });
 </script>
 
@@ -223,24 +307,24 @@ onBeforeUnmount(() => {
   <div
     v-if="current"
     class="bba-lb"
-    :class="{ 'is-zoomed': zoomed, 'is-dragging': dragging }"
-    @pointerdown="onPointerDown"
-    @pointermove="onPointerMove"
-    @pointerup="onPointerUp"
-    @pointercancel="onPointerUp"
+    :class="[`is-${mode}`, { 'is-zoomed': zoomed, 'is-dragging': dragging, 'is-chrome-hidden': !chromeVisible }]"
+    @pointermove="onActivity"
   >
-    <div class="bba-lb-glow" :style="{ backgroundImage: `url(${current.src})` }" />
+    <div class="bba-lb-aurora" :style="{ backgroundImage: `url(${current.src})` }" />
 
     <header class="bba-lb-bar">
       <button class="bba-lb-icon" type="button" aria-label="关闭" @click="emit('close')">
         <Icon name="close" :size="20" />
       </button>
-      <div class="bba-lb-count">
+      <div class="bba-lb-heading">
         <span class="bba-lb-char">{{ current.character }}</span>
-        <span class="bba-lb-num">{{ index + 1 }} / {{ items.length }}</span>
+        <span class="bba-lb-num">{{ counter }}</span>
       </div>
       <div class="bba-lb-bar-actions">
-        <button class="bba-lb-icon" :class="{ 'is-on': isFavorite(current.id) }" type="button" aria-label="收藏" @click="fav">
+        <button class="bba-lb-icon" :class="{ 'is-on': infoOpen }" type="button" aria-label="提示词与参数" title="提示词与参数（I）" @click="infoOpen = !infoOpen">
+          <Icon name="info" :size="19" />
+        </button>
+        <button class="bba-lb-icon is-fav" :class="{ 'is-on': isFavorite(current.id) }" type="button" aria-label="收藏" @click="fav">
           <Icon name="heart" :size="19" />
         </button>
         <button class="bba-lb-icon" type="button" aria-label="下载" @click="download">
@@ -249,77 +333,122 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <div class="bba-lb-stage" @dblclick="zoomed = !zoomed">
-      <button v-if="index > 0" class="bba-lb-arrow is-left" type="button" aria-label="上一张" @click="go(-1)">
+    <div
+      class="bba-lb-stage"
+      @click="onStageClick"
+      @pointerdown="onPointerDown"
+      @pointerup="onPointerUp"
+      @pointercancel="onPointerUp"
+    >
+      <button v-if="index > 0" class="bba-lb-arrow is-left" type="button" aria-label="上一张" @click.stop="go(-1)">
         <Icon name="chevronLeft" :size="22" />
       </button>
+
       <div class="bba-lb-frame" :style="{ transform: `translateX(${dragX}px)` }">
-        <img
-          class="bba-lb-img"
-          :class="{ 'is-loaded': loaded }"
-          :src="current.src"
-          :alt="current.character"
-          decoding="async"
-          @load="loaded = true"
-        />
+        <div v-if="placeholder" class="bba-lb-placeholder" :style="{ backgroundImage: `url(${placeholder})` }" />
+        <Transition :name="transitionName">
+          <img
+            :key="current.id"
+            class="bba-lb-img"
+            :class="{ 'is-loaded': loaded }"
+            :src="current.src"
+            :alt="current.character"
+            decoding="async"
+            @load="loaded = true"
+          />
+        </Transition>
         <div class="bba-lb-loader" :class="{ 'is-hidden': loaded }"><span /></div>
       </div>
-      <button v-if="index < items.length - 1" class="bba-lb-arrow is-right" type="button" aria-label="下一张" @click="go(1)">
+
+      <button v-if="index < items.length - 1" class="bba-lb-arrow is-right" type="button" aria-label="下一张" @click.stop="go(1)">
         <Icon name="chevronRight" :size="22" />
       </button>
-      <div class="bba-lb-tip">双击放大 · 左右滑动切换</div>
     </div>
 
-    <button class="bba-lb-sheet-handle" type="button" aria-label="展开信息" @click="sheetOpen = !sheetOpen">
-      <span />
-    </button>
+    <!-- 精简模式：只留一个很小的悬浮条 -->
+    <footer v-if="mode === 'compact'" class="bba-lb-dock">
+      <button class="bba-dock-btn" type="button" title="提示词与参数（I）" @click="infoOpen = true">
+        <Icon name="info" :size="15" />
+        <span>提示词</span>
+      </button>
+      <span class="bba-dock-dot" />
+      <span class="bba-dock-counter">{{ counter }}</span>
+      <span class="bba-dock-dot" />
+      <button class="bba-dock-btn is-icon" type="button" :aria-label="isFavorite(current.id) ? '取消收藏' : '收藏'" @click="fav">
+        <Icon name="heart" :size="15" />
+      </button>
+      <button class="bba-dock-btn is-icon" type="button" aria-label="下载" @click="download">
+        <Icon name="download" :size="15" />
+      </button>
+    </footer>
 
-    <aside class="bba-lb-info" :class="{ 'is-open': sheetOpen }">
-      <button class="bba-lb-grab" type="button" aria-label="展开信息" @click="sheetOpen = !sheetOpen"><span /></button>
-      <div class="bba-lb-info-head">
-        <div>
-          <h2 class="bba-lb-title">{{ current.character }}</h2>
-          <p class="bba-lb-sub">{{ formatDate(current.createdAt) }} {{ formatClock(current.createdAt) }}</p>
+    <!-- 隐藏模式：底部只有一条极淡的翻页提示 -->
+    <div v-if="mode === 'hidden'" class="bba-lb-pager">
+      <button type="button" aria-label="上一张" :disabled="index === 0" @click.stop="go(-1)">‹</button>
+      <span>{{ counter }}</span>
+      <button type="button" aria-label="下一张" :disabled="index === items.length - 1" @click.stop="go(1)">›</button>
+    </div>
+
+    <Transition name="bba-fade">
+      <div v-if="infoOpen && mode !== 'panel'" class="bba-lb-drawer-scrim" @click="infoOpen = false" />
+    </Transition>
+
+    <Transition name="bba-drawer">
+      <aside v-if="infoOpen" class="bba-lb-drawer" @click.stop>
+        <div class="bba-lb-grab"><span /></div>
+        <header class="bba-lb-drawer-head">
+          <div>
+            <h2>{{ current.character }}</h2>
+            <p>{{ formatDate(current.createdAt) }} {{ formatClock(current.createdAt) }}</p>
+          </div>
+          <div class="bba-lb-drawer-tools">
+            <button v-if="current.floor != null && current.chatId" class="bba-chip-btn" type="button" @click="jump">
+              <Icon name="jump" :size="13" /> 去楼层
+            </button>
+            <button class="bba-lb-icon is-small" type="button" aria-label="关闭信息" @click="infoOpen = false">
+              <Icon name="close" :size="16" />
+            </button>
+          </div>
+        </header>
+
+        <div class="bba-lb-drawer-body">
+          <div v-if="parsed.main || parsed.nl" class="bba-lb-prompt" :class="{ 'is-expanded': expanded }">
+            <div class="bba-lb-label">
+              提示词
+              <button v-if="(parsed.main + parsed.nl).length > 140" class="bba-lb-more" type="button" @click="expanded = !expanded">
+                {{ expanded ? '收起' : '展开' }}
+              </button>
+            </div>
+            <p v-if="parsed.main" class="bba-lb-main">{{ parsed.main }}</p>
+            <p v-if="parsed.nl" class="bba-lb-nl">{{ parsed.nl }}</p>
+          </div>
+          <p v-else class="bba-lb-noprompt">这张图没有留下提示词记录</p>
+
+          <div class="bba-lb-actions">
+            <button type="button" class="bba-act" @click="copyPrompt"><Icon name="copy" :size="16" /><span>复制提示词</span></button>
+            <button type="button" class="bba-act" :disabled="current.seed == null" @click="copySeed">
+              <Icon name="check" :size="16" /><span>复制种子</span>
+            </button>
+            <button type="button" class="bba-act" :disabled="regenerating" @click="regenerate">
+              <Icon name="sparkles" :size="16" /><span>{{ regenerating ? '生成中…' : '重生成' }}</span>
+            </button>
+            <button type="button" class="bba-act is-danger" :class="{ 'is-confirm': confirming }" @click="remove">
+              <Icon name="trash" :size="16" /><span>{{ confirming ? '确认删除' : '删除' }}</span>
+            </button>
+          </div>
+
+          <p v-if="confirming" class="bba-lb-warn">删除会同时移除磁盘文件，柏宝绘里这张图也会失效。</p>
+          <p v-if="regenError" class="bba-lb-error">{{ regenError }}</p>
+
+          <div v-if="metaRows.length" class="bba-lb-meta">
+            <div v-for="row in metaRows" :key="row.label" class="bba-lb-row">
+              <span class="bba-lb-key">{{ row.label }}</span>
+              <span class="bba-lb-val" :title="row.value">{{ row.value }}</span>
+            </div>
+          </div>
         </div>
-        <button v-if="current.floor != null && current.chatId" class="bba-chip-btn" type="button" @click="jump">
-          <Icon name="jump" :size="13" /> 去楼层
-        </button>
-      </div>
-
-      <div v-if="parsed.main || parsed.nl" class="bba-lb-prompt" :class="{ 'is-expanded': expanded }">
-        <div class="bba-lb-label">
-          提示词
-          <button v-if="(parsed.main + parsed.nl).length > 140" class="bba-lb-more" type="button" @click="expanded = !expanded">
-            {{ expanded ? '收起' : '展开' }}
-          </button>
-        </div>
-        <p v-if="parsed.main" class="bba-lb-main">{{ parsed.main }}</p>
-        <p v-if="parsed.nl" class="bba-lb-nl">{{ parsed.nl }}</p>
-      </div>
-      <p v-else class="bba-lb-noprompt">这张图没有留下提示词记录</p>
-
-      <div class="bba-lb-actions">
-        <button type="button" class="bba-act" @click="copyPrompt"><Icon name="copy" :size="16" /><span>复制提示词</span></button>
-        <button type="button" class="bba-act" :disabled="current.seed == null" @click="copySeed">
-          <Icon name="check" :size="16" /><span>复制种子</span>
-        </button>
-        <button type="button" class="bba-act" :disabled="regenerating" @click="regenerate">
-          <Icon name="sparkles" :size="16" /><span>{{ regenerating ? '生成中…' : '重生成' }}</span>
-        </button>
-        <button type="button" class="bba-act is-danger" :class="{ 'is-confirm': confirming }" @click="remove">
-          <Icon name="trash" :size="16" /><span>{{ confirming ? '确认删除' : '删除' }}</span>
-        </button>
-      </div>
-
-      <p v-if="regenError" class="bba-lb-error">{{ regenError }}</p>
-
-      <div v-if="metaRows.length" class="bba-lb-meta">
-        <div v-for="row in metaRows" :key="row.label" class="bba-lb-row">
-          <span class="bba-lb-key">{{ row.label }}</span>
-          <span class="bba-lb-val" :title="row.value">{{ row.value }}</span>
-        </div>
-      </div>
-    </aside>
+      </aside>
+    </Transition>
   </div>
 </template>
 
@@ -330,9 +459,9 @@ onBeforeUnmount(() => {
   z-index: 100002;
   display: flex;
   flex-direction: column;
-  color: #f6f4f1;
-  background: #08080b;
-  animation: bba-lb-in 0.32s var(--bba-ease, cubic-bezier(0.22, 1, 0.36, 1));
+  color: var(--bba-lb-text);
+  background: var(--bba-lb-bg);
+  animation: bba-lb-in 0.3s var(--bba-ease, cubic-bezier(0.22, 1, 0.36, 1));
   touch-action: pan-y;
   overflow: hidden;
 }
@@ -341,31 +470,37 @@ onBeforeUnmount(() => {
     opacity: 0;
   }
 }
-.bba-lb-glow {
+.bba-lb-aurora {
   position: absolute;
-  inset: -20%;
+  inset: -15%;
   background-size: cover;
   background-position: center;
-  filter: blur(80px) saturate(1.4);
-  opacity: 0.22;
-  transform: scale(1.2);
+  filter: blur(90px) saturate(1.3);
+  opacity: 0.2;
+  transform: scale(1.15);
   pointer-events: none;
+  transition: background-image 0.5s ease;
+}
+.bba-root[data-mode='light'] .bba-lb-aurora {
+  opacity: 0.12;
 }
 .bba-lb::after {
   content: '';
   position: absolute;
   inset: 0;
-  background: radial-gradient(ellipse at 50% 40%, transparent 30%, rgba(0, 0, 0, 0.55) 100%);
+  background: radial-gradient(ellipse at 50% 40%, transparent 32%, rgba(0, 0, 0, 0.5) 100%);
   pointer-events: none;
+  opacity: 0.7;
 }
 .bba-lb-bar {
   position: relative;
-  z-index: 3;
+  z-index: 5;
   display: flex;
   align-items: center;
   gap: 12px;
   padding: max(12px, env(safe-area-inset-top)) 18px 12px;
-  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.6), transparent);
+  background: linear-gradient(to bottom, rgba(var(--bba-lb-ink-rgb), 0.08), transparent);
+  transition: opacity 0.3s ease;
 }
 .bba-lb-icon {
   width: 38px;
@@ -374,25 +509,32 @@ onBeforeUnmount(() => {
   place-items: center;
   border: 0;
   border-radius: 50%;
-  color: #f6f4f1;
-  background: rgba(255, 255, 255, 0.08);
+  color: var(--bba-lb-text);
+  background: rgba(var(--bba-lb-ink-rgb), 0.08);
   backdrop-filter: blur(12px);
   cursor: pointer;
   transition: background 0.2s ease, transform 0.2s ease;
 }
 .bba-lb-icon:hover {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(var(--bba-lb-ink-rgb), 0.16);
 }
 .bba-lb-icon:active {
   transform: scale(0.94);
 }
 .bba-lb-icon.is-on {
-  color: #ff8f87;
+  color: var(--bba-accent);
 }
-.bba-lb-icon.is-on :deep(path) {
+.bba-lb-icon.is-fav.is-on :deep(path) {
   fill: currentColor;
 }
-.bba-lb-count {
+.bba-lb-icon.is-on :deep(path) {
+  stroke: currentColor;
+}
+.bba-lb-icon.is-small {
+  width: 32px;
+  height: 32px;
+}
+.bba-lb-heading {
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -407,9 +549,9 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .bba-lb-num {
-  font-size: 11px;
-  color: rgba(255, 255, 255, 0.5);
-  letter-spacing: 0.08em;
+  font-size: 10.5px;
+  color: rgba(var(--bba-lb-ink-rgb), 0.46);
+  letter-spacing: 0.1em;
 }
 .bba-lb-bar-actions {
   margin-left: auto;
@@ -424,28 +566,43 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 4px 12px 0;
+  padding: 8px 76px 26px;
   user-select: none;
 }
+.bba-lb.is-compact .bba-lb-stage {
+  padding-bottom: 96px;
+}
 .bba-lb-frame {
+  position: relative;
   width: 100%;
   height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: transform 0.28s var(--bba-ease, cubic-bezier(0.22, 1, 0.36, 1));
+  transition: transform 0.26s var(--bba-ease, cubic-bezier(0.22, 1, 0.36, 1));
 }
 .is-dragging .bba-lb-frame {
   transition: none;
 }
+.bba-lb-placeholder {
+  position: absolute;
+  width: 70%;
+  height: 70%;
+  background-size: cover;
+  background-position: center;
+  filter: blur(30px) saturate(1.2);
+  opacity: 0.5;
+  border-radius: 12px;
+}
 .bba-lb-img {
+  position: relative;
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
-  border-radius: 8px;
+  border-radius: calc(var(--bba-radius-card) - 2px);
   opacity: 0;
-  transition: opacity 0.35s ease, transform 0.4s var(--bba-ease, cubic-bezier(0.22, 1, 0.36, 1));
-  box-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.8);
+  transition: opacity 0.28s ease, transform 0.4s var(--bba-ease, cubic-bezier(0.22, 1, 0.36, 1));
+  box-shadow: 0 30px 80px -24px rgba(0, 0, 0, 0.75);
 }
 .bba-lb-img.is-loaded {
   opacity: 1;
@@ -456,9 +613,8 @@ onBeforeUnmount(() => {
 }
 .bba-lb-loader {
   position: absolute;
-  width: 30px;
-  height: 30px;
-  opacity: 1;
+  width: 28px;
+  height: 28px;
   transition: opacity 0.3s ease;
 }
 .bba-lb-loader.is-hidden {
@@ -469,8 +625,8 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100%;
   border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.15);
-  border-top-color: rgba(255, 255, 255, 0.8);
+  border: 2px solid rgba(var(--bba-lb-ink-rgb), 0.15);
+  border-top-color: rgba(var(--bba-lb-ink-rgb), 0.8);
   animation: bba-spin 0.8s linear infinite;
 }
 @keyframes bba-spin {
@@ -482,21 +638,28 @@ onBeforeUnmount(() => {
   position: absolute;
   top: 50%;
   transform: translateY(-50%);
-  width: 44px;
-  height: 44px;
+  width: 46px;
+  height: 46px;
   display: grid;
   place-items: center;
-  border: 0;
+  border: 1px solid rgba(var(--bba-lb-ink-rgb), 0.08);
   border-radius: 50%;
-  color: #fff;
-  background: rgba(255, 255, 255, 0.08);
-  backdrop-filter: blur(10px);
+  color: var(--bba-lb-text);
+  background: rgba(var(--bba-lb-ink-rgb), 0.07);
+  backdrop-filter: blur(12px);
   cursor: pointer;
   z-index: 3;
-  transition: background 0.2s ease;
+  opacity: 0;
+  transition: opacity 0.25s ease, background 0.2s ease, transform 0.25s ease;
+}
+.bba-lb-stage:hover .bba-lb-arrow {
+  opacity: 1;
 }
 .bba-lb-arrow:hover {
-  background: rgba(255, 255, 255, 0.18);
+  background: rgba(var(--bba-lb-ink-rgb), 0.16);
+}
+.bba-lb-arrow:active {
+  transform: translateY(-50%) scale(0.94);
 }
 .bba-lb-arrow.is-left {
   left: 18px;
@@ -504,63 +667,170 @@ onBeforeUnmount(() => {
 .bba-lb-arrow.is-right {
   right: 18px;
 }
-.bba-lb-tip {
+.bba-lb-dock {
   position: absolute;
-  bottom: 10px;
   left: 50%;
+  bottom: max(22px, env(safe-area-inset-bottom));
   transform: translateX(-50%);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 44px;
+  padding: 0 8px;
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--bba-lb-panel) 78%, transparent);
+  border: 1px solid rgba(var(--bba-lb-ink-rgb), 0.1);
+  box-shadow: 0 16px 40px -16px rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(20px) saturate(1.2);
+  -webkit-backdrop-filter: blur(20px) saturate(1.2);
+  transition: opacity 0.3s ease, transform 0.3s var(--bba-ease);
+}
+.bba-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 34px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 17px;
+  background: none;
+  color: rgba(var(--bba-lb-ink-rgb), 0.8);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background 0.2s ease;
+}
+.bba-dock-btn:hover {
+  background: rgba(var(--bba-lb-ink-rgb), 0.1);
+}
+.bba-dock-btn.is-icon {
+  width: 34px;
+  padding: 0;
+  justify-content: center;
+}
+.bba-dock-dot {
+  width: 1px;
+  height: 16px;
+  background: rgba(var(--bba-lb-ink-rgb), 0.1);
+}
+.bba-dock-counter {
+  padding: 0 8px;
   font-size: 10.5px;
   letter-spacing: 0.1em;
-  color: rgba(255, 255, 255, 0.3);
-  pointer-events: none;
-  opacity: 0;
-  animation: bba-tip 4s ease 1.2s both;
+  color: rgba(var(--bba-lb-ink-rgb), 0.4);
+  font-variant-numeric: tabular-nums;
 }
-@keyframes bba-tip {
-  0%,
-  100% {
-    opacity: 0;
-  }
-  15%,
-  75% {
-    opacity: 1;
-  }
-}
-.bba-lb-sheet-handle {
-  display: none;
-}
-.bba-lb-grab {
-  display: none;
-}
-.bba-lb-info {
-  position: relative;
+.bba-lb-pager {
+  position: absolute;
+  left: 50%;
+  bottom: max(20px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
   z-index: 4;
-  flex: 0 0 auto;
-  max-height: 42vh;
-  overflow: auto;
-  padding: 14px 20px max(18px, env(safe-area-inset-bottom));
-  background: rgba(16, 16, 21, 0.86);
-  backdrop-filter: blur(26px) saturate(1.2);
-  -webkit-backdrop-filter: blur(26px) saturate(1.2);
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 12px;
+  border-radius: 14px;
+  color: rgba(var(--bba-lb-ink-rgb), 0.42);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  background: color-mix(in srgb, var(--bba-lb-panel) 42%, transparent);
+  backdrop-filter: blur(10px);
+  transition: opacity 0.3s ease;
 }
-.bba-lb-info-head {
+.bba-lb-pager button {
+  border: 0;
+  background: none;
+  color: rgba(var(--bba-lb-ink-rgb), 0.65);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 4px;
+}
+.bba-lb-pager button:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+.is-chrome-hidden .bba-lb-bar,
+.is-chrome-hidden .bba-lb-pager,
+.is-chrome-hidden .bba-lb-arrow {
+  opacity: 0;
+  pointer-events: none;
+}
+.bba-lb-drawer-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  background: rgba(0, 0, 0, 0.18);
+}
+.bba-lb-drawer {
+  position: absolute;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  color: var(--bba-lb-text);
+  background: color-mix(in srgb, var(--bba-lb-panel) 94%, transparent);
+  border: 1px solid rgba(var(--bba-lb-ink-rgb), 0.1);
+  box-shadow: 0 40px 100px -30px rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(28px) saturate(1.2);
+  -webkit-backdrop-filter: blur(28px) saturate(1.2);
+  overflow: hidden;
+}
+@media (min-width: 900px) {
+  .bba-lb-drawer {
+    top: 16px;
+    right: 16px;
+    bottom: 16px;
+    width: 392px;
+    border-radius: 18px;
+  }
+}
+@media (max-width: 899px) {
+  .bba-lb-drawer {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    max-height: 74vh;
+    border-radius: 20px 20px 0 0;
+    border-bottom: 0;
+  }
+  .bba-lb-grab {
+    display: flex;
+    justify-content: center;
+    padding: 9px 0 3px;
+    flex: none;
+  }
+  .bba-lb-grab span {
+    width: 34px;
+    height: 4px;
+    border-radius: 3px;
+    background: rgba(var(--bba-lb-ink-rgb), 0.22);
+  }
+}
+.bba-lb-drawer-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 12px;
+  padding: 16px 18px 12px;
+  flex: none;
 }
-.bba-lb-title {
+.bba-lb-drawer-head h2 {
   margin: 0;
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 650;
   letter-spacing: 0.01em;
 }
-.bba-lb-sub {
+.bba-lb-drawer-head p {
   margin: 3px 0 0;
-  font-size: 11.5px;
-  color: rgba(255, 255, 255, 0.46);
+  font-size: 11px;
+  color: rgba(var(--bba-lb-ink-rgb), 0.46);
+}
+.bba-lb-drawer-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
 }
 .bba-chip-btn {
   display: inline-flex;
@@ -568,19 +838,25 @@ onBeforeUnmount(() => {
   gap: 5px;
   height: 28px;
   padding: 0 11px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(var(--bba-lb-ink-rgb), 0.14);
   border-radius: 20px;
-  background: rgba(255, 255, 255, 0.06);
-  color: rgba(255, 255, 255, 0.86);
+  background: rgba(var(--bba-lb-ink-rgb), 0.06);
+  color: rgba(var(--bba-lb-ink-rgb), 0.86);
   font-size: 11px;
   cursor: pointer;
 }
+.bba-lb-drawer-body {
+  flex: 1;
+  overflow: auto;
+  padding: 2px 18px max(20px, env(safe-area-inset-bottom));
+  scrollbar-width: thin;
+  scrollbar-color: rgba(var(--bba-lb-ink-rgb), 0.18) transparent;
+}
 .bba-lb-prompt {
-  position: relative;
   padding: 12px 14px;
   border-radius: 14px;
-  background: rgba(255, 255, 255, 0.045);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(var(--bba-lb-ink-rgb), 0.055);
+  border: 1px solid rgba(var(--bba-lb-ink-rgb), 0.06);
 }
 .bba-lb-label {
   display: flex;
@@ -588,13 +864,13 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   font-size: 10.5px;
   letter-spacing: 0.14em;
-  color: rgba(255, 255, 255, 0.4);
+  color: rgba(var(--bba-lb-ink-rgb), 0.4);
   margin-bottom: 7px;
 }
 .bba-lb-more {
   border: 0;
   background: none;
-  color: #ffb08f;
+  color: var(--bba-accent);
   font-size: 10.5px;
   cursor: pointer;
   padding: 0;
@@ -603,7 +879,7 @@ onBeforeUnmount(() => {
   margin: 0;
   font-size: 12.5px;
   line-height: 1.65;
-  color: rgba(255, 255, 255, 0.82);
+  color: rgba(var(--bba-lb-ink-rgb), 0.82);
   max-height: 5.2em;
   overflow: hidden;
   display: -webkit-box;
@@ -618,10 +894,10 @@ onBeforeUnmount(() => {
 .bba-lb-nl {
   margin: 8px 0 0;
   padding-top: 8px;
-  border-top: 1px dashed rgba(255, 255, 255, 0.09);
+  border-top: 1px dashed rgba(var(--bba-lb-ink-rgb), 0.1);
   font-size: 12px;
   line-height: 1.7;
-  color: rgba(255, 255, 255, 0.58);
+  color: rgba(var(--bba-lb-ink-rgb), 0.58);
   max-height: 4.4em;
   overflow: hidden;
   display: -webkit-box;
@@ -636,35 +912,13 @@ onBeforeUnmount(() => {
 .bba-lb-noprompt {
   margin: 0;
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.34);
-}
-.bba-lb-meta {
-  margin-top: 10px;
-  display: grid;
-  gap: 2px;
-}
-.bba-lb-row {
-  display: flex;
-  gap: 12px;
-  padding: 5px 2px;
-  font-size: 11.5px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
-}
-.bba-lb-key {
-  flex: 0 0 52px;
-  color: rgba(255, 255, 255, 0.36);
-}
-.bba-lb-val {
-  color: rgba(255, 255, 255, 0.72);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  color: rgba(var(--bba-lb-ink-rgb), 0.34);
 }
 .bba-lb-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-  margin-top: 14px;
+  margin-top: 12px;
 }
 .bba-act {
   display: inline-flex;
@@ -673,23 +927,23 @@ onBeforeUnmount(() => {
   gap: 6px;
   height: 36px;
   padding: 0 10px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(var(--bba-lb-ink-rgb), 0.1);
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.05);
-  color: rgba(255, 255, 255, 0.84);
+  background: rgba(var(--bba-lb-ink-rgb), 0.05);
+  color: rgba(var(--bba-lb-ink-rgb), 0.84);
   font-size: 11.5px;
   cursor: pointer;
   transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
 }
 .bba-act:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(var(--bba-lb-ink-rgb), 0.1);
 }
 .bba-act:disabled {
   opacity: 0.35;
   cursor: default;
 }
 .bba-act.is-danger:hover {
-  color: #ff9a92;
+  color: #ff8f87;
   border-color: rgba(255, 120, 110, 0.4);
   background: rgba(255, 90, 80, 0.1);
 }
@@ -698,72 +952,119 @@ onBeforeUnmount(() => {
   background: #c94a42;
   border-color: #c94a42;
 }
+.bba-lb-warn {
+  margin: 8px 0 0;
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: #e08a5f;
+}
 .bba-lb-error {
-  margin: 10px 0 0;
+  margin: 8px 0 0;
   font-size: 11px;
   color: #ff9a92;
 }
-@media (min-width: 900px) {
-  .bba-lb {
-    flex-direction: row;
-    background: #07070a;
-  }
-  .bba-lb-bar {
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-  }
-  .bba-lb-stage {
-    padding: 64px 24px 24px;
-  }
-  .bba-lb-info {
-    align-self: flex-start;
-    width: 380px;
-    max-height: calc(100vh - 96px);
-    margin: 64px 16px 16px 0;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 20px;
-    background: rgba(18, 18, 24, 0.72);
-  }
-  .bba-lb-tip {
-    bottom: 16px;
-  }
+.bba-lb-meta {
+  margin-top: 14px;
+  display: grid;
+  gap: 2px;
+}
+.bba-lb-row {
+  display: flex;
+  gap: 12px;
+  padding: 6px 2px;
+  font-size: 11.5px;
+  border-bottom: 1px solid rgba(var(--bba-lb-ink-rgb), 0.055);
+}
+.bba-lb-key {
+  flex: 0 0 52px;
+  color: rgba(var(--bba-lb-ink-rgb), 0.36);
+}
+.bba-lb-val {
+  color: rgba(var(--bba-lb-ink-rgb), 0.72);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* —— 换图过渡：进入/离开同时发生，交叉淡入 + 轻微位移 —— */
+.bba-next-enter-active,
+.bba-prev-enter-active {
+  transition: opacity 0.3s ease, transform 0.34s var(--bba-ease);
+}
+.bba-next-leave-active,
+.bba-prev-leave-active {
+  transition: opacity 0.2s ease, transform 0.24s ease;
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.bba-next-enter-from {
+  opacity: 0;
+  transform: translateX(26px) scale(0.985);
+}
+.bba-next-leave-to {
+  opacity: 0;
+  transform: translateX(-18px) scale(0.99);
+}
+.bba-prev-enter-from {
+  opacity: 0;
+  transform: translateX(-26px) scale(0.985);
+}
+.bba-prev-leave-to {
+  opacity: 0;
+  transform: translateX(18px) scale(0.99);
+}
+.bba-drawer-enter-active,
+.bba-drawer-leave-active {
+  transition: opacity 0.24s ease, transform 0.34s var(--bba-ease);
+}
+.bba-drawer-enter-from,
+.bba-drawer-leave-to {
+  opacity: 0;
+  transform: translateX(22px);
+}
+.bba-fade-enter-active,
+.bba-fade-leave-active {
+  transition: opacity 0.24s ease;
+}
+.bba-fade-enter-from,
+.bba-fade-leave-to {
+  opacity: 0;
 }
 @media (max-width: 899px) {
-  .bba-lb-sheet-handle {
-    display: none;
+  .bba-lb-bar {
+    padding: max(12px, env(safe-area-inset-top)) 14px 10px;
   }
-  .bba-lb-grab {
-    display: block;
-    width: 100%;
-    height: 14px;
-    margin: -4px 0 6px;
-    border: 0;
-    background: none;
-    cursor: pointer;
-  }
-  .bba-lb-grab span {
-    display: block;
-    width: 34px;
-    height: 4px;
-    margin: 0 auto;
-    border-radius: 3px;
-    background: rgba(255, 255, 255, 0.26);
-  }
-  .bba-lb-info {
-    max-height: 46vh;
-    padding-top: 10px;
-    transition: max-height 0.32s var(--bba-ease, cubic-bezier(0.22, 1, 0.36, 1));
-  }
-  .bba-lb-info.is-open {
-    max-height: 78vh;
-  }
-  .bba-lb-tip {
-    display: none;
+  .bba-lb-stage {
+    padding: 6px 10px 108px;
   }
   .bba-lb-arrow {
     display: none;
+  }
+  .bba-lb-drawer-enter-from,
+  .bba-lb-drawer-leave-to {
+    transform: translateY(28px);
+  }
+  .bba-lb-dock {
+    gap: 2px;
+  }
+  .bba-dock-btn span {
+    display: none;
+  }
+  .bba-dock-btn {
+    padding: 0 10px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bba-lb,
+  .bba-lb-img,
+  .bba-lb-dock,
+  .bba-lb-bar {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
   }
 }
 </style>

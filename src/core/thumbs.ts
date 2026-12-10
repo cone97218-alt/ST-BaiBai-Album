@@ -1,15 +1,30 @@
-import { thumbGet, thumbSet } from './db';
+import { settings } from './settings';
+import {
+  thumbDeleteMany,
+  thumbEntries,
+  thumbGetRecord,
+  thumbPutRecord,
+  thumbTouch,
+} from './db';
 import { hostDocument, hostWindow } from './env';
 
 /**
  * 缩略图流水线：
  * 原图动辄 200KB 以上，一屏几十张直接加载会拖垮手机端。
  * 这里按需生成 WebP 小图并存进 IndexedDB，之后打开相册几乎零网络。
+ *
+ * 缓存不是无限长的：按「最近使用时间」做 LRU，超过设置里的上限就淘汰最旧的，
+ * 避免几百张原图配几百张缩略图把手机配额吃光。
  */
 
-const memory = new Map<string, string>();
+interface ThumbMemory {
+  url: string;
+  touchedAt: number;
+}
+
+const memory = new Map<string, ThumbMemory>();
 const pending = new Map<string, Promise<string>>();
-const queue: Array<{ key: string; run: () => void }> = [];
+const queue: Array<{ run: () => void }> = [];
 const MAX_CONCURRENCY = 4;
 let active = 0;
 
@@ -21,8 +36,8 @@ function pump(): void {
   }
 }
 
-function enqueue(key: string, run: () => void): void {
-  queue.push({ key, run });
+function enqueue(run: () => void): void {
+  queue.push({ run });
   pump();
 }
 
@@ -31,7 +46,7 @@ function done(): void {
   pump();
 }
 
-async function makeThumb(blob: Blob, width: number): Promise<Blob | null> {
+async function makeThumb(blob: Blob, width: number): Promise<{ blob: Blob; width: number; height: number } | null> {
   try {
     let bitmap: ImageBitmap | HTMLImageElement;
     if ('createImageBitmap' in window) {
@@ -77,7 +92,7 @@ async function makeThumb(blob: Blob, width: number): Promise<Blob | null> {
       );
     }
     if ('close' in bitmap && typeof (bitmap as ImageBitmap).close === 'function') (bitmap as ImageBitmap).close();
-    return out;
+    return out ? { blob: out, width: tw, height: th } : null;
   } catch {
     return null;
   }
@@ -88,24 +103,32 @@ export function thumbKey(id: string, width: number): string {
 }
 
 export function cachedThumbUrl(id: string, width: number): string | null {
-  return memory.get(thumbKey(id, width)) ?? null;
+  return memory.get(thumbKey(id, width))?.url ?? null;
 }
 
 /** 取缩略图 URL；失败时退回原图，绝不把界面卡住。 */
 export function getThumb(id: string, src: string, width = 480): Promise<string> {
   const key = thumbKey(id, width);
   const hit = memory.get(key);
-  if (hit) return Promise.resolve(hit);
+  if (hit) {
+    // 十分钟才回写一次 usedAt，避免每个卡片都写一次 IndexedDB
+    if (Date.now() - hit.touchedAt > 10 * 60 * 1000) {
+      hit.touchedAt = Date.now();
+      void thumbTouch(key);
+    }
+    return Promise.resolve(hit.url);
+  }
   const inflight = pending.get(key);
   if (inflight) return inflight;
 
   const promise = new Promise<string>((resolve) => {
-    enqueue(key, async () => {
+    enqueue(async () => {
       try {
-        const cached = await thumbGet(key);
+        const cached = await thumbGetRecord(key);
         if (cached) {
-          const url = URL.createObjectURL(cached);
-          memory.set(key, url);
+          const url = URL.createObjectURL(cached.blob);
+          memory.set(key, { url, touchedAt: Date.now() });
+          void thumbTouch(key);
           resolve(url);
           return;
         }
@@ -117,9 +140,17 @@ export function getThumb(id: string, src: string, width = 480): Promise<string> 
           resolve(src);
           return;
         }
-        await thumbSet(key, thumb);
-        const url = URL.createObjectURL(thumb);
-        memory.set(key, url);
+        await thumbPutRecord(key, {
+          blob: thumb.blob,
+          bytes: thumb.blob.size,
+          at: Date.now(),
+          usedAt: Date.now(),
+          width: thumb.width,
+          height: thumb.height,
+        });
+        const url = URL.createObjectURL(thumb.blob);
+        memory.set(key, { url, touchedAt: Date.now() });
+        scheduleBudget();
         resolve(url);
       } catch {
         resolve(src);
@@ -133,8 +164,44 @@ export function getThumb(id: string, src: string, width = 480): Promise<string> 
   return promise;
 }
 
+let budgetTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function scheduleBudget(delay = 2500): void {
+  if (budgetTimer) clearTimeout(budgetTimer);
+  budgetTimer = setTimeout(() => {
+    budgetTimer = null;
+    void enforceThumbBudget();
+  }, delay);
+}
+
+/**
+ * 缓存上限（MB，0 = 不限）。超限时按 usedAt 从旧到新删，收到上限的 80% 为止。
+ * 用 80% 而不是刚好等于上限，避免每次新增一张就触发一次全量淘汰。
+ */
+export async function enforceThumbBudget(): Promise<void> {
+  const limitMB = Number(settings.cacheLimitMB) || 0;
+  if (limitMB <= 0) return;
+  const limit = limitMB * 1024 * 1024;
+  const entries = await thumbEntries();
+  let total = entries.reduce((sum, e) => sum + (e.record.bytes || 0), 0);
+  if (total <= limit) return;
+
+  const target = limit * 0.8;
+  entries.sort((a, b) => (a.record.usedAt || 0) - (b.record.usedAt || 0));
+  const doomed: string[] = [];
+  for (const entry of entries) {
+    if (total <= target) break;
+    doomed.push(entry.key);
+    total -= entry.record.bytes || 0;
+  }
+  if (!doomed.length) return;
+  await thumbDeleteMany(doomed);
+  // 不主动 revoke 内存 URL：被淘汰的图可能正显示在屏幕上。
+  // 内存缓存随面板关闭统一释放，这里只删持久化副本。
+}
+
 export function releaseThumbs(): void {
-  for (const url of memory.values()) {
+  for (const { url } of memory.values()) {
     try {
       URL.revokeObjectURL(url);
     } catch {

@@ -1,12 +1,13 @@
 import { reactive, watch } from 'vue';
 import { kvGet, kvSet } from './db';
 
+export type Appearance = 'auto' | 'light' | 'dark';
+export type LightboxMeta = 'compact' | 'hidden' | 'panel';
+
 export interface AlbumSettings {
   /** 魔法棒菜单入口 */
   entryMenu: boolean;
-  /** 悬浮球入口 */
-  entryOrb: boolean;
-  /** 双列/多列密度：方格或瀑布 */
+  /** 布局：方格 / 瀑布 */
   layout: 'grid' | 'masonry';
   /** 时间轴分月 */
   timeline: boolean;
@@ -16,22 +17,33 @@ export interface AlbumSettings {
   thumbWidth: number;
   /** 打开面板时检查远端更新 */
   autoUpdate: boolean;
-  /** 记住上次筛选的角色 */
-  rememberFilter: boolean;
+  /** 皮肤 id */
+  skin: string;
+  /** 明暗：跟随酒馆 / 浅色 / 深色 */
+  appearance: Appearance;
+  /** 隐藏相册滚动条 */
+  hideScrollbar: boolean;
+  /** 灯箱信息呈现：精简条 / 隐藏 / 完整侧栏 */
+  lightboxMeta: LightboxMeta;
+  /** 缩略图缓存上限（MB），0 = 不限 */
+  cacheLimitMB: number;
 }
 
 export const DEFAULT_SETTINGS: AlbumSettings = {
   entryMenu: true,
-  entryOrb: false,
   layout: 'grid',
   timeline: true,
   motion: true,
   thumbWidth: 480,
   autoUpdate: true,
-  rememberFilter: false,
+  skin: 'warm',
+  appearance: 'auto',
+  hideScrollbar: false,
+  lightboxMeta: 'compact',
+  cacheLimitMB: 160,
 };
 
-const KEY = 'album:settings:v1';
+const KEY = 'album:settings:v2';
 
 export const settings = reactive<AlbumSettings>({ ...DEFAULT_SETTINGS });
 
@@ -40,7 +52,11 @@ export async function loadSettings(): Promise<void> {
   if (loaded) return;
   loaded = true;
   const saved = await kvGet<Partial<AlbumSettings>>(KEY);
-  if (saved && typeof saved === 'object') Object.assign(settings, saved);
+  if (saved && typeof saved === 'object') {
+    for (const [k, v] of Object.entries(saved)) {
+      if (k in DEFAULT_SETTINGS) (settings as any)[k] = v;
+    }
+  }
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;

@@ -12,7 +12,7 @@ export const PROMPT =
 
 export const NOW = Date.now();
 
-export function buildChat(): any[] {
+export function buildChat(stripTimes = false): any[] {
   return Object.entries(FOLDERS).flatMap(([folder, list], fi) =>
     list.map((file, i) => {
       const character = folder.replace('柏宝绘_', '');
@@ -31,15 +31,18 @@ export function buildChat(): any[] {
                   prompt: PROMPT,
                   seed: 1000 + i,
                   status: 'ready',
-                  createdAt: NOW - i * 86400000,
+                  // 用来模拟「首次打开、元数据还没补全」的场景
+                  createdAt: stripTimes ? undefined : NOW - i * 86400000,
                   slotSeq: 0,
-                  meta: {
-                    backend: 'nai',
-                    model: 'nai-diffusion-4-5-full',
-                    width: 1216,
-                    height: 832,
-                    params: { steps: 28 },
-                  },
+                  meta: stripTimes
+                    ? undefined
+                    : {
+                        backend: 'nai',
+                        model: 'nai-diffusion-4-5-full',
+                        width: 1216,
+                        height: 832,
+                        params: { steps: 28 },
+                      },
                 },
               ],
             },
@@ -65,6 +68,7 @@ export function installFetch(target: Window): void {
       return json(FOLDERS[body.folder] || []);
     }
     if (path.startsWith('/user/files/')) {
+      if (location.search.includes('slow=1')) await new Promise((r) => setTimeout(r, 160));
       return json({ v: 2, character: '公路求生', prompt: PROMPT, seed: 42, createdAt: NOW - 3600000 });
     }
     return originalFetch(input as any, init);

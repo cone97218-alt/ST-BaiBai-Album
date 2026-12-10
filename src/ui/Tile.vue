@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { settings } from '@/core/settings';
 import { cachedThumbUrl, getThumb } from '@/core/thumbs';
 import { hostWindow } from '@/core/env';
@@ -14,8 +14,17 @@ const emit = defineEmits<{ (e: 'open'): void; (e: 'fav'): void }>();
 const root = ref<HTMLDivElement>();
 const thumb = ref(cachedThumbUrl(props.item.id, settings.thumbWidth) || '');
 const loaded = ref(Boolean(thumb.value));
+const measured = ref(0);
 let observer: IntersectionObserver | null = null;
 let requested = false;
+
+/** 瀑布流必须有确定比例，否则图片加载会不断撑高、整个列表「弹」。 */
+const ratio = computed(() => {
+  if (!props.masonry) return 0;
+  const meta = props.item.meta;
+  if (meta?.width && meta?.height && meta.width > 0 && meta.height > 0) return meta.width / meta.height;
+  return measured.value;
+});
 
 function request(): void {
   if (requested) return;
@@ -23,6 +32,13 @@ function request(): void {
   getThumb(props.item.id, props.item.src, settings.thumbWidth).then((url) => {
     thumb.value = url;
   });
+}
+
+function onThumbLoad(e: Event): void {
+  loaded.value = true;
+  if (measured.value) return;
+  const img = e.target as HTMLImageElement;
+  if (img.naturalWidth > 0 && img.naturalHeight > 0) measured.value = img.naturalWidth / img.naturalHeight;
 }
 
 onMounted(() => {
@@ -59,7 +75,8 @@ watch(
   <div
     ref="root"
     class="bba-tile"
-    :class="{ 'is-masonry': masonry, 'is-loaded': loaded }"
+    :class="{ 'is-masonry': masonry, 'is-loaded': loaded, 'has-ratio': masonry && ratio > 0 }"
+    :style="masonry && ratio > 0 ? { aspectRatio: String(ratio) } : undefined"
     role="button"
     tabindex="0"
     :aria-label="`${item.character} 的图片`"
@@ -74,7 +91,7 @@ watch(
       :alt="item.character"
       loading="lazy"
       decoding="async"
-      @load="loaded = true"
+      @load="onThumbLoad"
     />
     <div class="bba-tile-shade" />
     <div class="bba-tile-caption">
@@ -98,8 +115,8 @@ watch(
   position: relative;
   aspect-ratio: 1;
   overflow: hidden;
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--bba-ink, #fff) 7%, transparent);
+  border-radius: var(--bba-radius-card, 14px);
+  background: rgba(var(--bba-ink-rgb), 0.07);
   cursor: pointer;
   isolation: isolate;
   transition:
@@ -109,20 +126,23 @@ watch(
 .bba-tile.is-masonry {
   aspect-ratio: auto;
   break-inside: avoid;
-  margin-bottom: 10px;
+  margin-bottom: var(--bba-gap, 10px);
+}
+.bba-tile.is-masonry.has-ratio {
+  aspect-ratio: inherit;
 }
 .bba-tile::after {
   content: '';
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+  box-shadow: inset 0 0 0 1px rgba(var(--bba-ink-rgb), 0.05);
   pointer-events: none;
 }
 @media (hover: hover) {
   .bba-tile:hover {
     transform: translateY(-2px) scale(1.012);
-    box-shadow: 0 14px 32px -14px rgba(0, 0, 0, 0.6);
+    box-shadow: var(--bba-shadow-card, 0 14px 32px -14px rgba(0, 0, 0, 0.6));
   }
   .bba-tile:hover .bba-tile-img {
     transform: scale(1.045);
@@ -140,9 +160,9 @@ watch(
   inset: 0;
   background: linear-gradient(
     100deg,
-    rgba(255, 255, 255, 0.04) 20%,
-    rgba(255, 255, 255, 0.09) 38%,
-    rgba(255, 255, 255, 0.04) 56%
+    rgba(var(--bba-ink-rgb), 0.04) 20%,
+    rgba(var(--bba-ink-rgb), 0.09) 38%,
+    rgba(var(--bba-ink-rgb), 0.04) 56%
   );
   background-size: 200% 100%;
   animation: bba-shimmer 1.5s infinite linear;
@@ -168,6 +188,11 @@ watch(
   inset: auto;
   height: auto;
   display: block;
+}
+.is-masonry.has-ratio .bba-tile-img {
+  position: absolute;
+  inset: 0;
+  height: 100%;
 }
 .bba-tile.is-loaded .bba-tile-img {
   opacity: 1;

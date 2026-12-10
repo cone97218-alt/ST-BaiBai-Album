@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { BUILD_HASH, VERSION } from '@/core/build';
-import { thumbsClear, thumbsCount } from '@/core/db';
+import { thumbsClear, thumbsUsage } from '@/core/db';
 import { settings } from '@/core/settings';
-import { releaseThumbs } from '@/core/thumbs';
+import { enforceThumbBudget, releaseThumbs } from '@/core/thumbs';
 import { checkForUpdate } from '@/core/update';
 import { album, refreshAlbum } from '@/state/album';
+import { allSkins } from '@/theme/skins';
 import { showToast } from './uiState';
 import Icon from './Icon.vue';
 
@@ -14,8 +15,27 @@ const emit = defineEmits<{ (e: 'close'): void }>();
 
 const checking = ref(false);
 const cacheCount = ref<number | null>(null);
+const cacheBytes = ref(0);
+const skins = computed(() => allSkins());
 
-void thumbsCount().then((n) => (cacheCount.value = n));
+async function loadUsage(): Promise<void> {
+  const usage = await thumbsUsage();
+  cacheCount.value = usage.count;
+  cacheBytes.value = usage.bytes;
+}
+
+void loadUsage();
+
+watch(
+  () => settings.cacheLimitMB,
+  () => {
+    void enforceThumbBudget().then(loadUsage);
+  },
+);
+
+onMounted(() => {
+  void loadUsage();
+});
 
 const buildLabel = computed(() => (/^[0-9a-f]{8,16}$/.test(BUILD_HASH) ? BUILD_HASH : 'dev'));
 const versionLabel = computed(() => (/^\d+\.\d+/.test(VERSION) ? VERSION : '0.1.0-dev'));
@@ -32,6 +52,7 @@ async function clearThumbs(): Promise<void> {
   await thumbsClear();
   releaseThumbs();
   cacheCount.value = 0;
+  cacheBytes.value = 0;
   showToast('缩略图缓存已清空', 'success');
 }
 
@@ -39,13 +60,14 @@ async function rebuild(): Promise<void> {
   releaseThumbs();
   await thumbsClear();
   cacheCount.value = 0;
+  cacheBytes.value = 0;
   await refreshAlbum(true);
   showToast('正在重建相册索引', 'info');
 }
 
-function formatCount(n: number | null): string {
-  if (n == null) return '—';
-  if (n < 1024) return `${n} 项`;
+function formatBytes(n: number): string {
+  if (!n) return '0';
+  if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
@@ -65,6 +87,37 @@ function formatCount(n: number | null): string {
         <div class="bba-sheet-body">
           <section class="bba-set-group">
             <h3>外观</h3>
+            <div class="bba-set-row">
+              <div class="bba-set-text"><span>明暗</span><small>跟随酒馆主题，或固定为浅色 / 深色</small></div>
+              <div class="bba-seg">
+                <button type="button" :class="{ 'is-on': settings.appearance === 'auto' }" @click="settings.appearance = 'auto'">自动</button>
+                <button type="button" :class="{ 'is-on': settings.appearance === 'light' }" @click="settings.appearance = 'light'">浅色</button>
+                <button type="button" :class="{ 'is-on': settings.appearance === 'dark' }" @click="settings.appearance = 'dark'">深色</button>
+              </div>
+            </div>
+            <div class="bba-set-row is-column">
+              <div class="bba-set-text"><span>皮肤</span><small>颜色与版式一起换；第三方可用 registerSkin() 扩展</small></div>
+              <div class="bba-skins">
+                <button
+                  v-for="s in skins"
+                  :key="s.id"
+                  type="button"
+                  class="bba-skin"
+                  :class="{ 'is-on': settings.skin === s.id }"
+                  :data-preview="s.id"
+                  @click="settings.skin = s.id"
+                >
+                  <i />
+                  <span>{{ s.name }}</span>
+                </button>
+              </div>
+            </div>
+            <div class="bba-set-row">
+              <div class="bba-set-text"><span>隐藏滚动条</span><small>只影响相册内部，不改变酒馆其它区域</small></div>
+              <button class="bba-switch" :class="{ 'is-on': settings.hideScrollbar }" type="button" @click="settings.hideScrollbar = !settings.hideScrollbar">
+                <span />
+              </button>
+            </div>
             <div class="bba-set-row">
               <div class="bba-set-text"><span>布局</span><small>方格更像相册，瀑布保留原比例</small></div>
               <div class="bba-seg">
@@ -99,6 +152,18 @@ function formatCount(n: number | null): string {
           </section>
 
           <section class="bba-set-group">
+            <h3>大图</h3>
+            <div class="bba-set-row">
+              <div class="bba-set-text"><span>信息呈现</span><small>精简：底部一条；隐藏：纯大图；完整：常驻侧栏</small></div>
+              <div class="bba-seg">
+                <button type="button" :class="{ 'is-on': settings.lightboxMeta === 'compact' }" @click="settings.lightboxMeta = 'compact'">精简</button>
+                <button type="button" :class="{ 'is-on': settings.lightboxMeta === 'hidden' }" @click="settings.lightboxMeta = 'hidden'">隐藏</button>
+                <button type="button" :class="{ 'is-on': settings.lightboxMeta === 'panel' }" @click="settings.lightboxMeta = 'panel'">完整</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="bba-set-group">
             <h3>入口</h3>
             <div class="bba-set-row">
               <div class="bba-set-text"><span>魔法棒菜单入口</span><small>在输入框左侧的扩展菜单里显示「相册」</small></div>
@@ -127,10 +192,22 @@ function formatCount(n: number | null): string {
           <section class="bba-set-group">
             <h3>数据</h3>
             <div class="bba-set-row">
-              <div class="bba-set-text"><span>缩略图缓存</span><small>{{ formatCount(cacheCount) }} · 存在本机 IndexedDB</small></div>
+              <div class="bba-set-text">
+                <span>缩略图缓存</span>
+                <small>{{ cacheCount ?? '—' }} 张 · {{ formatBytes(cacheBytes) }} · 存在本机 IndexedDB</small>
+              </div>
               <div class="bba-set-actions">
                 <button class="bba-btn" type="button" @click="clearThumbs">清空</button>
                 <button class="bba-btn" type="button" @click="rebuild">重建索引</button>
+              </div>
+            </div>
+            <div class="bba-set-row">
+              <div class="bba-set-text"><span>缓存上限</span><small>超过后按最久未用淘汰；原图始终只在酒馆目录里</small></div>
+              <div class="bba-seg">
+                <button v-for="mb in [80, 160, 320]" :key="mb" type="button" :class="{ 'is-on': settings.cacheLimitMB === mb }" @click="settings.cacheLimitMB = mb">
+                  {{ mb }}M
+                </button>
+                <button type="button" :class="{ 'is-on': settings.cacheLimitMB === 0 }" @click="settings.cacheLimitMB = 0">不限</button>
               </div>
             </div>
             <div class="bba-set-row">
@@ -139,7 +216,7 @@ function formatCount(n: number | null): string {
           </section>
 
           <footer class="bba-sheet-foot">
-            <span>柏宝绘相册 · 独立脚本，不修改插件本体</span>
+            <span>相册 · 独立脚本，不修改柏宝绘本体</span>
           </footer>
         </div>
       </section>
@@ -162,10 +239,10 @@ function formatCount(n: number | null): string {
   height: 100%;
   display: flex;
   flex-direction: column;
-  color: #f4f2ef;
-  background: rgba(18, 18, 24, 0.96);
-  border-left: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: -30px 0 80px -30px rgba(0, 0, 0, 0.8);
+  color: var(--bba-text);
+  background: var(--bba-panel-bg);
+  border-left: 1px solid var(--bba-panel-border);
+  box-shadow: var(--bba-shadow-panel);
   animation: bba-sheet-in 0.34s var(--bba-ease, cubic-bezier(0.22, 1, 0.36, 1));
 }
 @keyframes bba-sheet-in {
@@ -193,8 +270,8 @@ function formatCount(n: number | null): string {
   place-items: center;
   border: 0;
   border-radius: 50%;
-  color: rgba(255, 255, 255, 0.8);
-  background: rgba(255, 255, 255, 0.07);
+  color: rgba(var(--bba-ink-rgb), 0.8);
+  background: rgba(var(--bba-ink-rgb), 0.07);
   cursor: pointer;
 }
 .bba-sheet-body {
@@ -210,7 +287,7 @@ function formatCount(n: number | null): string {
   font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.16em;
-  color: rgba(255, 255, 255, 0.36);
+  color: rgba(var(--bba-ink-rgb), 0.36);
 }
 .bba-set-row {
   display: flex;
@@ -218,7 +295,52 @@ function formatCount(n: number | null): string {
   justify-content: space-between;
   gap: 14px;
   padding: 12px 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+  border-bottom: 1px solid rgba(var(--bba-ink-rgb), 0.055);
+}
+.bba-set-row.is-column {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+.bba-skins {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.bba-skin {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 12px 0 9px;
+  border: 1px solid rgba(var(--bba-ink-rgb), 0.1);
+  border-radius: 10px;
+  background: rgba(var(--bba-ink-rgb), 0.04);
+  color: rgba(var(--bba-ink-rgb), 0.62);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+.bba-skin i {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: linear-gradient(140deg, #ffd1a8, #ff7f9a);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+}
+.bba-skin[data-preview='daylight'] i {
+  background: linear-gradient(140deg, #ffffff, #e3d3c2);
+}
+.bba-skin[data-preview='noir'] i {
+  background: linear-gradient(140deg, #e6dcc4, #3a352c);
+}
+.bba-skin.is-on {
+  color: var(--bba-text-strong);
+  border-color: var(--bba-accent-line);
+  background: var(--bba-accent-soft);
+}
+.bba-skin:hover {
+  border-color: rgba(var(--bba-ink-rgb), 0.2);
 }
 .bba-set-text {
   display: flex;
@@ -228,11 +350,11 @@ function formatCount(n: number | null): string {
 }
 .bba-set-text span {
   font-size: 13px;
-  color: rgba(255, 255, 255, 0.88);
+  color: rgba(var(--bba-ink-rgb), 0.88);
 }
 .bba-set-text small {
   font-size: 10.5px;
-  color: rgba(255, 255, 255, 0.36);
+  color: rgba(var(--bba-ink-rgb), 0.36);
   line-height: 1.5;
 }
 .bba-seg {
@@ -240,7 +362,7 @@ function formatCount(n: number | null): string {
   padding: 3px;
   gap: 2px;
   border-radius: 11px;
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(var(--bba-ink-rgb), 0.06);
   flex: none;
 }
 .bba-seg button {
@@ -252,14 +374,14 @@ function formatCount(n: number | null): string {
   border: 0;
   border-radius: 8px;
   background: none;
-  color: rgba(255, 255, 255, 0.5);
+  color: rgba(var(--bba-ink-rgb), 0.5);
   font-size: 11px;
   cursor: pointer;
   transition: background 0.2s ease, color 0.2s ease;
 }
 .bba-seg button.is-on {
-  background: rgba(255, 255, 255, 0.13);
-  color: #fff;
+  background: rgba(var(--bba-ink-rgb), 0.13);
+  color: var(--bba-text-strong);
 }
 .bba-switch {
   position: relative;
@@ -268,7 +390,7 @@ function formatCount(n: number | null): string {
   flex: none;
   border: 0;
   border-radius: 20px;
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(var(--bba-ink-rgb), 0.12);
   cursor: pointer;
   transition: background 0.24s ease;
 }
@@ -283,7 +405,7 @@ function formatCount(n: number | null): string {
   transition: transform 0.26s var(--bba-ease, cubic-bezier(0.22, 1, 0.36, 1));
 }
 .bba-switch.is-on {
-  background: #ff9d7a;
+  background: var(--bba-accent);
 }
 .bba-switch.is-on span {
   transform: translateX(18px);
@@ -294,16 +416,16 @@ function formatCount(n: number | null): string {
   gap: 5px;
   height: 30px;
   padding: 0 12px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(var(--bba-ink-rgb), 0.12);
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.05);
-  color: rgba(255, 255, 255, 0.82);
+  background: rgba(var(--bba-ink-rgb), 0.05);
+  color: rgba(var(--bba-ink-rgb), 0.82);
   font-size: 11.5px;
   cursor: pointer;
   white-space: nowrap;
 }
 .bba-btn:hover {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(var(--bba-ink-rgb), 0.1);
 }
 .bba-btn:disabled {
   opacity: 0.5;
@@ -316,7 +438,7 @@ function formatCount(n: number | null): string {
 .bba-sheet-foot {
   padding-top: 8px;
   font-size: 10.5px;
-  color: rgba(255, 255, 255, 0.26);
+  color: rgba(var(--bba-ink-rgb), 0.26);
   letter-spacing: 0.04em;
 }
 @media (max-width: 640px) {

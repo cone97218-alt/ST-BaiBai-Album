@@ -1,4 +1,4 @@
-# 柏宝绘相册 · ST-BaiBai-Album
+# 相册 · ST-BaiBai-Album
 
 > 给 [柏宝绘（ST-BaiBai-Image）](https://github.com/cone97218-alt/ST-BaiBai-Image) 配一个**独立的相册 App**。
 > 不修改插件本体、不加重它的体积；只读取它已经写在 `message.extra.bbiImage` 与 `/user/images/柏宝绘_*` 里的图，
@@ -6,7 +6,7 @@
 
 SillyTavern 酒馆助手（TavernHelper / JS-Slash-Runner）全局脚本，支持 **0ms 本地缓存启动 + GitHub Commit SHA 精确热更新**。
 
-![相册主界面](shots/desktop.png)
+![相册主界面 · 暖夜](shots/desktop.png)
 
 ## 它解决什么
 
@@ -17,10 +17,34 @@ SillyTavern 酒馆助手（TavernHelper / JS-Slash-Runner）全局脚本，支�
 
 - **角色墙**：每个角色一张封面 + 张数，点一下只看她/他。
 - **时间轴**：自动读侧写里的 `createdAt`，按月分组，像翻手机相册。
-- **灯箱**：原图、提示词（英文主体 + 中文设定分开）、种子、模型、尺寸、采样、画师串、负面词，一键复制。
+- **大图**：原图、提示词（英文主体 + 中文设定分开）、种子、模型、尺寸、采样、画师串、负面词。
 - **收藏**：按图片路径记在本机，跨聊天保留。
 - **重生成**：直接调柏宝绘公开 API `STBaiBaiImage.generate()`，带上原种子复现。
-- **删除**：只删图片文件，不动聊天记录；确认后从相册移除。
+- **删除**：确认后删磁盘文件（柏宝绘里的同图也会失效），并提示这一点。
+
+## 界面
+
+| 浅色 | 暗房皮肤 |
+| --- | --- |
+| ![浅色](shots/light.png) | ![暗房](shots/noir.png) |
+
+| 精简大图 | 完整侧栏 |
+| --- | --- |
+| ![精简大图](shots/lightbox-compact.png) | ![完整侧栏](shots/lightbox-panel.png) |
+
+| 手机 | 手机浅色 |
+| --- | --- |
+| ![手机](shots/mobile.png) | ![手机浅色](shots/mobile-light.png) |
+
+- **日夜切换**：顶部一键切换；也可以在设置里「跟随酒馆 / 浅色 / 深色」。`auto` 会读酒馆正文颜色，
+  不只是 `prefers-color-scheme`。
+- **皮肤系统**：颜色、圆角、密度、字体、模糊、Hero 高度全是 CSS 变量；版式差异由皮肤 CSS 覆盖。
+  内置「暖夜 / 日光 / 暗房」，第三方可 `registerSkin()` 注入，详见 [SKINS.md](SKINS.md)。
+- **大图信息三档**：`精简`（默认，只有一条小悬浮条）/ `隐藏`（纯大图，工具栏自动淡出）/ `完整`（常驻侧栏）。
+- **隐藏滚动条**：设置里独立开关，只影响相册内部。
+- **翻页**：左右键、滑动、双击放大；切图是交叉淡入 + 方向位移，并预载相邻两张。
+
+![设置](shots/settings.png)
 
 ## 安装（一次性）
 
@@ -36,56 +60,36 @@ SillyTavern 酒馆助手（TavernHelper / JS-Slash-Runner）全局脚本，支�
 
 ### 打开
 
-- 输入框左侧 **魔法棒菜单 → 相册**；
-- 或在控制台执行 `STBaiBaiAlbum.open()`；
-- 也可以从其它脚本调用：
+- 输入框左侧 **魔法棒菜单 → 相册**（与原生扩展入口同一套 `.extension_container > .list-group-item` 结构，字号一致）；
+- 或在控制台执行 `STBaiBaiAlbum.open()`。
 
-```js
-window.STBaiBaiAlbum.open();            // 打开
-window.STBaiBaiAlbum.open({ character: '周宁祟' }); // 打开并只看某个角色
-window.STBaiBaiAlbum.close();
-window.STBaiBaiAlbum.refresh();         // 重新读磁盘
-window.STBaiBaiAlbum.checkUpdate();     // 手动热更新
-```
+## 性能与缓存
 
-## 界面
-
-| 灯箱 | 手机 |
-| --- | --- |
-| ![灯箱](shots/lightbox.png) | ![手机](shots/mobile.png) |
-
-- 深色玻璃面板 + 暖色高光，桌面是 1180px 浮层，手机全屏。
-- 方块 / 瀑布两种布局；时间轴、动效、缩略图宽度都能在设置里关。
-- 所有图标是内联 SVG，不依赖 Font Awesome；配色不跟酒馆主题打架。
-
-## 性能设计
-
-- **缩略图流水线**：原图 200KB+，一屏几十张会拖死手机。相册在浏览器里用 `createImageBitmap` +
-  `OffscreenCanvas` 生成 480px WebP，存进 IndexedDB；之后打开同一张图几乎零网络、零解码成本。
-- **只读最少的数据**：目录用 `/api/images/folders`，文件用 `/api/images/list`（服务端已按日期倒序），
-  提示词优先从**当前聊天**的 `extra` 直接拿（零请求）；不在当前聊天的图才去取侧写 JSON。
-- **负结果也缓存**：老图没有侧写是常态，扫描过的 item 会打上 `sidecarTried`，不会每次打开都刷 404。
-- **分页渲染**：一次最多挂 240 张卡片，底部「加载更多」递增；1000 张的库也不会一次性铺满 DOM。
+- **缩略图流水线**：原图 200KB+，相册用 `createImageBitmap` + `OffscreenCanvas` 生成 480px WebP，
+  存进 IndexedDB；之后打开同一张图几乎零网络、零解码成本。
+- **缓存有上限**：默认 160MB，按「最近使用时间」LRU 淘汰（可设 80/160/320/不限）。
+  **不会复制原图**——原图始终只有酒馆目录那一份，相册只存小尺寸 WebP 与一份轻量索引。
+- **不再“弹”**：首次打开如果没有索引，先显示「正在整理相册」并补全侧写，再一次性有序渲染；
+  之后每张卡片的排序时间会冻结，补全提示词不会让它换月份、跳位置。
+  瀑布流也会从侧写里取 `width/height` 固定比例，图片加载不再撑高列表。
+- **分页渲染**：一次最多挂 240 张，底部「加载更多」递增。
 - **iframe 安全**：脚本跑在酒馆助手的 iframe 里时，`IntersectionObserver` / `MutationObserver` 都用宿主
-  `window` 的构造器，元素挂在宿主 `document` 上——这正是它能在真实酒馆里正常懒加载的原因。
+  `window` 的构造器，元素挂在宿主 `document` 上。
+
+## 与柏宝绘的数据关系
+
+- 读：`/api/images/folders`、`/api/images/list`、`/user/files/*.json`、当前聊天 `extra.bbiImage`。
+- 删：确认后调用 `/api/images/delete`，**删的是同一份磁盘文件**，所以柏宝绘里也会失去这张图；
+  相册会在切回窗口/重新打开时重读目录，柏宝绘那边删掉的图也会同步消失。
+- 不写聊天、不改柏宝绘设置、不上传任何图片。
 
 ## 热更新机制
 
-`loader/loader.js` 只做四件事：
-
 1. 从 IndexedDB 取上一份好 bundle，`new Function` 立即执行（0ms 启动、离线可用）；
-2. 解析最新 commit SHA：先 GitHub API，被限流时自动退到 ungh 镜像；再按 SHA 从
-   fastly/gcore/testingcf/jsDelivr/raw 多镜像竞速拉 `dist/version.json` 与 `dist/st-baibai-album.js`。
-   **必须用 SHA 固定地址**——实测 jsDelivr 的 `@main` 分支地址会缓存 12 小时、raw 也会滞后数分钟；
-3. 校验 bundle 首行 `// ST-BaiBai-Album Bundle | build <hash>` 与 version.json 的 `buildHash` **完全一致**，
-   不一致直接拒绝执行；
-4. 新 bundle 成功运行后才写缓存；旧实例由新 bundle 自己 dispose，面板开着也会自动恢复。
-
-## 数据与隐私
-
-- 只读：`/api/images/folders`、`/api/images/list`、`/user/files/*.json`、当前聊天的 `message.extra.bbiImage`。
-- 只写两处：删除时调 `/api/images/delete`（用户明确确认）；缩略图/设置/收藏写本机 IndexedDB。
-- 不往聊天里写任何东西，不改柏宝绘的设置，不发外部请求（除了热更新拉 GitHub）。
+2. 解析最新 commit SHA：先 GitHub API，被限流时自动退到 ungh 镜像；再按 SHA 从多镜像竞速拉版本与 bundle。
+   **必须用 SHA 固定地址**——实测 jsDelivr 的 `@main` 会缓存 12 小时、raw 也会滞后；
+3. 校验 bundle 首行 buildHash 与 `version.json` 完全一致，不一致拒绝执行；
+4. 新 bundle 成功运行后才写缓存；面板开着也会保留状态、自动换载。
 
 ## 对外 API
 
@@ -100,36 +104,40 @@ window.STBaiBaiAlbum = {
   refresh(): Promise<void>,
   checkUpdate(): Promise<{ checked, updated, message }>,
   count(): number,
-  settings(): void,   // 打开设置
+  favorites(): string[],
+  skins(): AlbumSkin[],
+  registerSkin(skin: { id, name, hint?, css? }): boolean,
+  settings(): void,
   dispose(): void,
 };
 ```
 
-另有 DOM 事件 `st-baibai-album:ready`（`detail: { version, build }`）。
+另有 DOM 事件 `st-baibai-album:ready`。
 
 ## 开发
 
 ```bash
 pnpm install
 pnpm dev        # http://localhost:5173 假数据预览
-pnpm build      # 产出 dist/st-baibai-album.js + dist/version.json + loader/album-loader.json
+pnpm build      # 产出 dist/st-baibai-album.js + version.json + loader/album-loader.json
 pnpm typecheck
 ```
 
 - `st-mock.html`：伪造 ST 上下文 + `/api/images`，加载**构建产物**做集成自测。
 - `st-iframe.html`：把 bundle 放进 iframe，验证跨 document 挂载与懒加载。
-- `public/mock/` 是本地预览图，未入库。
-
-构建把 CSS 内联进 JS，产物是**单文件**；`buildHash` 会同时写进 bundle 首行和 `version.json`。
+- `st-loader.html`：从真实 GitHub 拉 bundle，验证热更新链路。
+- `?slow=1` 可模拟“首次打开、元数据未补全”的整理过程。
 
 ## 目录
 
 ```
 src/
   main.ts              启动、dispose、菜单入口、window API
-  core/                宿主环境 / IndexedDB / 图片接口 / 缩略图 / 提示词 / 设置 / 热更新桥
-  state/album.ts       相册索引、侧写补全、收藏、筛选、排序
+  core/                宿主环境 / IndexedDB / 图片接口 / 缩略图与 LRU / 提示词 / 设置 / 热更新桥
+  theme/skins.ts       皮肤注册表
+  state/album.ts       相册索引、侧写补全、冻结排序、收藏、筛选
   ui/                  App / 灯箱 / 卡片 / 角色封面 / 设置 / 图标
+  styles/main.css      CSS 变量、明暗调色板、内置皮肤
 loader/                热更新 loader + 可导入 JSON
 dist/                  单文件产物（入库，供 CDN 拉取）
 ```
@@ -137,6 +145,6 @@ dist/                  单文件产物（入库，供 CDN 拉取）
 ## 已知限制
 
 - 每张图的真实生成时间依赖侧写 JSON；极老的图没有侧写时归入「日期未知」，且没有提示词。
-- `/api/images/list` 不返回体积/修改时间，因此相册不显示文件大小（避免几千个 HEAD 请求）。
-- 重生成对 ComfyUI 渠道只传正向词与种子，工作流内的其它参数由柏宝绘按当前设置套用。
-- 目前是「看 / 整理」，不做参考图、局部重绘——那些属于柏宝绘本体。
+- 删除是物理删除，没有回收站；这是与柏宝绘共用文件系统的必然结果。
+- 重生成对 ComfyUI 渠道只传正向词与种子，其余参数由柏宝绘按当前设置套用。
+- 参考图、局部重绘属于柏宝绘本体，相册不做。

@@ -4,8 +4,9 @@ import './styles/main.css';
 import { BUILD_HASH, VERSION } from './core/build';
 import { hostDocument, hostWindow } from './core/env';
 import { loadSettings, settings } from './core/settings';
-import { releaseThumbs } from './core/thumbs';
+import { enforceThumbBudget, releaseThumbs } from './core/thumbs';
 import { checkForUpdate } from './core/update';
+import { allSkins, ensureSkin, registerSkin } from './theme/skins';
 import { album, refreshAlbum } from './state/album';
 import { closeAlbum, openAlbum, toggleAlbum, ui } from './ui/uiState';
 
@@ -68,6 +69,8 @@ function mount(): Runtime {
     checkUpdate: checkForUpdate,
     count: () => album.items.length,
     favorites: () => [...album.favorites],
+    skins: () => allSkins(),
+    registerSkin: (skin: Parameters<typeof registerSkin>[0]) => registerSkin(skin),
     dispose: () => dispose(),
   };
 
@@ -108,20 +111,41 @@ function mount(): Runtime {
   let menuTimer: ReturnType<typeof setTimeout> | null = null;
 
   function removeMenu(): void {
-    hostDocument.getElementById(MENU_ID)?.remove();
+    const el = hostDocument.getElementById(MENU_ID);
+    if (!el) return;
+    const wrap = el.closest('.extension_container');
+    (wrap || el).remove();
   }
 
   function insertMenu(): boolean {
     const menu = hostDocument.getElementById('extensionsMenu');
     if (!menu) return false;
     if (hostDocument.getElementById(MENU_ID)) return true;
-    const btn = hostDocument.createElement('div');
-    btn.id = MENU_ID;
-    btn.className = 'menu_button menu_button_icon';
-    btn.title = '柏宝绘相册';
-    btn.innerHTML = '<i class="fa-solid fa-images"></i><span>相册</span>';
-    btn.addEventListener('click', () => openAlbum());
-    menu.appendChild(btn);
+    // 必须照抄酒馆原生扩展入口的结构（extension_container > list-group-item），
+    // 否则字号/行高会继承错层级，看起来比别的入口小一圈。
+    const wrap = hostDocument.createElement('div');
+    wrap.className = 'extension_container interactable';
+    wrap.tabIndex = 0;
+    wrap.innerHTML = `
+      <a id="${MENU_ID}" class="list-group-item" href="#" title="相册">
+        <i class="fa-solid fa-images extensionsMenuExtensionButton"></i>
+        <span>相册</span>
+      </a>
+    `;
+    const link = wrap.querySelector<HTMLAnchorElement>('a');
+    link?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openAlbum();
+      // 贴合原生行为：点完收起魔杖菜单
+      try {
+        const menuEl = hostDocument.getElementById('extensionsMenu');
+        if (menuEl) menuEl.style.display = 'none';
+      } catch {
+        /* ignore */
+      }
+    });
+    menu.appendChild(wrap);
     return true;
   }
 
@@ -198,5 +222,7 @@ function mount(): Runtime {
 }
 
 void loadSettings().then(() => {
+  settings.skin = ensureSkin(settings.skin);
   mount();
+  setTimeout(() => void enforceThumbBudget(), 3000);
 });

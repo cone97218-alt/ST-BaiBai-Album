@@ -1,0 +1,55 @@
+import { reactive } from 'vue';
+import { hostDocument } from '@/core/env';
+
+/**
+ * 皮肤系统：
+ * - 颜色/圆角/密度/字体等「外观旋钮」全部走 CSS 变量（见 styles/main.css 的 .bba-root）。
+ * - 结构性版式差异（不只是换色）由皮肤自己的 CSS 覆盖，作用域统一是 `.bba-root[data-skin="<id>"]`。
+ * - 第三方脚本可调 registerSkin() 注入新皮肤，不用改相册本体、也不用重新构建。
+ */
+export interface AlbumSkin {
+  id: string;
+  name: string;
+  /** 设置面板里的一句说明 */
+  hint?: string;
+  /** 追加 CSS，自行以 .bba-root[data-skin="id"] 开头 */
+  css?: string;
+  builtin?: boolean;
+}
+
+export const builtinSkins: AlbumSkin[] = [
+  { id: 'warm', name: '暖夜', hint: '暖橙玻璃 · 当前的默认外观', builtin: true },
+  { id: 'daylight', name: '日光', hint: '更轻的留白与更细的描边', builtin: true },
+  { id: 'noir', name: '暗房', hint: '近黑、方角、衬线标题', builtin: true },
+];
+
+export const customSkins = reactive<AlbumSkin[]>([]);
+
+function injectSkinCss(skin: AlbumSkin): void {
+  if (!skin.css) return;
+  const id = `bba-skin-${skin.id}`;
+  let el = hostDocument.getElementById(id) as HTMLStyleElement | null;
+  if (!el) {
+    el = hostDocument.createElement('style');
+    el.id = id;
+    hostDocument.head.appendChild(el);
+  }
+  el.textContent = skin.css;
+}
+
+export function registerSkin(skin: AlbumSkin): boolean {
+  if (!skin || typeof skin.id !== 'string' || !/^[a-zA-Z0-9_-]{2,40}$/.test(skin.id)) return false;
+  if (builtinSkins.some((s) => s.id === skin.id) || customSkins.some((s) => s.id === skin.id)) return false;
+  const entry: AlbumSkin = { ...skin, builtin: false };
+  customSkins.push(entry);
+  injectSkinCss(entry);
+  return true;
+}
+
+export function allSkins(): AlbumSkin[] {
+  return [...builtinSkins, ...customSkins];
+}
+
+export function ensureSkin(id: string): string {
+  return allSkins().some((s) => s.id === id) ? id : 'warm';
+}

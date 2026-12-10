@@ -42,12 +42,16 @@ export interface AlbumItem {
   chatId?: string | null;
   /** 服务端返回顺序，用于同期图片的稳定排序 */
   order: number;
+  /** 冻结的排序时间：侧写补全只更新 createdAt 展示，不移动已经渲染的卡片，避免「不断弹」 */
+  sortAt?: number;
   /** 已尝试过侧写（含 404），避免每次打开都重扫 */
   sidecarTried?: boolean;
 }
 
 export const album = reactive({
   items: [] as AlbumItem[],
+  /** 首屏是否已经可以有序渲染（没缓存时要等侧写补全） */
+  ready: false,
   loading: false,
   error: '',
   /** 侧写补全进度 */
@@ -62,7 +66,7 @@ export const album = reactive({
   refreshedAt: 0,
 });
 
-const INDEX_KEY = 'album:index:v2';
+const INDEX_KEY = 'album:index:v3';
 const FAV_KEY = 'album:favorites:v1';
 
 export const favoriteSet = computed(() => new Set(album.favorites));
@@ -150,6 +154,7 @@ function mergeIndexItem(item: AlbumItem, cached?: AlbumItem): AlbumItem {
   if (cached.createdAt) item.createdAt = cached.createdAt;
   if (cached.meta) item.meta = cached.meta;
   if (cached.sidecarTried) item.sidecarTried = true;
+  if (!item.sortAt) item.sortAt = cached.sortAt || cached.createdAt || 0;
   if (cached.chatId) {
     item.chatId = cached.chatId;
     item.floor = cached.floor ?? null;
@@ -186,6 +191,7 @@ async function doRefresh(force: boolean): Promise<void> {
   if (cached?.items?.length) {
     for (const item of cached.items) cachedMap.set(item.id, item);
     if (!album.items.length) album.items = cached.items;
+    album.ready = true;
   }
 
   const seeds = seedFromCurrentChat();
@@ -225,6 +231,7 @@ async function doRefresh(force: boolean): Promise<void> {
           floor: seed?.floor ?? null,
           chatId: seed?.chatId ?? null,
           order: order++,
+          sortAt: seed?.createdAt || cachedMap.get(id)?.sortAt || cachedMap.get(id)?.createdAt || 0,
         };
         next.push(mergeIndexItem(item, cachedMap.get(id)));
       }
@@ -235,11 +242,15 @@ async function doRefresh(force: boolean): Promise<void> {
     album.items = next;
     album.refreshedAt = Date.now();
     if (failed) album.error = `${failed} 个角色目录读取失败`;
+    if (!next.length) album.ready = true;
 
-    void hydrate(failed ? next : next, force);
+    void hydrate(next, force);
   } catch (e) {
     album.error = e instanceof Error ? e.message : String(e);
-    if (!album.items.length) album.items = [];
+    if (!album.items.length) {
+      album.items = [];
+      album.ready = true;
+    }
   } finally {
     album.loading = false;
   }
@@ -254,7 +265,10 @@ async function hydrate(items: AlbumItem[], _force: boolean): Promise<void> {
   album.hydrateTotal = todo.length;
   album.hydrateDone = 0;
   album.hydrating = todo.length > 0;
-  if (!todo.length) return;
+  if (!todo.length) {
+    album.ready = true;
+    return;
+  }
 
   const CONCURRENCY = 6;
   let cursor = 0;
@@ -268,7 +282,11 @@ async function hydrate(items: AlbumItem[], _force: boolean): Promise<void> {
         if (data && typeof data === 'object') {
           if (typeof data.prompt === 'string' && data.prompt) item.prompt = data.prompt;
           if (typeof data.seed === 'number') item.seed = data.seed;
-          if (typeof data.createdAt === 'number') item.createdAt = data.createdAt;
+          if (typeof data.createdAt === 'number') {
+            item.createdAt = data.createdAt;
+            // 首屏还没放出来时才允许修正排序；已经渲染的卡片不再因为补全而跳位置。
+            if (!album.ready && !item.sortAt) item.sortAt = data.createdAt;
+          }
           if (data.meta && typeof data.meta === 'object') item.meta = data.meta;
           if (!item.character && typeof data.character === 'string') item.character = data.character;
         }
@@ -286,6 +304,7 @@ async function hydrate(items: AlbumItem[], _force: boolean): Promise<void> {
   if (seq === hydrateSeq) {
     album.hydrating = false;
     album.hydrateDone = done;
+    album.ready = true;
     await persistIndex();
   }
 }
@@ -314,10 +333,10 @@ export const characters = computed<CharacterGroup[]>(() => {
   for (const item of album.items) {
     const existing = map.get(item.character);
     if (!existing) {
-      map.set(item.character, { name: item.character, count: 1, cover: item, newest: item.createdAt ?? 0 });
+      map.set(item.character, { name: item.character, count: 1, cover: item, newest: item.sortAt ?? 0 });
     } else {
       existing.count++;
-      const t = item.createdAt ?? 0;
+      const t = item.sortAt ?? 0;
       if (t > existing.newest) {
         existing.newest = t;
         existing.cover = item;
@@ -347,7 +366,7 @@ export const filteredItems = computed<AlbumItem[]>(() => {
       Boolean(prompt && (prompt.main.toLowerCase().includes(q) || prompt.nl.toLowerCase().includes(q)))
     );
   });
-  return out.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0) || a.order - b.order);
+  return out.sort((a, b) => (b.sortAt ?? 0) - (a.sortAt ?? 0) || a.order - b.order);
 });
 
 export async function removeItem(item: AlbumItem): Promise<boolean> {
