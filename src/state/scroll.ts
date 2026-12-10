@@ -2,6 +2,7 @@ import { computed, reactive } from 'vue';
 import { imageSrc } from '../core/cover';
 import { kvGetStrict, kvSet, kvSetStrict } from '../core/db';
 import { currentCharacterName, currentChatId } from '../core/env';
+import { listGallery } from '../core/images';
 import {
   generateFromRecipe,
   recipeReady,
@@ -88,6 +89,7 @@ export interface ScrollFocus {
   workId: string;
   chapterId: string;
   openRedraw?: boolean;
+  redrawMode?: 'artist' | 'rewrite';
 }
 
 export const scroll = reactive({
@@ -111,24 +113,37 @@ export const scrollGen = reactive({
 });
 
 let controller: AbortController | null = null;
+let persistQueue: Promise<boolean> = Promise.resolve(true);
 
 function uid(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 }
 
-async function persist(): Promise<boolean> {
-  // 必须转成普通 JSON：Vue 的 reactive Proxy 不能被 IndexedDB structuredClone，
-  // 直接 put 会抛 DataCloneError，被 kvSet 静默吞掉——表现就是“画完刷新全没了”。
+function persist(): Promise<boolean> {
+  // 每次保存串行排队：生成刚写完、用户立刻打开画卷时，读盘必须等这份快照落库，
+  // 否则会读到旧目录，表现为“提示画完了，但点进去没有内容”。
+  let snapshot: ScrollWork[];
   try {
-    const snapshot = JSON.parse(JSON.stringify(scroll.works)) as ScrollWork[];
-    await kvSetStrict(WORKS_KEY, snapshot);
-    scroll.saveError = '';
-    return true;
+    // 必须转成普通 JSON：Vue 的 reactive Proxy 不能被 IndexedDB structuredClone。
+    snapshot = JSON.parse(JSON.stringify(scroll.works)) as ScrollWork[];
   } catch (error) {
-    scroll.saveError = '画卷目录没保存进浏览器。图片还在，但先别关页面，点「重新保存」。';
-    console.warn('[柏宝绘相册] 画卷目录保存失败', error);
-    return false;
+    scroll.saveError = '画卷目录整理失败。图片还在，但先别关页面，点「重新保存」。';
+    console.warn('[柏宝绘相册] 画卷目录整理失败', error);
+    return Promise.resolve(false);
   }
+  const task = persistQueue.then(async () => {
+    try {
+      await kvSetStrict(WORKS_KEY, snapshot);
+      scroll.saveError = '';
+      return true;
+    } catch (error) {
+      scroll.saveError = '画卷目录没保存进浏览器。图片还在，但先别关页面，点「重新保存」。';
+      console.warn('[柏宝绘相册] 画卷目录保存失败', error);
+      return false;
+    }
+  });
+  persistQueue = task.catch(() => false);
+  return task;
 }
 
 /** 保存失败时由界面上的「重新保存」调用。 */
@@ -141,6 +156,8 @@ export async function loadScrolls(): Promise<void> {
   if (scroll.loading) return;
   // 上一次没保存成功时，内存里的目录才是最新的；重新读盘会把它覆盖掉。
   if (scroll.loaded && scroll.saveError) return;
+  // 有保存正在排队时先等它落库，避免刚画完就进来读到底稿。
+  await persistQueue;
   scroll.loading = true;
   scroll.loadError = '';
   scroll.saveError = '';
@@ -191,8 +208,13 @@ export function setActiveWork(id: string): void {
 }
 
 /** 从楼层弹窗跳进画卷：定位作品/话，必要时直接打开重画弹窗。 */
-export function focusScrollChapter(workId: string, chapterId: string, openRedraw = false): void {
-  scroll.focus = { workId, chapterId, openRedraw };
+export function focusScrollChapter(
+  workId: string,
+  chapterId: string,
+  openRedraw = false,
+  redrawMode?: 'artist' | 'rewrite',
+): void {
+  scroll.focus = { workId, chapterId, openRedraw, redrawMode };
 }
 
 export function takeScrollFocus(): ScrollFocus | null {
@@ -470,6 +492,72 @@ export function deleteChapter(workId: string, chapterId: string): void {
   persist();
 }
 
+export interface ScrollRecovery {
+  chapter: ScrollChapter;
+  added: number;
+  folder: string;
+}
+
+/**
+ * 最后一层保险：目录没写成，但图已经落在柏宝汇画卷文件夹里时，
+ * 扫描该作品文件夹，把还没进画卷的图接回来，避免“图明明画完了却看不到”。
+ */
+export async function recoverScrollImages(work: ScrollWork): Promise<ScrollRecovery | null> {
+  const folderName = `柏宝绘_画卷_${safeFolder(work.title)}`;
+  let folders;
+  try {
+    folders = await listGallery();
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : String(error), 'error');
+    return null;
+  }
+  const folder = folders.find((item) => item.name === folderName);
+  if (!folder) {
+    showToast(`没找到文件夹「${folderName}」；图可能还没落盘`, 'warning', 6000);
+    return null;
+  }
+
+  const known = new Set<string>();
+  for (const chapter of work.chapters) {
+    for (const page of chapter.pages) known.add(page.path.replace(/^\/+/, ''));
+    for (const variant of chapter.variants ?? []) {
+      for (const page of variant.pages) known.add(page.path.replace(/^\/+/, ''));
+    }
+  }
+  const missing = folder.images.filter((image) => !known.has(image.path.replace(/^\/+/, '')));
+  if (!missing.length) {
+    showToast('这个作品文件夹里的图都已经在画卷里了', 'info');
+    return null;
+  }
+
+  const pages: ScrollPage[] = missing
+    .slice()
+    .reverse()
+    .map((image) => ({ path: image.path }));
+  const chapter: ScrollChapter = {
+    id: uid('chapter'),
+    title: '找回的图片',
+    titleCustom: true,
+    floors: [],
+    pages,
+    createdAt: Date.now(),
+    recipe: { ...work.recipe },
+  };
+  work.chapters.push(chapter);
+  sortChapters(work);
+  work.updatedAt = Date.now();
+  if (!work.cover && pages[0]) work.cover = imageSrc(pages[0].path);
+  const saved = await persist();
+  showToast(
+    saved
+      ? `已找回 ${pages.length} 页，加入《${work.title}》的「找回的图片」`
+      : `找回 ${pages.length} 页，但目录没保存；先别关页面，点顶部「重新保存」`,
+    saved ? 'success' : 'error',
+    7000,
+  );
+  return { chapter, added: pages.length, folder: folderName };
+}
+
 function safeFolder(title: string): string {
   return (
     title
@@ -738,7 +826,7 @@ export async function generateScrollChapter(
     const saved = await persist();
     showToast(
       saved
-        ? `画完了：已加入「画卷」《${work.title}》${chapterDisplayTitle(work, chapter)}`
+        ? `画完了：${chapterDisplayTitle(work, chapter)} · ${pages.length} 页，已写入「画卷」《${work.title}》`
         : `图画完了，但画卷目录没保存。图片在「柏宝绘_画卷_${safeFolder(work.title)}」，先别关页面，点顶部「重新保存」。`,
       saved ? 'success' : 'error',
       saved ? 6000 : 12000,

@@ -9,14 +9,18 @@ import {
 } from '@/state/scroll';
 import Icon from './Icon.vue';
 
-const props = defineProps<{ work: ScrollWork; chapter: ScrollChapter }>();
+const props = defineProps<{
+  work: ScrollWork;
+  chapter: ScrollChapter;
+  initialMode?: 'artist' | 'rewrite';
+}>();
 const emit = defineEmits<{
   (e: 'close'): void;
   (e: 'confirm', payload: { mode: 'artist' | 'rewrite'; artistId: string; seed?: number }): void;
 }>();
 
 type RedrawMode = 'artist' | 'rewrite';
-const mode = ref<RedrawMode>('artist');
+const mode = ref<RedrawMode>(props.initialMode || 'artist');
 const artists = ref<RecipeArtist[]>([]);
 const artistId = ref(props.chapter.activeVariantId
   ? (props.chapter.variants?.find((variant) => variant.id === props.chapter.activeVariantId)?.artistId ?? '')

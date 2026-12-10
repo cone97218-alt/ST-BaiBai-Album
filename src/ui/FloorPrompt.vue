@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted } from 'vue';
 import { currentChatId } from '@/core/env';
 import {
   activeWork,
@@ -13,7 +13,6 @@ import {
   scrollGen,
   setActiveWork,
 } from '@/state/scroll';
-import AppDialog from './AppDialog.vue';
 import Icon from './Icon.vue';
 import SealIcon from './SealIcon.vue';
 import { openScroll, ui } from './uiState';
@@ -66,31 +65,25 @@ function openScrollPanel(): void {
   openScroll();
 }
 
-function openExistingRedraw(): void {
+function openExisting(mode: 'artist' | 'rewrite' | 'view'): void {
   const chapter = drawnChapters.value[0];
   if (!work.value || !chapter) return;
-  focusScrollChapter(work.value.id, chapter.id, true);
+  focusScrollChapter(
+    work.value.id,
+    chapter.id,
+    mode !== 'view',
+    mode === 'view' ? undefined : mode,
+  );
   ui.floorPrompt = null;
   openScroll();
 }
 
-const duplicateDialog = ref(false);
-
-async function start(force = false): Promise<void> {
-  if (!work.value || scrollGen.running) return;
-  if (drawnChapters.value.length && !force) {
-    duplicateDialog.value = true;
-    return;
-  }
+async function start(): Promise<void> {
+  if (!work.value || scrollGen.running || drawnChapters.value.length) return;
   const chapter = await generateScrollChapter(work.value, [props.floor]);
   if (chapter) {
     ui.floorPrompt = null;
   }
-}
-
-function confirmDuplicate(): void {
-  duplicateDialog.value = false;
-  void start(true);
 }
 
 function cancel(): void {
@@ -143,10 +136,13 @@ function cancel(): void {
             <span><Icon name="alert" :size="16" /></span>
             <div>
               <strong>第 {{ floor + 1 }} 楼已经画过</strong>
-              <p>已有：{{ drawnLabel }}。再画会新增一话，旧图和旧话不会被覆盖。</p>
+              <p>已有：{{ drawnLabel }}。要改这一话，用下面两个入口；不会再新建一话。</p>
             </div>
           </div>
-          <button type="button" @click="openExistingRedraw">去重画 / 换版本</button>
+          <div class="bba-floor-dupe-actions">
+            <button type="button" @click="openExisting('rewrite')">重新生成</button>
+            <button type="button" @click="openExisting('artist')">换画师</button>
+          </div>
         </div>
 
         <div v-if="scrollGen.running" class="bba-floor-progress">
@@ -157,27 +153,29 @@ function cancel(): void {
           <div class="bba-floor-bar"><i :style="{ width: `${progress}%` }" /></div>
         </div>
 
+        <p v-if="scrollGen.error" class="bba-floor-error">{{ scrollGen.error }}</p>
+
         <p class="bba-floor-tip">
           画完的图会进「画卷」，不会出现在相册的图片网格里。
         </p>
 
         <div class="bba-floor-actions">
           <button class="bba-floor-quiet" type="button" @click="openScrollPanel">换作品 / 设置</button>
-          <button class="bba-floor-primary" type="button" :disabled="scrollGen.running" @click="start()">
-            {{ scrollGen.running ? '正在画…' : drawnChapters.length ? '仍然再画一话' : '开始画这一话' }}
+          <button
+            v-if="!drawnChapters.length"
+            class="bba-floor-primary"
+            type="button"
+            :disabled="scrollGen.running"
+            @click="start"
+          >
+            {{ scrollGen.running ? '正在画…' : '开始画这一话' }}
+          </button>
+          <button v-else class="bba-floor-primary" type="button" @click="openExisting('view')">
+            打开这一话
           </button>
         </div>
       </template>
     </section>
-
-    <AppDialog
-      v-if="duplicateDialog"
-      title="这一楼已经画过"
-      :text="`已有：${drawnLabel}。再画会新增一话，旧图和旧话不会覆盖。`"
-      confirm-text="仍然再画一话"
-      @confirm="confirmDuplicate"
-      @cancel="duplicateDialog = false"
-    />
   </div>
 </template>
 
@@ -347,8 +345,12 @@ function cancel(): void {
   font-size: 10px;
   line-height: 1.55;
 }
-.bba-floor-dupe > button {
+.bba-floor-dupe-actions {
+  display: flex;
+  gap: 6px;
   margin-top: 8px;
+}
+.bba-floor-dupe-actions button {
   height: 27px;
   padding: 0 10px;
   border: 1px solid rgba(255, 190, 110, 0.28);
@@ -357,6 +359,16 @@ function cancel(): void {
   color: #ffc47e;
   font-size: 9.5px;
   cursor: pointer;
+}
+.bba-floor-error {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 120, 110, 0.3);
+  border-radius: 8px;
+  background: rgba(255, 120, 110, 0.08);
+  color: #ffb0a8;
+  font-size: 10px;
+  line-height: 1.55;
 }
 .bba-floor-tip {
   margin: 11px 0 0;

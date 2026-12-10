@@ -7,6 +7,9 @@ export const FOLDERS: Record<string, string[]> = {
   柏宝绘_明明明月: ['10.jpg'],
 };
 
+/** 画卷目录丢失时用来验证「找回图片」：只出现在 listGallery，不混进聊天图。 */
+const RECOVERY_FOLDER = '柏宝绘_画卷_测试画卷';
+
 export const PROMPT =
   '<bbi_image>masterpiece, watercolor, empty van interior at dusk, metal cot, white sheets, toolbox, soft light<nl>黄昏里空荡的房车车厢，金属床架与白色床单，工具箱靠在门边。</nl><size>landscape</size></bbi_image>';
 
@@ -58,14 +61,16 @@ export function installFetch(target: Window): void {
   (target as any).STBaiBaiImage = {
     apiVersion: 1,
     listGallery: async () =>
-      Object.entries(FOLDERS).map(([name, files]) => ({
-        name,
-        images: files.map((file) => ({
-          file,
-          path: `/user/images/${name}/${file}`,
-          src: `/mock/${file}`,
-        })),
-      })),
+      [...Object.entries(FOLDERS), [RECOVERY_FOLDER, ['09.jpg', '10.jpg']] as const].map(
+        ([name, files]) => ({
+          name,
+          images: files.map((file) => ({
+            file,
+            path: `/user/images/${name}/${file}`,
+            src: `/mock/${file}`,
+          })),
+        }),
+      ),
     getImageMeta: async () => ({
       prompt: PROMPT,
       seed: 42,

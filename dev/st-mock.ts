@@ -169,6 +169,25 @@ while (Date.now() < deadline) {
 }
 check('重写提示词后版本下拉有 3 项', versionOptions >= 3, `${versionOptions} 项`);
 
+const chapterSelector = pixivMode ? '.bba-pixiv-chapter-card' : '.bba-chapter';
+const beforeRecovery = document.querySelectorAll(chapterSelector).length;
+[...document.querySelectorAll<HTMLButtonElement>('.bba-detail-actions button')]
+  .find((button) => button.textContent?.includes('找回图片'))
+  ?.click();
+check('找回图片有确认弹窗', Boolean(await waitFor('.bba-dialog')));
+(document.querySelector<HTMLButtonElement>('.bba-dialog .is-primary'))?.click();
+const recoveryDeadline = Date.now() + 6000;
+while (Date.now() < recoveryDeadline) {
+  if (document.querySelectorAll(chapterSelector).length > beforeRecovery) break;
+  await wait(120);
+}
+check(
+  '找回图片加入画卷',
+  document.querySelectorAll(chapterSelector).length > beforeRecovery &&
+    [...document.querySelectorAll(chapterSelector)].some((node) => node.textContent?.includes('找回的图片')),
+  `${beforeRecovery} → ${document.querySelectorAll(chapterSelector).length} 话`,
+);
+
 if (stage === 'shelf') {
   (await waitFor<HTMLButtonElement>('.bba-scroll-icon-btn'))?.click();
   await wait(300);
@@ -187,16 +206,22 @@ check(
   Boolean(await waitFor('.bba-floor-card')) && !document.querySelector('.bba-panel:not(.bba-panel-leave-active)'),
 );
 check('已画楼层出现重复提示', Boolean(document.querySelector('.bba-floor-dupe')));
-const duplicatePrimary = document.querySelector<HTMLButtonElement>('.bba-floor-actions .bba-floor-primary');
-check('重复楼层主按钮改为再画一话', duplicatePrimary?.textContent?.includes('仍然再画一话') || false);
-duplicatePrimary?.click();
-check('再画一话前有二次确认', Boolean(await waitFor('.bba-dialog')));
-(document.querySelector<HTMLButtonElement>('.bba-dialog .is-quiet'))?.click();
-await wait(120);
-(document.querySelector<HTMLButtonElement>('.bba-floor-dupe > button'))?.click();
+const floorActionButtons = [...document.querySelectorAll<HTMLButtonElement>('.bba-floor-dupe-actions button')];
 check(
-  '重复提示可跳到重画',
+  '重复楼层只给重新生成/换画师',
+  floorActionButtons.length === 2 &&
+    floorActionButtons.some((button) => button.textContent?.includes('重新生成')) &&
+    floorActionButtons.some((button) => button.textContent?.includes('换画师')),
+);
+check('已画楼层不再提供新增一话', !document.querySelector('.bba-floor-actions .bba-floor-primary')?.textContent?.includes('再画'));
+floorActionButtons.find((button) => button.textContent?.includes('重新生成'))?.click();
+check(
+  '重新生成可跳到重画',
   Boolean(await waitFor('.bba-panel')) && Boolean(await waitFor('.bba-redraw')),
+);
+check(
+  '跳转后默认选中重写提示词',
+  document.querySelector('.bba-redraw-mode.is-on')?.textContent?.includes('重写提示词') || false,
 );
 
 (window as any).__TEST__ = { api, tiles: tiles.length, checks };

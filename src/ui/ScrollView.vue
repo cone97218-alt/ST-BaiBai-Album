@@ -20,6 +20,7 @@ import {
   generateChapterRewrite,
   loadScrolls,
   pageCount,
+  recoverScrollImages,
   retryPersist,
   scroll,
   scrollGen,
@@ -46,7 +47,7 @@ const selectedId = ref('');
 const editorOpen = ref(false);
 const editorWork = ref<ScrollWork | null>(null);
 const reader = ref<{ workId: string; chapterId: string; page: number } | null>(null);
-const redraw = ref<{ work: ScrollWork; chapter: ScrollChapter } | null>(null);
+const redraw = ref<{ work: ScrollWork; chapter: ScrollChapter; mode?: 'artist' | 'rewrite' } | null>(null);
 const redrawBusy = ref(false);
 
 interface DialogRequest {
@@ -202,8 +203,17 @@ async function removeWork(work: ScrollWork): Promise<void> {
   showToast('画卷目录已删除，图片仍在柏宝汇', 'info');
 }
 
-async function removeChapter(work: ScrollWork, chapter: ScrollChapter): Promise<void> {
+async function recoverImages(work: ScrollWork): Promise<void> {
   const ok = await askConfirm({
+    title: '找回画卷图片？',
+    text: `会扫描柏宝汇里的「柏宝绘_画卷_${work.title}」文件夹，把还没进画卷的图接回来。已经收录的图不会重复加入。`,
+    confirmText: '开始找回',
+  });
+  if (!ok) return;
+  await recoverScrollImages(work);
+}
+
+async function removeChapter(work: ScrollWork, chapter: ScrollChapter): Promise<void> {  const ok = await askConfirm({
     title: `删除「${chapterDisplayTitle(work, chapter)}」？`,
     text: `这一话有 ${chapterPageCount(chapter)} 页。只删除画卷里的这一话，图片仍留在柏宝汇；已经做过的其它版本也会一起从目录移走。`,
     confirmText: '删除这一话',
@@ -268,7 +278,9 @@ function applyFocus(): void {
   selectedId.value = work.id;
   setActiveWork(work.id);
   mode.value = 'detail';
-  if (focus.openRedraw) redraw.value = { work, chapter };
+  if (focus.openRedraw) {
+    redraw.value = { work, chapter, mode: focus.redrawMode };
+  }
 }
 
 watch([() => scroll.focus, () => scroll.loaded], applyFocus, { immediate: true });
@@ -437,6 +449,7 @@ onBeforeUnmount(() => {
                 <Icon name="play" :size="12" /> 继续阅读
               </button>
               <button class="bba-scroll-chip" type="button" @click="editWork(selectedWork)">设置</button>
+              <button class="bba-scroll-chip" type="button" @click="recoverImages(selectedWork)">找回图片</button>
               <button class="bba-scroll-chip is-danger" type="button" @click="removeWork(selectedWork)">删除</button>
             </div>
           </div>
@@ -446,6 +459,8 @@ onBeforeUnmount(() => {
           <SealIcon :size="24" />
           <h3>还没有第一话</h3>
           <p>回正文，在喜欢的楼层点「画卷」，选这本作品，就能画第一话。</p>
+          <p>如果柏宝汇里已经有图，也可以直接找回。</p>
+          <button class="bba-scroll-chip" type="button" @click="recoverImages(selectedWork)">找回图片</button>
         </div>
 
         <!-- Pixiv 式作品页：每一话是一张作品卡，而不是章节行 -->
@@ -542,6 +557,7 @@ onBeforeUnmount(() => {
       v-if="redraw"
       :work="redraw.work"
       :chapter="redraw.chapter"
+      :initial-mode="redraw.mode"
       @close="redraw = null"
       @confirm="doRedraw"
     />
@@ -1141,6 +1157,9 @@ onBeforeUnmount(() => {
 .bba-detail-empty p {
   margin: 0;
   font-size: 11px;
+}
+.bba-detail-empty .bba-scroll-chip {
+  margin-top: 10px;
 }
 .bba-chapters {
   padding-bottom: 10px;
