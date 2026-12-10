@@ -16,11 +16,16 @@ import type { AlbumItem } from '@/state/album';
 import { formatDate, formatClock } from './format';
 import Icon from './Icon.vue';
 
-const props = defineProps<{ items: AlbumItem[]; startIndex: number }>();
+const props = defineProps<{ items: AlbumItem[]; startId: string }>();
 const emit = defineEmits<{ (e: 'close'): void }>();
 
+function indexOfId(): number {
+  const found = props.items.findIndex((item) => item.id === props.startId);
+  return found >= 0 ? found : 0;
+}
+
 const mode = computed(() => settings.lightboxMeta);
-const index = ref(props.startIndex);
+const index = ref(indexOfId());
 const infoOpen = ref(mode.value === 'panel');
 const chromeVisible = ref(true);
 const zoomed = ref(false);
@@ -44,7 +49,7 @@ const counter = computed(() => `${index.value + 1} / ${props.items.length}`);
 const slides = computed(() =>
   [-1, 0, 1].map((offset) => {
     const item = props.items[index.value + offset];
-    return { key: item ? item.id : `empty-${offset}`, item };
+    return { key: item ? item.id : `empty-${offset}`, item, offset };
   }),
 );
 
@@ -54,9 +59,18 @@ const trackStyle = computed(() => ({
 }));
 
 watch(
-  () => props.startIndex,
-  (v) => {
-    index.value = v;
+  () => props.startId,
+  () => {
+    index.value = indexOfId();
+  },
+);
+
+// 刷新/删除会让数组变短或换序：始终跟着“打开时那张图”的 id 走，而不是死记数字下标。
+watch(
+  () => props.items.map((item) => item.id).join('|'),
+  () => {
+    const found = props.items.findIndex((item) => item.id === props.startId);
+    if (found >= 0) index.value = found;
   },
 );
 
@@ -71,6 +85,12 @@ watch(
     regenError.value = '';
     if (item) warmImage(item);
     preloadNeighbors();
+    void nextTick(() => {
+      // 把轨道里已经挂上的三张真的解码掉；只 new Image 预热时，某些浏览器仍会在切页瞬间才解码。
+      stageEl.value?.querySelectorAll('img').forEach((img) => {
+        img.decode?.().catch(() => {});
+      });
+    });
     // 提示词/时间/种子属于柏宝绘的 sidecar，打开这张图时按需读一次，不预扫、不入库。
     if (item && !item.prompt && !item.sidecarTried) {
       metaLoading.value = true;
@@ -131,12 +151,12 @@ function warmImage(item: AlbumItem | undefined): void {
 
 function preloadNeighbors(): void {
   const list = props.items;
-  for (const offset of [1, -1, 2, -2]) {
+  for (const offset of [1, -1, 2, -2, 3, -3]) {
     warmImage(list[index.value + offset]);
   }
 }
 
-const TRACK_MS = 380;
+const TRACK_MS = 320;
 
 function snapBack(): void {
   settling.value = true;
@@ -459,7 +479,9 @@ onBeforeUnmount(() => {
             class="bba-lb-img"
             :src="slide.item.src"
             :alt="slide.item.character"
+            loading="eager"
             decoding="async"
+            :fetchpriority="slide.offset === 0 ? 'high' : 'auto'"
             draggable="false"
           />
         </div>
@@ -684,7 +706,7 @@ onBeforeUnmount(() => {
   height: 100%;
   display: flex;
   align-items: stretch;
-  transition: transform 0.38s cubic-bezier(0.32, 0.72, 0, 1);
+  transition: transform 0.32s cubic-bezier(0.32, 0.72, 0, 1);
   will-change: transform;
 }
 .bba-lb-track.is-dragging {

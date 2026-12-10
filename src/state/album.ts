@@ -318,7 +318,22 @@ export const filteredItems = computed<AlbumItem[]>(() => {
 
 export async function removeItem(item: AlbumItem): Promise<boolean> {
   try {
-    await deleteImage(`/${item.id}`);
+    const deleted = await deleteImage(`/${item.id}`);
+    if (!deleted) {
+      album.error = `删除失败：柏宝绘没有找到 ${item.id}（可能已被删除或路径不一致）`;
+      return false;
+    }
+    // 接口说删了不代表磁盘真删了（路径错一位时服务端会当 404 静默吞掉）。
+    // 再用 HEAD 确认一次：还在就先别把相册里的条目拿掉，免得“相册删了、百宝绘还在”。
+    try {
+      const stillThere = await fetch(`/${item.id}`, { method: 'HEAD', cache: 'no-store' });
+      if (stillThere.ok) {
+        album.error = '删除没有生效：文件仍在磁盘上，请确认柏宝绘版本和路径';
+        return false;
+      }
+    } catch {
+      /* 网络错误不阻断，按接口结果处理 */
+    }
   } catch (e) {
     album.error = e instanceof Error ? e.message : String(e);
     return false;

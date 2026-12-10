@@ -628,7 +628,7 @@ onBeforeUnmount(() => {
     <Lightbox
       v-if="ui.lightboxId && lightboxIndex >= 0"
       :items="filteredItems"
-      :start-index="lightboxIndex"
+      :start-id="ui.lightboxId"
       @close="ui.lightboxId = ''"
     />
 
