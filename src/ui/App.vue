@@ -535,7 +535,7 @@ onBeforeUnmount(() => {
             >
               <i v-if="ui.view === 'album'" class="fa-solid fa-images" aria-hidden="true" />
               <SealIcon v-else-if="ui.view === 'scroll'" :size="18" />
-              <Icon v-else name="record" :size="18" />
+              <Icon v-else name="record" :size="21" />
               <i v-if="totalUnseen" class="bba-logo-badge">{{ totalUnseen > 9 ? '9+' : totalUnseen }}</i>
             </button>
             <div class="bba-brand-text">

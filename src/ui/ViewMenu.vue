@@ -53,7 +53,7 @@ function go(view: 'album' | 'scroll' | 'voice'): void {
       </button>
 
       <button class="bba-view-item" :class="{ 'is-on': ui.view === 'voice' }" type="button" @click="go('voice')">
-        <Icon name="record" :size="16" />
+        <Icon name="record" :size="20" />
         <span>
           <strong>留声</strong>
           <small>{{ voice.works.length }} 篇 · 生成文稿与配音</small>
@@ -135,7 +135,7 @@ function go(view: 'album' | 'scroll' | 'voice'): void {
 .bba-view-item > i,
 .bba-view-item > :deep(.bba-seal-icon),
 .bba-view-item > :deep(.bba-icon) {
-  width: 22px;
+  width: 24px;
   flex: none;
   text-align: center;
   color: var(--bba-accent);

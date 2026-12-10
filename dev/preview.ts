@@ -88,13 +88,13 @@ const SAMPLE_WORK: VoiceWork = {
               markerKey: 'charCard',
             },
             {
-              id: 'request',
-              name: '本集要求',
+              id: 'target',
+              name: '目标正文',
               enabled: true,
               role: 'system',
               kind: 'marker',
               builtin: true,
-              markerKey: 'request',
+              markerKey: 'target',
             },
           ],
         }
@@ -237,6 +237,12 @@ void Promise.race([
       if (params.get('expand') === '1') {
         setTimeout(() => {
           document.querySelector<HTMLElement>('.bba-tpe-entry-head')?.click();
+        }, 400);
+      }
+      if (params.get('expand') === 'last') {
+        setTimeout(() => {
+          const heads = document.querySelectorAll<HTMLElement>('.bba-tpe-entry-head');
+          heads[heads.length - 1]?.click();
         }, 400);
       }
     }, 1200);

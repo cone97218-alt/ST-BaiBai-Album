@@ -8,7 +8,7 @@ import { clearLegacyThumbs, kvDel, kvGet, kvSet } from './core/db';
 import { checkForUpdate } from './core/update';
 import { allSkins, ensureSkin, registerSkin } from './theme/skins';
 import { album, refreshAlbum } from './state/album';
-import { exportScrollWorks } from './state/scroll';
+import { ensureScrollsLoaded, exportScrollWorks, scroll } from './state/scroll';
 import { bindScrollFloorButtons } from './ui/floorAction';
 import { closeAlbum, openAlbum, openScroll, openVoice, toggleAlbum, ui } from './ui/uiState';
 
@@ -96,7 +96,18 @@ function mount(): Runtime {
     count: () => album.items.length,
     favorites: () => [...album.favorites],
     /** 只读快照：给外部脚本/测试确认画卷目录，不要直接改返回值。 */
-    scrollWorks: () => exportScrollWorks(),
+    scrollWorks: () => {
+      // 目录只在打开相册时才读盘；第三方先读到时这里顺手补一次（后台进行，不阻塞），
+      // 下一次调用就能拿到数据。要一次性拿到就 await ensureScrollWorks()。
+      if (!scroll.loaded && !scroll.loading) void ensureScrollsLoaded();
+      return exportScrollWorks();
+    },
+    /**
+     * 预热画卷目录，返回「是否已可用」。第三方在脚本启动时 await 一次，
+     * 就不用再要求用户「先点开一次相册」。
+     */
+    ensureScrollWorks: () => ensureScrollsLoaded(),
+    scrollLoaded: () => scroll.loaded,
     skins: () => allSkins(),
     registerSkin: (skin: Parameters<typeof registerSkin>[0]) => registerSkin(skin),
     dispose: () => dispose(),

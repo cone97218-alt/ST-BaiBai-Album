@@ -34,6 +34,7 @@ import {
 } from '@/state/voicePlayer';
 import { formatShortDate } from './format';
 import Icon from './Icon.vue';
+import SelectMenu from './SelectMenu.vue';
 import TextPresetEditor from './TextPresetEditor.vue';
 import VoiceStage from './VoiceStage.vue';
 import { showToast } from './uiState';
@@ -47,6 +48,22 @@ const seed = ref(randomSeed());
 const channel = ref<'sub' | 'main'>(settings.voiceChannel);
 const imagePresets = ref<ReturnType<typeof listImagePresets>>([]);
 const artists = ref<ReturnType<typeof listVoiceArtists>>([]);
+const channelOptions = [
+  { value: 'sub', label: '柏宝绘副 API' },
+  { value: 'main', label: '酒馆主 API' },
+];
+const bgCountOptions = [
+  { value: '2', label: '2 张' },
+  { value: '3', label: '3 张' },
+];
+const presetOptions = computed(() => [
+  { value: '', label: '自动（当前后端第一个单图预设）' },
+  ...imagePresets.value.map(item => ({ value: item.id, label: item.name })),
+]);
+const artistOptions = computed(() => [
+  { value: '', label: '当前画师串' },
+  ...artists.value.map(item => ({ value: item.id, label: item.name })),
+]);
 
 function refreshImageOptions(): void {
   let backend: string | null = null;
@@ -312,64 +329,101 @@ onBeforeUnmount(() => {
       </div>
 
       <section v-if="mode === 'create'" class="bba-voice-create">
-        <header class="bba-voice-create-head">
-          <div>
-            <h2>想听一段什么？</h2>
-            <p>选一个模板，留一句要求；文稿由柏宝绘写，声音由小手机配，背景图从文稿里画。</p>
+        <header class="bba-voice-hero">
+          <div class="bba-voice-hero-copy">
+            <span class="bba-voice-eyebrow">留声 · 听一段新的</span>
+            <h2>今晚想听点什么？</h2>
+            <p>选一个语气，留一句要求。柏宝绘写稿，小手机配音，背景从文字里画出来。</p>
           </div>
-          <button type="button" class="bba-voice-edit-presets" @click="editorOpen = true">
-            <Icon name="edit" :size="13" /> 编辑预设
-          </button>
         </header>
 
-        <div v-if="templates.length" class="bba-voice-templates">
-          <button
-            v-for="item in templates"
-            :key="item.id"
-            type="button"
-            class="bba-voice-template"
-            :class="{ 'is-on': item.id === selectedPresetId }"
-            @click="selectedPresetId = item.id"
-          >
-            <strong>{{ item.name }}</strong>
-            <small>{{ item.output === 'json' ? '结构化文稿' : '纯文本' }}</small>
-          </button>
+        <div class="bba-voice-form">
+          <section class="bba-voice-panel">
+            <div class="bba-voice-panel-head">
+              <span>01 · 语气</span>
+              <div class="bba-voice-panel-head-right">
+                <small>{{ selectedTemplate?.name || '先选一个' }}</small>
+                <button type="button" class="bba-voice-edit-presets" @click="editorOpen = true">
+                  <Icon name="edit" :size="12" /> 编辑
+                </button>
+              </div>
+            </div>
+            <div v-if="templates.length" class="bba-voice-templates">
+              <button
+                v-for="item in templates"
+                :key="item.id"
+                type="button"
+                class="bba-voice-template"
+                :class="{ 'is-on': item.id === selectedPresetId }"
+                @click="selectedPresetId = item.id"
+              >
+                <span class="bba-voice-template-top">
+                  <strong>{{ item.name }}</strong>
+                  <span class="bba-voice-template-kind">
+                    {{ item.output === 'json' ? '结构化' : '纯文本' }}
+                  </span>
+                </span>
+                <small>{{ item.id === selectedPresetId ? '已选' : '点击选择' }}</small>
+              </button>
+            </div>
+            <p v-else class="bba-voice-hint">{{ templatesError }}</p>
+          </section>
+
+          <section class="bba-voice-panel">
+            <div class="bba-voice-panel-head">
+              <span>02 · 这一次</span>
+              <small>留空也可以</small>
+            </div>
+            <textarea
+              v-model="brief"
+              class="bba-voice-brief"
+              rows="5"
+              placeholder="临时要求，例如：雨夜便利店，两个人，十分钟；或者留空让模板自己挑场景。"
+            />
+
+            <div class="bba-voice-options">
+              <label class="bba-voice-field">
+                <span>随机种子</span>
+                <input v-model.number="seed" type="number" min="0" step="1" />
+                <button type="button" class="bba-voice-mini" @click="seed = randomSeed()">换一个</button>
+              </label>
+              <label class="bba-voice-field bba-voice-field-select">
+                <span>文稿渠道</span>
+                <SelectMenu v-model="channel" :options="channelOptions" size="sm" />
+              </label>
+            </div>
+
+            <p class="bba-voice-seed-hint">
+              种子只决定「随机挑哪组场景和人物关系」。同一个种子会得到相近的结果，换一个就换一套；它不会写进角色卡，也不影响聊天。
+            </p>
+          </section>
         </div>
-        <p v-else class="bba-voice-hint">{{ templatesError }}</p>
 
-        <textarea
-          v-model="brief"
-          class="bba-voice-brief"
-          rows="4"
-          placeholder="临时要求，例如：雨夜便利店，两个人，十分钟；或者留空让模板自己挑场景。"
-        />
+        <footer class="bba-voice-submit">
+          <div class="bba-voice-submit-info">
+            <strong>{{ selectedTemplate?.name || '未选择模板' }}</strong>
+            <small>{{ templates.length }} 个模板 · {{ channel === 'sub' ? '柏宝绘副 API' : '酒馆主 API' }}</small>
+          </div>
+          <div class="bba-voice-actions">
+            <button v-if="voice.busy === 'text'" type="button" class="bba-voice-ghost" @click="cancelBusy">
+              取消生成
+            </button>
+            <button
+              v-else
+              type="button"
+              class="bba-voice-primary is-large"
+              :disabled="!canGenerate"
+              @click="generate"
+            >
+              <Icon name="sparkles" :size="16" /> 生成文稿
+            </button>
+          </div>
+        </footer>
 
-        <div class="bba-voice-options">
-          <label class="bba-voice-field">
-            <span>种子</span>
-            <input v-model.number="seed" type="number" min="0" step="1" />
-            <button type="button" class="bba-voice-mini" @click="seed = randomSeed()">换一个</button>
-          </label>
-          <label class="bba-voice-field">
-            <span>文稿渠道</span>
-            <select v-model="channel">
-              <option value="sub">柏宝绘副 API</option>
-              <option value="main">酒馆主 API</option>
-            </select>
-          </label>
-        </div>
-
-        <div class="bba-voice-actions">
-          <button v-if="voice.busy === 'text'" type="button" class="bba-voice-ghost" @click="cancelBusy">取消</button>
-          <button v-else type="button" class="bba-voice-primary" :disabled="!canGenerate" @click="generate">
-            <Icon name="sparkles" :size="15" /> 生成文稿
-          </button>
-          <span v-if="voice.busy === 'text'" class="bba-voice-hint">正在写稿，通常要十几秒…</span>
-        </div>
-
+        <p v-if="voice.busy === 'text'" class="bba-voice-hint">正在写稿，通常要十几秒…</p>
         <p v-if="voice.error" class="bba-voice-error">{{ voice.error }}</p>
         <p v-if="!textGenReady()" class="bba-voice-hint">
-          需要柏宝绘 0.6.0+（`generateText`）。更新后这里会自动出现模板。
+          需要柏宝绘 0.6.1+（`generateText`）。更新后这里会自动出现模板。
         </p>
       </section>
 
@@ -435,24 +489,20 @@ onBeforeUnmount(() => {
             <div class="bba-voice-confirm-options">
               <label>
                 <span>图片预设</span>
-                <select v-model="settings.voicePresetId">
-                  <option value="">自动（当前后端第一个单图预设）</option>
-                  <option v-for="preset in imagePresets" :key="preset.id" :value="preset.id">{{ preset.name }}</option>
-                </select>
+                <SelectMenu v-model="settings.voicePresetId" :options="presetOptions" size="sm" />
               </label>
               <label>
                 <span>画师串</span>
-                <select v-model="settings.voiceArtistId">
-                  <option value="">当前画师串</option>
-                  <option v-for="artist in artists" :key="artist.id" :value="artist.id">{{ artist.name }}</option>
-                </select>
+                <SelectMenu v-model="settings.voiceArtistId" :options="artistOptions" size="sm" />
               </label>
               <label>
                 <span>张数</span>
-                <select v-model.number="settings.voiceBgCount">
-                  <option :value="2">2 张</option>
-                  <option :value="3">3 张</option>
-                </select>
+                <SelectMenu
+                  :model-value="String(settings.voiceBgCount)"
+                  :options="bgCountOptions"
+                  size="sm"
+                  @update:model-value="settings.voiceBgCount = Number($event)"
+                />
               </label>
             </div>
             <div class="bba-voice-confirm-actions">
@@ -542,114 +592,195 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 
-.bba-voice-create-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
+.bba-voice-create {
+  padding-bottom: 4px;
 }
-.bba-voice-create-head > div {
+.bba-voice-hero {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 2px 18px;
+}
+.bba-voice-hero-copy {
   min-width: 0;
+}
+.bba-voice-eyebrow {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: var(--bba-accent);
+}
+.bba-voice-hero h2 {
+  margin: 6px 0 6px;
+  font-size: 26px;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: var(--bba-text-strong);
+}
+.bba-voice-hero p {
+  margin: 0;
+  max-width: 54ch;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--bba-dim);
 }
 .bba-voice-edit-presets {
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   border: 1px solid var(--bba-panel-border);
-  border-radius: 8px;
+  border-radius: 7px;
   background: rgba(var(--bba-ink-rgb), 0.04);
   color: var(--bba-text);
   font: inherit;
-  font-size: 11px;
-  padding: 5px 9px;
+  font-size: 10px;
+  padding: 3px 6px;
   cursor: pointer;
 }
-.bba-voice-create-head h2 {
-  margin: 0 0 4px;
-  font-size: 20px;
-  color: var(--bba-text-strong);
+.bba-voice-edit-presets:hover {
+  background: rgba(var(--bba-ink-rgb), 0.08);
 }
-.bba-voice-create-head p {
-  margin: 0 0 14px;
-  font-size: 12px;
-  line-height: 1.6;
+
+.bba-voice-form {
+  display: grid;
+  grid-template-columns: 1.05fr 0.95fr;
+  gap: 12px;
+  align-items: start;
+}
+.bba-voice-panel {
+  border: 1px solid var(--bba-panel-border);
+  border-radius: 16px;
+  background: rgba(var(--bba-ink-rgb), 0.025);
+  padding: 12px;
+}
+.bba-voice-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
   color: var(--bba-dim);
+}
+.bba-voice-panel-head small {
+  letter-spacing: 0;
+  font-size: 10.5px;
+  color: var(--bba-accent);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bba-voice-panel-head-right {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
 }
 
 .bba-voice-templates {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
-  gap: 8px;
-  margin-bottom: 14px;
+  grid-template-columns: 1fr;
+  gap: 6px;
 }
 .bba-voice-template {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   text-align: left;
   padding: 10px 11px;
-  border-radius: 12px;
+  border-radius: 11px;
   border: 1px solid var(--bba-panel-border);
-  background: rgba(var(--bba-ink-rgb), 0.035);
+  background: rgba(var(--bba-ink-rgb), 0.03);
   color: var(--bba-text);
   cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+.bba-voice-template:hover {
+  background: rgba(var(--bba-ink-rgb), 0.055);
+}
+.bba-voice-template-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 .bba-voice-template strong {
   font-size: 13px;
   font-weight: 600;
 }
+.bba-voice-template-kind {
+  flex: none;
+  font-size: 9px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  color: #7d927d;
+  background: rgba(125, 146, 125, 0.16);
+}
 .bba-voice-template small {
-  font-size: 10px;
+  font-size: 9.5px;
   color: var(--bba-dim);
 }
 .bba-voice-template.is-on {
-  border-color: var(--bba-accent-line);
-  background: var(--bba-accent-soft);
+  border-color: rgba(125, 146, 125, 0.55);
+  background: rgba(125, 146, 125, 0.1);
+}
+.bba-voice-template.is-on small {
+  color: #7d927d;
 }
 
 .bba-voice-brief {
   width: 100%;
   box-sizing: border-box;
   resize: vertical;
-  min-height: 88px;
-  padding: 10px 12px;
+  min-height: 132px;
+  padding: 11px 12px;
   border-radius: 12px;
   border: 1px solid var(--bba-panel-border);
   background: rgba(var(--bba-ink-rgb), 0.035);
   color: var(--bba-text);
   font: inherit;
   font-size: 13px;
-  line-height: 1.6;
+  line-height: 1.65;
 }
 .bba-voice-brief:focus {
   outline: none;
-  border-color: var(--bba-accent-line);
+  border-color: rgba(125, 146, 125, 0.55);
 }
 
 .bba-voice-options {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
-  margin: 12px 0;
+  gap: 10px;
+  margin: 12px 0 8px;
 }
 .bba-voice-field {
   display: flex;
   align-items: center;
-  gap: 7px;
-  font-size: 11.5px;
+  gap: 6px;
+  font-size: 11px;
   color: var(--bba-dim);
 }
-.bba-voice-field input,
-.bba-voice-field select {
-  width: 108px;
-  padding: 6px 8px;
-  border-radius: 9px;
+.bba-voice-field input {
+  width: 104px;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 4px 8px;
+  border-radius: 8px;
   border: 1px solid var(--bba-panel-border);
   background: var(--bba-panel-solid);
   color: var(--bba-text);
   font: inherit;
-  font-size: 12px;
+  font-size: 11.5px;
+}
+.bba-voice-field-select {
+  flex: 1;
+  min-width: 170px;
+}
+.bba-voice-field-select :deep(.bba-select) {
+  flex: 1;
+  min-width: 0;
 }
 .bba-voice-mini {
   border: 0;
@@ -660,11 +791,47 @@ onBeforeUnmount(() => {
   font-size: 11px;
   cursor: pointer;
 }
+.bba-voice-mini:hover {
+  background: rgba(var(--bba-ink-rgb), 0.11);
+}
+.bba-voice-seed-hint {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.65;
+  color: rgba(var(--bba-ink-rgb), 0.42);
+}
 
+.bba-voice-submit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 14px;
+  padding: 12px 2px 0;
+  border-top: 1px solid var(--bba-line);
+}
+.bba-voice-submit-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.bba-voice-submit-info strong {
+  font-size: 12px;
+  color: var(--bba-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bba-voice-submit-info small {
+  font-size: 10px;
+  color: var(--bba-dim);
+}
 .bba-voice-actions {
   display: flex;
   align-items: center;
   gap: 10px;
+  margin-left: auto;
 }
 .bba-voice-primary,
 .bba-voice-ghost {
@@ -684,9 +851,16 @@ onBeforeUnmount(() => {
   background: var(--bba-accent);
   color: var(--bba-strong-text);
 }
+.bba-voice-primary.is-large {
+  padding: 11px 22px;
+  border-radius: 12px;
+  font-size: 13.5px;
+  box-shadow: 0 12px 26px -14px rgba(var(--bba-accent-rgb), 0.7);
+}
 .bba-voice-primary:disabled {
   opacity: 0.45;
   cursor: default;
+  box-shadow: none;
 }
 .bba-voice-ghost {
   background: rgba(var(--bba-ink-rgb), 0.07);
@@ -917,6 +1091,10 @@ onBeforeUnmount(() => {
   font: inherit;
   font-size: 11.5px;
 }
+.bba-voice-confirm-options :deep(.bba-select) {
+  flex: 1;
+  min-width: 0;
+}
 .bba-voice-confirm-actions {
   display: flex;
   justify-content: flex-end;
@@ -1011,6 +1189,29 @@ onBeforeUnmount(() => {
 @media (max-width: 760px) {
   .bba-voice-home {
     padding: 12px 12px 20px;
+  }
+  .bba-voice-hero {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    padding-bottom: 14px;
+  }
+  .bba-voice-hero h2 {
+    font-size: 22px;
+  }
+  .bba-voice-form {
+    grid-template-columns: 1fr;
+  }
+  .bba-voice-submit {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .bba-voice-actions {
+    margin-left: 0;
+  }
+  .bba-voice-primary.is-large {
+    width: 100%;
   }
   .bba-voice-stage-wrap {
     min-height: 200px;

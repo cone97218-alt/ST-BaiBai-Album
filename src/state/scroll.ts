@@ -303,6 +303,21 @@ export async function retryPersist(): Promise<void> {
 }
 
 /**
+ * 公开接口用的「确保画卷目录已读盘」。
+ *
+ * 画卷目录只在 `ui.open` 的 watcher 里读一次盘（见 App.vue），也就是说**用户没打开过相册**时，
+ * `scroll.works` 一直是空数组——第三方脚本一上来调 `scrollWorks()` 只能拿到 []。
+ * 这里给一个可 await 的预热入口：已 loaded 立刻 resolve，否则读一次（loadScrolls 自己幂等）。
+ *
+ * 注意 loadScrolls 在「正在生成 / 上次保存失败」时会拒读并返回 false，那是**有意义的 false**
+ * （内存里的目录才是最新的），不能当成失败重试，更不能覆盖。
+ */
+export async function ensureScrollsLoaded(): Promise<boolean> {
+  if (scroll.loaded) return true;
+  return loadScrolls();
+}
+
+/**
  * 读取画卷目录。返回 false 表示这次其实没读（正在生成 / 上次保存失败 / 读盘失败），
  * 界面不能把 false 也提示成“已重新读取”。
  */

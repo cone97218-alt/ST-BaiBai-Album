@@ -150,13 +150,13 @@ export function getVoicePreset(id: string): VoicePresetDetail | null {
 
 export function saveVoicePreset(preset: VoicePresetDetail, activate = true): VoicePresetDetail {
   const fn = api().saveTextPreset;
-  if (typeof fn !== 'function') throw new Error('柏宝绘还没有文字预设编辑接口，请先更新到 0.6.0+');
+  if (typeof fn !== 'function') throw new Error('柏宝绘还没有文字预设编辑接口，请先更新到 0.6.1+');
   return fn(preset, { activate });
 }
 
 export function createVoicePreset(name?: string, baseId?: string): VoicePresetDetail {
   const fn = api().createTextPreset;
-  if (typeof fn !== 'function') throw new Error('柏宝绘还没有文字预设编辑接口，请先更新到 0.6.0+');
+  if (typeof fn !== 'function') throw new Error('柏宝绘还没有文字预设编辑接口，请先更新到 0.6.1+');
   return fn(name, baseId);
 }
 
@@ -267,7 +267,7 @@ export async function generateVoiceScript(options: {
   signal?: AbortSignal;
 }): Promise<{ script: VoiceScript; channel: 'sub' | 'main'; model: string }> {
   const fn = api().generateText;
-  if (typeof fn !== 'function') throw new Error('柏宝绘还没有文字生成接口，请先更新到 0.6.0+');
+  if (typeof fn !== 'function') throw new Error('柏宝绘还没有文字生成接口，请先更新到 0.6.1+');
   const result = await fn(
     {
       presetId: options.presetId,
@@ -304,7 +304,7 @@ export async function generateVoiceBackgrounds(options: {
   onProgress?: (progress: { phase: string; page?: number; pages?: number }) => void;
 }): Promise<VoiceBackground[]> {
   const fn = api().generateFromRecipe;
-  if (typeof fn !== 'function') throw new Error('柏宝绘还没有“从文字出图”的接口，请先更新到 0.6.0+');
+  if (typeof fn !== 'function') throw new Error('柏宝绘还没有“从文字出图”的接口，请先更新到 0.6.1+');
   const group = `留声_${String(options.title || '未命名').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40)}`;
   const count = options.pages === 2 ? 2 : 3;
   const result = await fn(

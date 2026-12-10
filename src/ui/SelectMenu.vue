@@ -15,8 +15,10 @@ const props = withDefaults(
     options: SelectOption[];
     placeholder?: string;
     disabled?: boolean;
+    /** sm 用于表单行内的小下拉；md 是默认尺寸。 */
+    size?: 'sm' | 'md';
   }>(),
-  { placeholder: '请选择', disabled: false },
+  { placeholder: '请选择', disabled: false, size: 'md' },
 );
 const emit = defineEmits<{ (e: 'update:modelValue', value: string): void }>();
 
@@ -56,7 +58,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="root" class="bba-select">
+  <div ref="root" class="bba-select" :class="{ 'is-sm': size === 'sm' }">
     <button
       class="bba-select-trigger"
       type="button"
@@ -122,6 +124,19 @@ onBeforeUnmount(() => {
 .bba-select-trigger:disabled {
   opacity: 0.5;
   cursor: default;
+}
+.bba-select.is-sm .bba-select-trigger {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 11px;
+  border-radius: 8px;
+}
+.bba-select.is-sm .bba-select-pop {
+  max-height: 210px;
+}
+.bba-select.is-sm .bba-select-option {
+  padding: 6px 8px;
+  font-size: 11px;
 }
 .bba-select-pop {
   position: absolute;

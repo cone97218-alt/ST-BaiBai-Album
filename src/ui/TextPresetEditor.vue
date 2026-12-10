@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { hostWindow } from '@/core/env';
 import {
   createVoicePreset,
@@ -13,6 +13,7 @@ import {
   type VoiceTemplate,
 } from '@/core/voiceApi';
 import Icon from './Icon.vue';
+import SelectMenu from './SelectMenu.vue';
 import { showToast } from './uiState';
 
 const props = defineProps<{ open: boolean }>();
@@ -32,24 +33,46 @@ const busy = ref(false);
 const dirty = ref(false);
 
 const MARKER_LABEL: Record<string, string> = {
-  charCard: '角色卡设定',
-  persona: '用户角色描述',
+  charCard: '角色卡',
+  persona: '用户描述',
   worldInfo: '世界书',
-  history: '最近剧情',
+  history: '历史上下文',
   library: '角色外貌库',
-  target: '目标正文',
-  request: '本集要求',
+  target: '目标正文（本次需求）',
+  request: '本次需求（旧）',
 };
 
 const MARKER_HINT: Record<string, string> = {
   charCard: '动态注入当前聊天激活的角色卡设定（如有）。',
   persona: '动态注入用户人设与主角描述（如有）。',
   worldInfo: '动态扫描最近楼层激活的世界书条目。',
-  history: '动态携带清洗后的最近剧情，只作语感参考。',
+  history: '动态携带清洗后的最近剧情，作为「之前发生过什么」的上下文。',
   library: '动态注入柏宝书角色记忆与固定外貌库。',
-  target: '文字预设里按「本集要求」处理。',
-  request: '动态插入这次输入的临时需求、随机种子和输出要求。',
+  target: '动态插入你在新建页输入的临时要求和随机种子；不是最近剧情，也不是固定文本。',
+  request: '旧版名字，等同「目标正文（本次需求）」。',
 };
+
+const presetOptions = computed(() =>
+  presets.value.map(item => ({
+    value: item.id,
+    label: `${item.builtin ? '[官方] ' : '[自定义] '}${item.name}`,
+  })),
+);
+
+const outputOptions = [
+  { value: 'json', label: '结构化 JSON 文稿' },
+  { value: 'text', label: '纯文本' },
+];
+
+const roleOptions = [
+  { value: 'system', label: 'System' },
+  { value: 'user', label: 'User' },
+  { value: 'assistant', label: 'Assistant' },
+];
+
+function variantOptions(entry: VoicePresetEntry) {
+  return (entry.variants ?? []).map(item => ({ value: item.id, label: item.label }));
+}
 
 function refreshList(): void {
   presets.value = listVoiceTemplates();
@@ -171,6 +194,11 @@ function activeVariant(entry: VoicePresetEntry) {
   return entry.variants?.find(item => item.id === entry.activeVariantId) ?? entry.variants?.[0];
 }
 
+function setActiveVariant(entry: VoicePresetEntry, value: string): void {
+  entry.activeVariantId = value;
+  markDirty();
+}
+
 function variantContent(entry: VoicePresetEntry): string {
   return activeVariant(entry)?.content ?? '';
 }
@@ -280,17 +308,9 @@ function close(): void {
           <span>和柏宝绘共用同一套条目模型，保存后立刻生效</span>
         </div>
         <div class="bba-tpe-head-actions">
-          <select
-            v-if="presets.length"
-            class="bba-tpe-select"
-            :value="activeId"
-            aria-label="选择文字预设"
-            @change="onSelect(($event.target as HTMLSelectElement).value)"
-          >
-            <option v-for="preset in presets" :key="preset.id" :value="preset.id">
-              {{ preset.builtin ? '[官方] ' : '[自定义] ' }}{{ preset.name }}
-            </option>
-          </select>
+          <div v-if="presets.length" class="bba-tpe-preset-select">
+            <SelectMenu :model-value="activeId" :options="presetOptions" size="sm" @update:model-value="onSelect" />
+          </div>
           <button type="button" class="bba-tpe-icon" aria-label="关闭" @click="close">
             <Icon name="close" :size="16" />
           </button>
@@ -322,10 +342,12 @@ function close(): void {
         </label>
         <label>
           <span>输出</span>
-          <select v-model="detail.output" @change="markDirty">
-            <option value="json">结构化 JSON 文稿</option>
-            <option value="text">纯文本</option>
-          </select>
+          <SelectMenu
+            v-model="detail.output"
+            :options="outputOptions"
+            size="sm"
+            @update:model-value="markDirty"
+          />
         </label>
         <span v-if="detail.builtin" class="bba-tpe-badge">官方内置</span>
         <span v-else class="bba-tpe-badge is-custom">自定义</span>
@@ -368,7 +390,7 @@ function close(): void {
 
             <span class="bba-tpe-tag">{{ entry.role }}</span>
             <span class="bba-tpe-tag is-kind">
-              {{ entry.kind === 'text' ? '文本' : entry.kind === 'variant' ? '变体' : '插槽' }}
+              {{ entry.kind === 'text' ? '文本' : entry.kind === 'variant' ? '变体' : '动态' }}
             </span>
 
             <div class="bba-tpe-entry-actions" @click.stop>
@@ -408,11 +430,12 @@ function close(): void {
             <template v-if="entry.kind === 'text'">
               <label class="bba-tpe-row">
                 <span>消息角色</span>
-                <select v-model="entry.role" @change="markDirty">
-                  <option value="system">System</option>
-                  <option value="user">User</option>
-                  <option value="assistant">Assistant</option>
-                </select>
+                <SelectMenu
+                  v-model="entry.role"
+                  :options="roleOptions"
+                  size="sm"
+                  @update:model-value="markDirty"
+                />
               </label>
               <textarea
                 v-model="entry.content"
@@ -426,11 +449,12 @@ function close(): void {
             <template v-else-if="entry.kind === 'variant'">
               <div class="bba-tpe-row">
                 <span>选项</span>
-                <select v-model="entry.activeVariantId" @change="markDirty">
-                  <option v-for="variant in entry.variants" :key="variant.id" :value="variant.id">
-                    {{ variant.label }}
-                  </option>
-                </select>
+                <SelectMenu
+                  :model-value="entry.activeVariantId || ''"
+                  :options="variantOptions(entry)"
+                  size="sm"
+                  @update:model-value="setActiveVariant(entry, $event)"
+                />
                 <button type="button" class="bba-tpe-mini" aria-label="新增选项" @click="addVariantOption(entry)">
                   <Icon name="plus" :size="12" />
                 </button>
@@ -456,10 +480,11 @@ function close(): void {
             <template v-else>
               <div class="bba-tpe-marker">
                 <div class="bba-tpe-row">
-                  <span>插槽</span>
+                  <span>动态插槽</span>
                   <strong>{{ MARKER_LABEL[entry.markerKey || ''] || entry.markerKey }}</strong>
                 </div>
                 <p>{{ MARKER_HINT[entry.markerKey || ''] || '运行时由柏宝绘填入。' }}</p>
+                <p class="bba-tpe-marker-note">这是生成时才填入的占位，不是固定文本，也不能在这里改内容。</p>
               </div>
             </template>
           </div>
@@ -477,7 +502,7 @@ function close(): void {
 
       <p v-if="error" class="bba-tpe-error">{{ error }}</p>
       <footer class="bba-tpe-foot">
-        <span>文本条目常驻生效；变体条目只有当前选中项生效。插槽由柏宝绘在生成时填入。</span>
+        <span>文本条目常驻生效；变体条目只有当前选中项生效。「动态」条目由柏宝绘在生成时填入。</span>
         <button type="button" class="bba-tpe-btn" @click="close">关闭</button>
       </footer>
     </section>
@@ -548,6 +573,15 @@ function close(): void {
   font-size: 11.5px;
   padding: 5px 7px;
   max-width: 220px;
+}
+.bba-tpe-preset-select {
+  width: 190px;
+}
+.bba-tpe-meta :deep(.bba-select) {
+  min-width: 150px;
+}
+.bba-tpe-row :deep(.bba-select) {
+  min-width: 116px;
 }
 .bba-tpe-icon {
   width: 28px;
@@ -621,8 +655,8 @@ function close(): void {
   font-size: 10px;
   padding: 2px 7px;
   border-radius: 999px;
-  background: var(--bba-accent-soft);
-  color: var(--bba-accent);
+  background: rgba(125, 146, 125, 0.16);
+  color: #7d927d;
 }
 .bba-tpe-badge.is-custom {
   background: rgba(var(--bba-ink-rgb), 0.07);
@@ -680,8 +714,8 @@ function close(): void {
   color: var(--bba-dim);
 }
 .bba-tpe-tag.is-kind {
-  color: var(--bba-accent);
-  background: var(--bba-accent-soft);
+  color: #7d927d;
+  background: rgba(125, 146, 125, 0.16);
 }
 .bba-tpe-entry-actions {
   flex: none;
@@ -742,6 +776,10 @@ function close(): void {
   margin: 5px 0 0;
   line-height: 1.6;
 }
+.bba-tpe-marker-note {
+  font-size: 10px;
+  opacity: 0.72;
+}
 .bba-tpe-add {
   display: flex;
   gap: 6px;
@@ -780,8 +818,8 @@ function close(): void {
   .bba-tpe-foot span {
     display: none;
   }
-  .bba-tpe-select {
-    max-width: 130px;
+  .bba-tpe-preset-select {
+    width: 140px;
   }
   .bba-tpe-meta input {
     max-width: 120px;
