@@ -21,6 +21,7 @@ import {
 } from '@/state/scroll';
 import { formatDate } from './format';
 import Icon from './Icon.vue';
+import SealIcon from './SealIcon.vue';
 import ScrollEditor from './ScrollEditor.vue';
 import ScrollReader from './ScrollReader.vue';
 import { showToast } from './uiState';
@@ -160,7 +161,7 @@ onBeforeUnmount(() => {
         <button v-if="mode === 'detail'" class="bba-scroll-icon-btn" type="button" aria-label="返回书柜" @click="back">
           <Icon name="chevronLeft" :size="18" />
         </button>
-        <span v-else class="bba-scroll-seal"><Icon name="seal" :size="22" /></span>
+        <span v-else class="bba-scroll-seal"><SealIcon :size="20" /></span>
         <div>
           <h1>{{ mode === 'detail' && selectedWork ? selectedWork.title : isPixiv ? '画集' : '书柜' }}</h1>
           <p v-if="mode === 'detail' && selectedWork">
@@ -176,7 +177,7 @@ onBeforeUnmount(() => {
         </button>
         <button v-if="mode === 'detail' && selectedWork" class="bba-scroll-chip" type="button" @click="editWork(selectedWork)">设置</button>
         <button class="bba-scroll-primary" type="button" @click="newWork">
-          <Icon name="seal" :size="14" /> 新建
+          <SealIcon :size="13" /> 新建
         </button>
       </div>
     </header>
@@ -194,14 +195,14 @@ onBeforeUnmount(() => {
         <div v-if="!scroll.loaded" class="bba-scroll-loading">正在读取画卷…</div>
 
         <div v-else-if="isPixiv && !pixivFeed.length && !pixivPendingWorks.length" class="bba-scroll-empty">
-          <span class="bba-scroll-empty-seal"><Icon name="seal" :size="34" /></span>
+          <span class="bba-scroll-empty-seal"><SealIcon :size="30" /></span>
           <h2>画集还是空的</h2>
           <p>新建一本，回正文点楼层上的「画卷」画第一话；这里会把每一话当成一张作品铺开。</p>
           <button class="bba-scroll-primary is-large" type="button" @click="newWork">新建第一本</button>
         </div>
 
         <div v-else-if="!isPixiv && !scrollSeries.length" class="bba-scroll-empty">
-          <span class="bba-scroll-empty-seal"><Icon name="seal" :size="34" /></span>
+          <span class="bba-scroll-empty-seal"><SealIcon :size="30" /></span>
           <h2>还没有画卷</h2>
           <p>新建一本，回正文翻到喜欢的一楼，点楼层上的「画卷」，就能把那一楼画成第一话。</p>
           <button class="bba-scroll-primary is-large" type="button" @click="newWork">新建第一本画卷</button>
@@ -212,7 +213,7 @@ onBeforeUnmount(() => {
           <article v-for="card in pixivFeed" :key="`${card.work.id}-${card.chapter.id}`" class="bba-pixiv-card" @click="openPixivWork(card.work)">
             <div class="bba-pixiv-cover">
               <img v-if="card.chapter.pages[0]" :src="imageSrc(card.chapter.pages[0].path)" :alt="`${card.work.title} ${card.chapter.title}`" loading="lazy" />
-              <span v-else class="bba-pixiv-empty"><Icon name="seal" :size="26" /></span>
+              <span v-else class="bba-pixiv-empty"><SealIcon :size="24" /></span>
               <span class="bba-pixiv-pages">{{ card.chapter.pages.length }}P</span>
               <span class="bba-pixiv-open"><Icon name="play" :size="12" /> 查看</span>
             </div>
@@ -225,7 +226,7 @@ onBeforeUnmount(() => {
           <article v-for="work in pixivPendingWorks" :key="`pending-${work.id}`" class="bba-pixiv-card is-pending" @click="openPixivWork(work)">
             <div class="bba-pixiv-cover">
               <img v-if="work.cover" :src="work.cover" :alt="work.title" loading="lazy" />
-              <span v-else class="bba-pixiv-empty"><Icon name="seal" :size="26" /></span>
+              <span v-else class="bba-pixiv-empty"><SealIcon :size="24" /></span>
               <span class="bba-pixiv-pages">待画</span>
             </div>
             <div class="bba-pixiv-info">
@@ -248,7 +249,7 @@ onBeforeUnmount(() => {
               <article v-for="work in series.works" :key="work.id" class="bba-work-card" @click="openWork(work)">
                 <div class="bba-work-cover">
                   <img v-if="work.cover" :src="work.cover" :alt="work.title" loading="lazy" />
-                  <span v-else class="bba-work-cover-empty"><Icon name="seal" :size="26" /></span>
+                  <span v-else class="bba-work-cover-empty"><SealIcon :size="24" /></span>
                   <em v-if="work.id === scroll.activeId">当前</em>
                   <span v-if="work.chapters.length" class="bba-work-progress">已画 {{ work.chapters.length }} 话</span>
                 </div>
@@ -267,7 +268,7 @@ onBeforeUnmount(() => {
         <div class="bba-detail-hero">
           <div class="bba-detail-cover">
             <img v-if="selectedWork.cover" :src="selectedWork.cover" :alt="selectedWork.title" />
-            <span v-else><Icon name="seal" :size="30" /></span>
+            <span v-else><SealIcon :size="28" /></span>
           </div>
           <div class="bba-detail-info">
             <div class="bba-detail-kicker">{{ selectedWork.character }} · {{ formatDate(selectedWork.createdAt) }}</div>
@@ -281,7 +282,7 @@ onBeforeUnmount(() => {
             <p v-if="selectedWork.note" class="bba-detail-note">{{ selectedWork.note }}</p>
             <div class="bba-detail-actions">
               <button class="bba-scroll-primary" type="button" @click="continueWork(selectedWork)">
-                <Icon name="seal" :size="14" /> 设为当前
+                <SealIcon :size="13" /> 设为当前
               </button>
               <button class="bba-scroll-chip" type="button" @click="editWork(selectedWork)">设置</button>
               <button class="bba-scroll-chip is-danger" type="button" @click="removeWork(selectedWork)">删除</button>
@@ -290,7 +291,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div v-if="!selectedWork.chapters.length" class="bba-detail-empty">
-          <Icon name="seal" :size="26" />
+          <SealIcon :size="24" />
           <h3>还没有第一话</h3>
           <p>回正文，在喜欢的楼层点「画卷」，选这本作品，就能画第一话。</p>
         </div>
@@ -306,7 +307,7 @@ onBeforeUnmount(() => {
             <article v-for="chapter in selectedWork.chapters" :key="chapter.id" class="bba-pixiv-chapter-card">
               <button class="bba-pixiv-chapter-cover" type="button" @click="openReader(selectedWork, chapter, 0)">
                 <img v-if="chapter.pages[0]" :src="imageSrc(chapter.pages[0].path)" alt="" loading="lazy" />
-                <span v-else><Icon name="seal" :size="24" /></span>
+                <span v-else><SealIcon :size="22" /></span>
                 <em>{{ chapter.pages.length }}P</em>
               </button>
               <div class="bba-pixiv-chapter-info">

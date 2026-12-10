@@ -8,6 +8,7 @@ import {
   scrollGen,
 } from '@/state/scroll';
 import Icon from './Icon.vue';
+import SealIcon from './SealIcon.vue';
 import { ui } from './uiState';
 
 const props = defineProps<{ floor: number }>();
@@ -46,7 +47,7 @@ function cancel(): void {
   <div class="bba-floor-prompt" @click.self="close">
     <section class="bba-floor-card" role="dialog" aria-label="画卷">
       <header class="bba-floor-head">
-        <span class="bba-floor-seal"><Icon name="seal" :size="22" /></span>
+        <span class="bba-floor-seal"><SealIcon :size="20" /></span>
         <div>
           <h2>画这一话</h2>
           <p>来源：第 {{ floor + 1 }} 楼</p>
@@ -65,7 +66,7 @@ function cancel(): void {
         <div class="bba-floor-work">
           <div class="bba-floor-cover">
             <img v-if="work.cover" :src="work.cover" alt="" />
-            <Icon v-else name="seal" :size="24" />
+            <SealIcon v-else :size="22" />
           </div>
           <div class="bba-floor-meta">
             <h3>{{ work.title }}</h3>

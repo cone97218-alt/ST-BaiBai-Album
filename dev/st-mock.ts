@@ -89,7 +89,12 @@ async function waitFor<T extends Element>(selector: string, timeout = 6000): Pro
 
 const pixivMode = new URLSearchParams(location.search).get('skin') === 'pixiv';
 if (pixivMode) api?.setScrollSkin?.('pixiv');
-api?.openScroll();
+api?.open();
+await waitFor('.bba-logo');
+(document.querySelector<HTMLButtonElement>('.bba-logo'))?.click();
+check('左上角图标打开视图菜单', Boolean(await waitFor('.bba-view-menu')));
+const viewItems = document.querySelectorAll<HTMLButtonElement>('.bba-view-item');
+viewItems[1]?.click();
 await waitFor('.bba-scroll-view');
 await waitFor('.bba-scroll-empty, .bba-work-grid');
 check('画卷视图渲染', Boolean(document.querySelector('.bba-scroll-view')));

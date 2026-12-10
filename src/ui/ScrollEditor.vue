@@ -19,6 +19,7 @@ import {
   type ScrollWork,
 } from '@/state/scroll';
 import Icon from './Icon.vue';
+import SealIcon from './SealIcon.vue';
 import { showToast } from './uiState';
 
 const props = defineProps<{ work?: ScrollWork | null }>();
@@ -208,7 +209,7 @@ function save(): void {
           <button class="bba-cover-pick" type="button" @click="pickingCover = true">
             <img v-if="draft.cover" :src="draft.cover" alt="" />
             <span v-else class="bba-cover-empty">
-              <Icon name="seal" :size="26" />
+              <SealIcon :size="24" />
               <small>空白封面</small>
             </span>
           </button>

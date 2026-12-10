@@ -19,8 +19,10 @@ import FloorPrompt from './FloorPrompt.vue';
 import Icon from './Icon.vue';
 import Lightbox from './Lightbox.vue';
 import ScrollView from './ScrollView.vue';
+import SealIcon from './SealIcon.vue';
 import SettingsSheet from './SettingsSheet.vue';
 import Tile from './Tile.vue';
+import ViewMenu from './ViewMenu.vue';
 import { loadScrolls } from '@/state/scroll';
 
 const scrollEl = ref<HTMLElement>();
@@ -168,11 +170,6 @@ const totalChars = computed(() => characters.value.length);
 /** “全部”头像用最新四张图拼成 2×2 */
 const allCovers = computed(() => characters.value.slice(0, 4));
 
-function switchView(view: 'album' | 'scroll'): void {
-  ui.view = view;
-  if (view === 'scroll') void loadScrolls();
-}
-
 async function doRefreshCurrent(): Promise<void> {
   if (ui.view === 'scroll') {
     await loadScrolls();
@@ -307,6 +304,7 @@ function close(): void {
   ui.lightboxId = '';
   ui.settingsOpen = false;
   ui.floorPrompt = null;
+  ui.viewMenuOpen = false;
   if (refreshTimer) {
     clearTimeout(refreshTimer);
     refreshTimer = null;
@@ -317,7 +315,8 @@ function onKey(e: KeyboardEvent): void {
   if (!ui.open) return;
   if (ui.view !== 'album') {
     if (e.key === 'Escape') {
-      if (ui.floorPrompt !== null) ui.floorPrompt = null;
+      if (ui.viewMenuOpen) ui.viewMenuOpen = false;
+      else if (ui.floorPrompt !== null) ui.floorPrompt = null;
       else if (!hostDocument.querySelector('.bba-reader')) close();
     }
     return;
@@ -331,7 +330,8 @@ function onKey(e: KeyboardEvent): void {
   }
   if (e.key === 'Escape') {
     if (ui.lightboxId) return;
-    if (ui.settingsOpen) ui.settingsOpen = false;
+    if (ui.viewMenuOpen) ui.viewMenuOpen = false;
+    else if (ui.settingsOpen) ui.settingsOpen = false;
     else close();
   }
 }
@@ -495,16 +495,21 @@ onBeforeUnmount(() => {
 
         <header class="bba-head">
           <div class="bba-brand">
-            <span class="bba-logo"><Icon :name="ui.view === 'scroll' ? 'seal' : 'photos'" :size="20" /></span>
+            <button
+              class="bba-logo"
+              type="button"
+              aria-label="切换视图"
+              title="切换相册 / 画卷"
+              @click="ui.viewMenuOpen = !ui.viewMenuOpen"
+            >
+              <i v-if="ui.view === 'album'" class="fa-solid fa-images" aria-hidden="true" />
+              <SealIcon v-else :size="18" />
+            </button>
             <div class="bba-brand-text">
               <strong>{{ ui.view === 'scroll' ? '画卷' : '相册' }}</strong>
               <small v-if="ui.view === 'album'">{{ album.items.length }} 张 · {{ totalChars }} 个角色</small>
             </div>
           </div>
-          <nav class="bba-view-tabs" aria-label="切换视图">
-            <button type="button" :class="{ 'is-on': ui.view === 'album' }" @click="switchView('album')">相册</button>
-            <button type="button" :class="{ 'is-on': ui.view === 'scroll' }" @click="switchView('scroll')">画卷</button>
-          </nav>
           <div class="bba-head-actions">
             <button
               class="bba-round-btn"
@@ -526,6 +531,8 @@ onBeforeUnmount(() => {
             </button>
           </div>
         </header>
+
+        <ViewMenu v-if="ui.viewMenuOpen" />
 
         <div v-if="ui.view === 'album'" ref="scrollEl" class="bba-scroll" :class="{ 'bba-hide-scrollbar': settings.hideScrollbar }">
           <div
@@ -788,14 +795,24 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 .bba-logo {
-  width: 26px;
+  width: 32px;
   height: 32px;
   flex: none;
   display: grid;
   place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
   color: var(--bba-accent);
-  background: none;
-  box-shadow: none;
+  background: rgba(var(--bba-ink-rgb), 0.045);
+  cursor: pointer;
+  transition: background 0.18s ease, transform 0.18s ease;
+}
+.bba-logo:hover {
+  background: rgba(var(--bba-ink-rgb), 0.1);
+}
+.bba-logo:active {
+  transform: scale(0.94);
 }
 .bba-brand-text {
   display: flex;
@@ -811,29 +828,6 @@ onBeforeUnmount(() => {
   font-size: 10.5px;
   color: var(--bba-dim);
   letter-spacing: 0.04em;
-}
-.bba-view-tabs {
-  display: inline-flex;
-  gap: 2px;
-  padding: 3px;
-  border-radius: 10px;
-  background: rgba(var(--bba-ink-rgb), 0.055);
-  flex: none;
-}
-.bba-view-tabs button {
-  height: 25px;
-  padding: 0 11px;
-  border: 0;
-  border-radius: 7px;
-  background: none;
-  color: rgba(var(--bba-ink-rgb), 0.5);
-  font-size: 10.5px;
-  cursor: pointer;
-  transition: background 0.18s ease, color 0.18s ease;
-}
-.bba-view-tabs button.is-on {
-  background: rgba(var(--bba-ink-rgb), 0.12);
-  color: var(--bba-text-strong);
 }
 .bba-head-actions {
   display: flex;
@@ -1426,9 +1420,6 @@ onBeforeUnmount(() => {
   }
   .bba-brand-text small {
     display: none;
-  }
-  .bba-view-tabs button {
-    padding: 0 8px;
   }
   .bba-head-actions {
     gap: 4px;

@@ -104,11 +104,30 @@ function chooseSkin(id: string, name: string): void {
                 placeholder=".bba-scroll-view { --bba-accent: #c8613a; }"
               />
             </div>
-            <div class="bba-set-row">
-              <div class="bba-set-text"><span>画卷版式</span><small>两套不同结构：书架偏阅读，画集偏作品流</small></div>
-              <div class="bba-seg">
-                <button type="button" :class="{ 'is-on': settings.scrollSkin === 'picacg' }" @click="settings.scrollSkin = 'picacg'">书架</button>
-                <button type="button" :class="{ 'is-on': settings.scrollSkin === 'pixiv' }" @click="settings.scrollSkin = 'pixiv'">画集</button>
+            <div class="bba-set-row is-column">
+              <div class="bba-set-text">
+                <span>内置版式</span>
+                <small>两套结构不同的 UI；自定义 CSS 只是叠加，不替代它们。</small>
+              </div>
+              <div class="bba-layouts">
+                <button
+                  class="bba-layout"
+                  type="button"
+                  :class="{ 'is-on': settings.scrollSkin === 'picacg' }"
+                  @click="settings.scrollSkin = 'picacg'"
+                >
+                  <i class="bba-layout-preview is-shelf"><b /><b /><b /></i>
+                  <span><strong>书架</strong><small>作品 → 话 → 章节列表</small></span>
+                </button>
+                <button
+                  class="bba-layout"
+                  type="button"
+                  :class="{ 'is-on': settings.scrollSkin === 'pixiv' }"
+                  @click="settings.scrollSkin = 'pixiv'"
+                >
+                  <i class="bba-layout-preview is-gallery"><b /><b /><b /><b /></i>
+                  <span><strong>画集</strong><small>每一话作为作品卡铺开</small></span>
+                </button>
               </div>
             </div>
             <div class="bba-set-row">
@@ -389,6 +408,81 @@ function chooseSkin(id: string, name: string): void {
   color: rgba(var(--bba-ink-rgb), 0.36);
   line-height: 1.5;
 }
+.bba-layouts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.bba-layout {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid rgba(var(--bba-ink-rgb), 0.1);
+  border-radius: 10px;
+  background: rgba(var(--bba-ink-rgb), 0.035);
+  color: var(--bba-text);
+  text-align: left;
+  cursor: pointer;
+}
+.bba-layout:hover {
+  border-color: rgba(var(--bba-ink-rgb), 0.2);
+}
+.bba-layout.is-on {
+  border-color: var(--bba-accent-line);
+  background: var(--bba-accent-soft);
+}
+.bba-layout-preview {
+  width: 34px;
+  height: 40px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 5px;
+  background: #17171e;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
+}
+.bba-layout-preview b {
+  display: block;
+  border-radius: 2px;
+  background: #ffb08f;
+}
+.bba-layout-preview.is-shelf b:nth-child(1) {
+  height: 10px;
+  background: linear-gradient(90deg, #ff9d7a, #7e8cff);
+}
+.bba-layout-preview.is-shelf b:nth-child(2),
+.bba-layout-preview.is-shelf b:nth-child(3) {
+  flex: 1;
+  background: rgba(255, 255, 255, 0.32);
+}
+.bba-layout-preview.is-gallery {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+}
+.bba-layout-preview.is-gallery b {
+  aspect-ratio: 3 / 4;
+  background: linear-gradient(140deg, #ffb08f, #7e8cff);
+  opacity: 0.9;
+}
+.bba-layout span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.bba-layout strong {
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.bba-layout small {
+  font-size: 9px;
+  color: var(--bba-dim);
+  line-height: 1.4;
+}
 .bba-css-input {
   width: 100%;
   min-height: 92px;
@@ -491,6 +585,9 @@ function chooseSkin(id: string, name: string): void {
   letter-spacing: 0.04em;
 }
 @media (max-width: 640px) {
+  .bba-layouts {
+    grid-template-columns: 1fr;
+  }
   .bba-sheet {
     width: 100%;
     height: min(82vh, 760px);

@@ -4,6 +4,8 @@ export const ui = reactive({
   open: false,
   /** 顶层视图：相册 / 画卷 */
   view: 'album' as 'album' | 'scroll',
+  /** 左上角图标点开的视图菜单 */
+  viewMenuOpen: false,
   /** 从楼层按钮点开时，记录待画楼层；null = 没有待确认的楼层 */
   floorPrompt: null as number | null,
   settingsOpen: false,
@@ -46,6 +48,7 @@ export function closeAlbum(): void {
   ui.lightboxId = '';
   ui.settingsOpen = false;
   ui.floorPrompt = null;
+  ui.viewMenuOpen = false;
 }
 
 export function toggleAlbum(): void {
