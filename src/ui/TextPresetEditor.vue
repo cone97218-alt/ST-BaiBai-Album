@@ -66,10 +66,7 @@ const presetOptions = computed(() =>
   })),
 );
 
-const outputOptions = [
-  { value: 'json', label: '结构化 JSON 文稿' },
-  { value: 'text', label: '纯文本' },
-];
+const outputOptions = [{ value: 'json', label: '结构化 JSON 文稿（留声必需）' }];
 
 const roleOptions = [
   { value: 'system', label: 'System' },
@@ -92,6 +89,8 @@ function load(id: string): void {
     return;
   }
   activeId.value = found.id;
+  // 留声的播放器只吃 lines JSON；纯文本预设在这里没有意义，统一按 JSON 处理。
+  found.output = 'json';
   detail.value = found;
   expanded.value = new Set();
   renamingId.value = '';
