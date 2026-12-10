@@ -44,6 +44,12 @@ function mount(): Runtime {
   const app = createApp(App);
   app.mount(container);
 
+  // 热更新时旧实例会先把面板状态留在宿主上，新实例接着打开，用户几乎无感。
+  if ((hostWindow as any).__ST_BAI_BAI_ALBUM_WAS_OPEN__) {
+    (hostWindow as any).__ST_BAI_BAI_ALBUM_WAS_OPEN__ = false;
+    openAlbum();
+  }
+
   const disposers: Array<() => void> = [];
   let disposed = false;
 
@@ -71,6 +77,7 @@ function mount(): Runtime {
   function dispose(): void {
     if (disposed) return;
     disposed = true;
+    (hostWindow as any).__ST_BAI_BAI_ALBUM_WAS_OPEN__ = ui.open;
     try {
       app.unmount();
     } catch {
