@@ -70,7 +70,7 @@ function drawBase(): void {
   if (supportsCanvasFilter) {
     // 更接近真实毛玻璃：强模糊 + 稍微提饱和 + 压暗，再叠一层很轻的冷色/高光。
     (ctx as unknown as { filter: string }).filter =
-      'blur(26px) saturate(1.24) brightness(0.68) contrast(1.05)';
+      'blur(30px) saturate(1.22) brightness(0.82) contrast(1.02)';
     ctx.drawImage(img, dx, dy, dw, dh);
     (ctx as unknown as { filter: string }).filter = 'none';
     ctx.save();
@@ -82,14 +82,14 @@ function drawBase(): void {
     ctx.fillStyle = tint;
     ctx.fillRect(0, 0, w, h);
     // 一层白色薄雾：参考里的雾面是明显的乳白层，不是单纯把照片调糊。
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.26)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
     ctx.fillRect(0, 0, w, h);
     ctx.restore();
     el.style.filter = 'none';
   } else {
     // 少数浏览器没有 CanvasRenderingContext2D.filter：退回 CSS 滤镜。
     ctx.drawImage(img, dx, dy, dw, dh);
-    el.style.filter = 'blur(26px) saturate(1.24) brightness(0.68) contrast(1.05)';
+    el.style.filter = 'blur(30px) saturate(1.22) brightness(0.82) contrast(1.02)';
   }
 
   // 冷凝水：雾面不是一块纯色，上面要有一层细密的小水珠，擦掉才会露出清晰的图。
