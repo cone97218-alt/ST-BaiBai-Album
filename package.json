@@ -1,9 +1,9 @@
-﻿{
+{
   "name": "st-baibai-album",
   "version": "0.1.2",
   "private": true,
   "type": "module",
-  "description": "鏌忓疂缁樼浉鍐?鈥?鐙珛鐨?SillyTavern 閰掗鍔╂墜鑴氭湰",
+  "description": "柏宝绘相册 — 独立的 SillyTavern 酒馆助手脚本",
   "scripts": {
     "dev": "vite",
     "build": "node scripts/build.mjs",
@@ -22,4 +22,3 @@
     "onlyBuiltDependencies": ["esbuild"]
   }
 }
-
