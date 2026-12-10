@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { imageSrc } from '@/core/cover';
-import { copyText, hostWindow } from '@/core/env';
+import { copyText, hostDocument, hostWindow } from '@/core/env';
 import { getImageMeta } from '@/core/images';
 import { settings } from '@/core/settings';
 import { parsePrompt } from '@/core/prompt';
@@ -188,6 +188,38 @@ async function copyPrompt(): Promise<void> {
   if (!promptText.value) return;
   await copyText(promptText.value);
   showToast('提示词已复制', 'success');
+}
+
+/** 保存当前这一页原图：不经过截图，文件名带作品/话/页码。 */
+async function downloadPage(): Promise<void> {
+  const current = page.value;
+  if (!current) return;
+  const url = imageSrc(current.path);
+  const ext = /\.([a-z0-9]+)$/i.exec(current.path)?.[1]?.toLowerCase() || 'png';
+  const safe = (value: string): string => value.replace(/[\\/:*?"<>|]/g, '_').trim() || '画卷';
+  const name = `${safe(props.title)}_${safe(props.chapterTitle)}_第${index.value + 1}页.${ext}`;
+  try {
+    const response = await fetch(url, { cache: 'force-cache' });
+    if (!response.ok) throw new Error(String(response.status));
+    const blob = await response.blob();
+    const objectUrl = hostWindow.URL.createObjectURL(blob);
+    const anchor = hostDocument.createElement('a');
+    anchor.href = objectUrl;
+    anchor.download = name;
+    anchor.style.display = 'none';
+    hostDocument.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => hostWindow.URL.revokeObjectURL(objectUrl), 5000);
+    showToast('这一页已保存', 'success');
+  } catch {
+    // 取不到二进制时退回新窗口打开原图，至少还能右键另存。
+    try {
+      hostWindow.open(url, '_blank', 'noopener');
+    } catch {
+      showToast('保存失败，试试长按图片另存', 'warning');
+    }
+  }
 }
 
 /* —— 点按 / 拖动：整块舞台都是翻页区，中间留给“显示/隐藏工具栏” —— */
@@ -380,6 +412,9 @@ onBeforeUnmount(() => {
         <small>{{ chapterTitle }} · {{ index + 1 }} / {{ pages.length }}</small>
       </div>
       <div class="bba-reader-actions">
+        <button class="bba-reader-btn" type="button" aria-label="保存这一页" title="保存这一页" @click="downloadPage">
+          <Icon name="download" :size="17" />
+        </button>
         <button class="bba-reader-btn" type="button" :class="{ 'is-on': promptOpen }" aria-label="提示词" @click="togglePrompt">
           <Icon name="info" :size="17" />
         </button>

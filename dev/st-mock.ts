@@ -330,6 +330,10 @@ if (stage === 'shelf') {
 
   (await waitFor<HTMLButtonElement>('.bba-page-thumb'))?.click();
   check('阅读器打开并有图', Boolean(await waitFor('.bba-reader-page.is-top')));
+  check(
+    '阅读器有保存这一页',
+    Boolean(document.querySelector('.bba-reader-actions [aria-label="保存这一页"]')),
+  );
   const readerImg = document.querySelector<HTMLElement>('.bba-reader-page.is-top');
   const readerRect = readerImg?.getBoundingClientRect();
   check(
