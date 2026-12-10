@@ -213,7 +213,30 @@
   outline-offset: 2px;
 }
 
-/* 锁定酒馆页面滚动，避免面板打开时背景跟着滚 */
+/* 触屏设备统一关掉大面积 backdrop-filter：合成层切换是“屏闪/不跟手”的主要来源 */
+@media (pointer: coarse) {
+  .bba-root .bba-panel {
+    background: var(--bba-panel-solid);
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  .bba-root .bba-head,
+  .bba-root .bba-filterbar {
+    background: var(--bba-bar-bg);
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  .bba-root .bba-tile-fav {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
+
+/* 遮罩/面板的淡入淡出统一交给 opacity，避免重绘整块背景 */
+.bba-root .bba-scrim {
+  will-change: opacity;
+}
+
 body.bba-lock {
   overflow: hidden !important;
   overscroll-behavior: none;

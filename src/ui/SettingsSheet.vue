@@ -183,6 +183,15 @@ function chooseSkin(id: string, name: string): void {
   align-items: flex-end;
   background: rgba(0, 0, 0, 0.42);
 }
+/* 根层淡入淡出：之前 v-if 直接挂载，遮罩是一瞬间出现的，看起来就是“闪一下” */
+.bba-sheet-enter-active,
+.bba-sheet-leave-active {
+  transition: opacity 0.22s ease;
+}
+.bba-sheet-enter-from,
+.bba-sheet-leave-to {
+  opacity: 0;
+}
 .bba-sheet {
   width: min(420px, 100%);
   height: 100%;
