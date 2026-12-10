@@ -17,6 +17,7 @@
   --bba-text-strong: #ffffff;
   --bba-dim: rgba(255, 255, 255, 0.52);
   --bba-panel-bg: rgba(19, 19, 25, 0.88);
+  --bba-panel-solid: #14141a;
   --bba-panel-border: rgba(255, 255, 255, 0.08);
   --bba-line: rgba(255, 255, 255, 0.08);
   --bba-scrim: rgba(4, 4, 8, 0.62);
@@ -63,6 +64,7 @@
   --bba-text-strong: #161210;
   --bba-dim: rgba(38, 32, 28, 0.58);
   --bba-panel-bg: rgba(252, 249, 244, 0.93);
+  --bba-panel-solid: #fbf8f3;
   --bba-panel-border: rgba(38, 32, 28, 0.08);
   --bba-line: rgba(38, 32, 28, 0.08);
   --bba-scrim: rgba(54, 42, 32, 0.32);
@@ -97,7 +99,27 @@
   --bba-blur: 22px;
 }
 .bba-root[data-skin='daylight'] .bba-ambient {
-  opacity: 0.35;
+  display: none;
+}
+.bba-root[data-skin='daylight'] .bba-hero {
+  display: none;
+}
+.bba-root[data-skin='daylight'] .bba-rail {
+  padding-top: 18px;
+}
+.bba-root[data-skin='daylight'] .bba-char-avatar,
+.bba-root[data-skin='daylight'] .bba-char-avatar::after {
+  border-radius: 15px;
+}
+.bba-root[data-skin='daylight'] .bba-filterbar {
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+.bba-root[data-skin='daylight'] .bba-search {
+  border-radius: 20px;
+}
+.bba-root[data-skin='daylight'] .bba-chip {
+  border-radius: 20px;
 }
 .bba-root[data-mode='light'] .bba-ambient {
   opacity: 0.45;
@@ -134,6 +156,9 @@
   --bba-lb-panel: rgba(12, 12, 12, 0.92);
 }
 .bba-root[data-skin='noir'] .bba-ambient {
+  display: none;
+}
+.bba-root[data-skin='noir'] .bba-hero {
   display: none;
 }
 .bba-root[data-skin='noir'] .bba-logo {

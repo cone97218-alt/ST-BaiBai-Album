@@ -4,7 +4,7 @@ import './styles/main.css';
 import { BUILD_HASH, VERSION } from './core/build';
 import { hostDocument, hostWindow } from './core/env';
 import { loadSettings, settings } from './core/settings';
-import { enforceThumbBudget, releaseThumbs } from './core/thumbs';
+import { clearLegacyThumbs, kvGet, kvSet } from './core/db';
 import { checkForUpdate } from './core/update';
 import { allSkins, ensureSkin, registerSkin } from './theme/skins';
 import { album, refreshAlbum } from './state/album';
@@ -18,8 +18,7 @@ declare global {
 
 const RT_KEY = '__ST_BAI_BAI_ALBUM_DISPOSE__';
 const MENU_ID = 'bba-menu-entry';
-const ROOT_ID = 'st-baibai-album-root';
-// 构建会把占位符替换成真实 hash；开发态保留占位符。这里用格式判断，
+const ROOT_ID = 'st-baibai-album-root';// 构建会把占位符替换成真实 hash；开发态保留占位符。这里用格式判断，
 // 避免占位符同时出现在比较式里被一起替换，导致永远显示 dev。
 const BUILD = /^[0-9a-f]{8,16}$/.test(BUILD_HASH) ? BUILD_HASH : 'dev';
 
@@ -28,6 +27,13 @@ interface Runtime {
 }
 
 function mount(): Runtime {
+  // 酒馆助手在切聊天/热更新时可能重新执行全局脚本；同 build 已经活着就直接复用，
+  // 避免整页卸载重挂，用户看到的就是一次“屏闪 + 图片全部重载”。
+  const existing = (hostWindow as any).STBaiBaiAlbum as { build?: string } | undefined;
+  if (existing && existing.build === BUILD_HASH && hostDocument.getElementById(ROOT_ID)) {
+    return { dispose: () => {} };
+  }
+
   const previous = (hostWindow as any)[RT_KEY] as (() => void) | undefined;
   if (typeof previous === 'function') {
     try {
@@ -88,7 +94,6 @@ function mount(): Runtime {
     }
     container.remove();
     menuDispose?.();
-    releaseThumbs();
     if ((hostWindow as any).STBaiBaiAlbum === api) delete (hostWindow as any).STBaiBaiAlbum;
     if ((hostWindow as any)[RT_KEY] === dispose) delete (hostWindow as any)[RT_KEY];
     for (const fn of disposers) {
@@ -221,8 +226,11 @@ function mount(): Runtime {
   return { dispose };
 }
 
-void loadSettings().then(() => {
+void loadSettings().then(async () => {
   settings.skin = ensureSkin(settings.skin);
   mount();
-  setTimeout(() => void enforceThumbBudget(), 3000);
+  if (!(await kvGet('migrated:noThumbCache'))) {
+    const cleared = await clearLegacyThumbs();
+    await kvSet('migrated:noThumbCache', cleared ? Date.now() : 1);
+  }
 });

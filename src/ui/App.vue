@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { hostDocument, hostWindow } from '@/core/env';
+import { getSTContext, hostDocument, hostWindow } from '@/core/env';
 import { settings } from '@/core/settings';
 import { allSkins, ensureSkin } from '@/theme/skins';
 import {
@@ -136,6 +136,7 @@ function openCharacter(name: string): void {
 }
 
 async function doRefresh(): Promise<void> {
+  lastFingerprint = chatImageFingerprint();
   await refreshAlbum(true);
   if (!album.error) showToast('相册已刷新', 'success');
   else showToast(album.error, 'warning');
@@ -145,8 +146,42 @@ function scheduleRefresh(): void {
   if (refreshTimer) clearTimeout(refreshTimer);
   refreshTimer = setTimeout(() => {
     refreshTimer = null;
-    if (ui.open) void refreshAlbum(true);
-  }, 700);
+    if (!ui.open) return;
+    // 聊天事件很密（发送/接收/编辑都会来）。内容没变就不要再洗一遍 DOM，
+    // 否则图片会跟着列表刷新“闪”一下。
+    const fp = chatImageFingerprint();
+    if (fp && fp === lastFingerprint) return;
+    lastFingerprint = fp;
+    void refreshAlbum(true);
+  }, 1200);
+}
+
+let lastFingerprint = '';
+
+/** 只数当前聊天里的 bbiImage 条目与最后一张路径，用来判断“是否真的新增了图”。 */
+function chatImageFingerprint(): string {
+  try {
+    const chat = getSTContext()?.chat;
+    if (!Array.isArray(chat)) return '';
+    let count = 0;
+    let last = '';
+    for (const message of chat) {
+      const store = message?.extra?.bbiImage;
+      if (!store || typeof store !== 'object') continue;
+      for (const bucket of Object.values(store)) {
+        if (!bucket || typeof bucket !== 'object') continue;
+        for (const list of Object.values(bucket as Record<string, any>)) {
+          if (!Array.isArray(list)) continue;
+          count += list.length;
+          const p = (list[list.length - 1] as any)?.path;
+          if (p) last = String(p);
+        }
+      }
+    }
+    return `${chat.length}:${count}:${last}`;
+  } catch {
+    return '';
+  }
 }
 
 /** 从别处（柏宝绘自己的画廊）删了图，回到相册时自动重读磁盘，保持同步。 */
@@ -1239,11 +1274,16 @@ onBeforeUnmount(() => {
     height: 100%;
     border-radius: 0;
     border: 0;
-    backdrop-filter: blur(18px) saturate(1.1);
-    -webkit-backdrop-filter: blur(18px) saturate(1.1);
+    background: var(--bba-panel-solid);
+    /* 移动端不再叠 backdrop-filter：滚动时省掉最贵的一层合成 */
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
   .bba-head {
     padding: max(14px, env(safe-area-inset-top)) 14px 10px 16px;
+    background: var(--bba-bar-bg);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
   .bba-scroll {
     padding: 0 14px;
@@ -1252,6 +1292,9 @@ onBeforeUnmount(() => {
     margin: 4px -14px 8px;
     padding: 9px 14px;
     gap: 7px;
+    background: var(--bba-bar-bg);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
   .bba-hero {
     height: 208px;

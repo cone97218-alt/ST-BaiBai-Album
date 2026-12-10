@@ -3,7 +3,6 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { copyText, hostDocument, hostWindow, notify } from '@/core/env';
 import { parsePrompt, promptForCopy } from '@/core/prompt';
 import { settings } from '@/core/settings';
-import { cachedThumbUrl } from '@/core/thumbs';
 import {
   album,
   isFavorite,
@@ -36,10 +35,6 @@ const dragX = ref(0);
 const current = computed<AlbumItem | undefined>(() => props.items[index.value]);
 const parsed = computed(() => parsePrompt(current.value?.prompt));
 const counter = computed(() => `${index.value + 1} / ${props.items.length}`);
-const placeholder = computed(() => {
-  const item = current.value;
-  return item ? cachedThumbUrl(item.id, settings.thumbWidth) || '' : '';
-});
 
 const transitionName = computed(() => (direction.value >= 0 ? 'bba-next' : 'bba-prev'));
 
@@ -235,7 +230,12 @@ function onActivity(): void {
 }
 
 let lastTap = 0;
+let suppressClick = false;
 function onStageClick(): void {
+  if (suppressClick) {
+    suppressClick = false;
+    return;
+  }
   const now = Date.now();
   if (now - lastTap < 280) {
     zoomed.value = !zoomed.value;
@@ -249,20 +249,30 @@ function onStageClick(): void {
 /* —— 手势 —— */
 let startX = 0;
 let startY = 0;
+let pointerId = -1;
+let captureEl: HTMLElement | null = null;
 
 function onPointerDown(e: PointerEvent): void {
   if (zoomed.value) return;
   if ((e.target as HTMLElement).closest('button, .bba-lb-drawer, .bba-lb-bar, .bba-lb-dock')) return;
   startX = e.clientX;
   startY = e.clientY;
+  pointerId = e.pointerId;
+  captureEl = e.currentTarget as HTMLElement;
   dragging.value = true;
   dragX.value = 0;
+  try {
+    captureEl.setPointerCapture?.(e.pointerId);
+  } catch {
+    /* ignore */
+  }
 }
 
 function onPointerMove(e: PointerEvent): void {
   if (!dragging.value) return;
   const dx = e.clientX - startX;
   const dy = e.clientY - startY;
+  if (!dragging.value) return;
   if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 24) {
     dragging.value = false;
     dragX.value = 0;
@@ -277,7 +287,22 @@ function onPointerUp(): void {
   dragging.value = false;
   const dx = dragX.value;
   dragX.value = 0;
-  if (Math.abs(dx) > 60) go(dx < 0 ? 1 : -1);
+  if (pointerId >= 0) {
+    try {
+      captureEl?.releasePointerCapture?.(pointerId);
+    } catch {
+      /* ignore */
+    }
+    captureEl = null;
+    pointerId = -1;
+  }
+  if (Math.abs(dx) > 60) {
+    suppressClick = true;
+    setTimeout(() => {
+      suppressClick = false;
+    }, 360);
+    go(dx < 0 ? 1 : -1);
+  }
 }
 
 function onKey(e: KeyboardEvent): void {
@@ -337,6 +362,7 @@ onBeforeUnmount(() => {
       class="bba-lb-stage"
       @click="onStageClick"
       @pointerdown="onPointerDown"
+      @pointermove="onPointerMove"
       @pointerup="onPointerUp"
       @pointercancel="onPointerUp"
     >
@@ -345,7 +371,6 @@ onBeforeUnmount(() => {
       </button>
 
       <div class="bba-lb-frame" :style="{ transform: `translateX(${dragX}px)` }">
-        <div v-if="placeholder" class="bba-lb-placeholder" :style="{ backgroundImage: `url(${placeholder})` }" />
         <Transition :name="transitionName">
           <img
             :key="current.id"
@@ -354,6 +379,7 @@ onBeforeUnmount(() => {
             :src="current.src"
             :alt="current.character"
             decoding="async"
+            draggable="false"
             @load="loaded = true"
           />
         </Transition>
@@ -603,6 +629,8 @@ onBeforeUnmount(() => {
   opacity: 0;
   transition: opacity 0.28s ease, transform 0.4s var(--bba-ease, cubic-bezier(0.22, 1, 0.36, 1));
   box-shadow: 0 30px 80px -24px rgba(0, 0, 0, 0.75);
+  -webkit-user-drag: none;
+  user-select: none;
 }
 .bba-lb-img.is-loaded {
   opacity: 1;

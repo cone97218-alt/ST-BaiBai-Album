@@ -1,8 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { settings } from '@/core/settings';
-import { cachedThumbUrl, getThumb } from '@/core/thumbs';
-import { hostWindow } from '@/core/env';
+import { computed, ref, watch } from 'vue';
 import { isFavorite } from '@/state/album';
 import type { AlbumItem } from '@/state/album';
 import { formatShortDate } from './format';
@@ -11,12 +8,8 @@ import Icon from './Icon.vue';
 const props = defineProps<{ item: AlbumItem; masonry?: boolean }>();
 const emit = defineEmits<{ (e: 'open'): void; (e: 'fav'): void }>();
 
-const root = ref<HTMLDivElement>();
-const thumb = ref(cachedThumbUrl(props.item.id, settings.thumbWidth) || '');
-const loaded = ref(Boolean(thumb.value));
+const loaded = ref(false);
 const measured = ref(0);
-let observer: IntersectionObserver | null = null;
-let requested = false;
 
 /** 瀑布流必须有确定比例，否则图片加载会不断撑高、整个列表「弹」。 */
 const ratio = computed(() => {
@@ -26,54 +19,23 @@ const ratio = computed(() => {
   return measured.value;
 });
 
-function request(): void {
-  if (requested) return;
-  requested = true;
-  getThumb(props.item.id, props.item.src, settings.thumbWidth).then((url) => {
-    thumb.value = url;
-  });
-}
-
-function onThumbLoad(e: Event): void {
+function onLoad(e: Event): void {
   loaded.value = true;
   if (measured.value) return;
   const img = e.target as HTMLImageElement;
   if (img.naturalWidth > 0 && img.naturalHeight > 0) measured.value = img.naturalWidth / img.naturalHeight;
 }
 
-onMounted(() => {
-  if (thumb.value) return;
-  // 脚本运行在 iframe 里时，元素挂在宿主 document 上，观察器也必须用宿主的构造器。
-  const Observer = hostWindow.IntersectionObserver || IntersectionObserver;
-  observer = new Observer(
-    (entries) => {
-      if (entries.some((e) => e.isIntersecting)) {
-        request();
-        observer?.disconnect();
-        observer = null;
-      }
-    },
-    { rootMargin: '600px 0px' },
-  );
-  if (root.value) observer.observe(root.value);
-});
-
-onBeforeUnmount(() => observer?.disconnect());
-
 watch(
-  () => `${props.item.id}@${settings.thumbWidth}`,
+  () => props.item.id,
   () => {
-    thumb.value = cachedThumbUrl(props.item.id, settings.thumbWidth) || '';
-    loaded.value = Boolean(thumb.value);
-    requested = false;
-    if (!thumb.value) request();
+    loaded.value = false;
   },
 );
 </script>
 
 <template>
   <div
-    ref="root"
     class="bba-tile"
     :class="{ 'is-masonry': masonry, 'is-loaded': loaded, 'has-ratio': masonry && ratio > 0 }"
     :style="masonry && ratio > 0 ? { aspectRatio: String(ratio) } : undefined"
@@ -84,14 +46,15 @@ watch(
     @keydown.enter="emit('open')"
   >
     <div class="bba-tile-skeleton" />
+    <!-- 直接用酒馆里的原图：与柏宝绘共用同一个地址和浏览器缓存，不另存副本 -->
     <img
-      v-if="thumb"
       class="bba-tile-img"
-      :src="thumb"
+      :src="item.src"
       :alt="item.character"
       loading="lazy"
       decoding="async"
-      @load="onThumbLoad"
+      draggable="false"
+      @load="onLoad"
     />
     <div class="bba-tile-shade" />
     <div class="bba-tile-caption">
@@ -127,9 +90,6 @@ watch(
   aspect-ratio: auto;
   break-inside: avoid;
   margin-bottom: var(--bba-gap, 10px);
-}
-.bba-tile.is-masonry.has-ratio {
-  aspect-ratio: inherit;
 }
 .bba-tile::after {
   content: '';
@@ -183,10 +143,11 @@ watch(
     opacity 0.45s ease,
     transform 0.6s var(--bba-ease, cubic-bezier(0.22, 1, 0.36, 1));
 }
-.is-masonry .bba-tile-img {
+.is-masonry:not(.has-ratio) .bba-tile-img {
   position: relative;
   inset: auto;
   height: auto;
+  min-height: 120px;
   display: block;
 }
 .is-masonry.has-ratio .bba-tile-img {
@@ -196,9 +157,6 @@ watch(
 }
 .bba-tile.is-loaded .bba-tile-img {
   opacity: 1;
-}
-.is-masonry:not(.is-loaded) .bba-tile-img {
-  min-height: 160px;
 }
 .bba-tile-shade {
   position: absolute;

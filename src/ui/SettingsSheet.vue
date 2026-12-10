@@ -1,9 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, ref } from 'vue';
 import { BUILD_HASH, VERSION } from '@/core/build';
-import { thumbsClear, thumbsUsage } from '@/core/db';
 import { settings } from '@/core/settings';
-import { enforceThumbBudget, releaseThumbs } from '@/core/thumbs';
 import { checkForUpdate } from '@/core/update';
 import { album, refreshAlbum } from '@/state/album';
 import { allSkins } from '@/theme/skins';
@@ -14,28 +12,7 @@ defineProps<{ open: boolean }>();
 const emit = defineEmits<{ (e: 'close'): void }>();
 
 const checking = ref(false);
-const cacheCount = ref<number | null>(null);
-const cacheBytes = ref(0);
 const skins = computed(() => allSkins());
-
-async function loadUsage(): Promise<void> {
-  const usage = await thumbsUsage();
-  cacheCount.value = usage.count;
-  cacheBytes.value = usage.bytes;
-}
-
-void loadUsage();
-
-watch(
-  () => settings.cacheLimitMB,
-  () => {
-    void enforceThumbBudget().then(loadUsage);
-  },
-);
-
-onMounted(() => {
-  void loadUsage();
-});
 
 const buildLabel = computed(() => (/^[0-9a-f]{8,16}$/.test(BUILD_HASH) ? BUILD_HASH : 'dev'));
 const versionLabel = computed(() => (/^\d+\.\d+/.test(VERSION) ? VERSION : '0.2.0-dev'));
@@ -48,28 +25,14 @@ async function checkUpdate(): Promise<void> {
   showToast(result.message, result.updated ? 'success' : result.checked ? 'info' : 'warning');
 }
 
-async function clearThumbs(): Promise<void> {
-  await thumbsClear();
-  releaseThumbs();
-  cacheCount.value = 0;
-  cacheBytes.value = 0;
-  showToast('缩略图缓存已清空', 'success');
-}
-
 async function rebuild(): Promise<void> {
-  releaseThumbs();
-  await thumbsClear();
-  cacheCount.value = 0;
-  cacheBytes.value = 0;
   await refreshAlbum(true);
-  showToast('正在重建相册索引', 'info');
+  showToast('已重新读取柏宝绘的图片目录', 'info');
 }
 
-function formatBytes(n: number): string {
-  if (!n) return '0';
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
-  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+function chooseSkin(id: string, name: string): void {
+  settings.skin = id;
+  showToast(`皮肤：${name}`, 'info');
 }
 </script>
 
@@ -105,9 +68,9 @@ function formatBytes(n: number): string {
                   class="bba-skin"
                   :class="{ 'is-on': settings.skin === s.id }"
                   :data-preview="s.id"
-                  @click="settings.skin = s.id"
+                  @click="chooseSkin(s.id, s.name)"
                 >
-                  <i />
+                  <i class="bba-swatch"><b /><b /><b /></i>
                   <span>{{ s.name }}</span>
                 </button>
               </div>
@@ -140,14 +103,6 @@ function formatBytes(n: number): string {
               <button class="bba-switch" :class="{ 'is-on': settings.motion }" type="button" @click="settings.motion = !settings.motion">
                 <span />
               </button>
-            </div>
-            <div class="bba-set-row">
-              <div class="bba-set-text"><span>缩略图宽度</span><small>越大越清晰，占用也越多</small></div>
-              <div class="bba-seg">
-                <button v-for="w in [320, 480, 640]" :key="w" type="button" :class="{ 'is-on': settings.thumbWidth === w }" @click="settings.thumbWidth = w">
-                  {{ w }}
-                </button>
-              </div>
             </div>
           </section>
 
@@ -193,21 +148,15 @@ function formatBytes(n: number): string {
             <h3>数据</h3>
             <div class="bba-set-row">
               <div class="bba-set-text">
-                <span>缩略图缓存</span>
-                <small>{{ cacheCount ?? '—' }} 张 · {{ formatBytes(cacheBytes) }} · 存在本机 IndexedDB</small>
+                <span>图片缓存</span>
+                <small>直接复用柏宝绘的原图地址与浏览器缓存，相册不另存缩略图</small>
               </div>
-              <div class="bba-set-actions">
-                <button class="bba-btn" type="button" @click="clearThumbs">清空</button>
-                <button class="bba-btn" type="button" @click="rebuild">重建索引</button>
-              </div>
+              <button class="bba-btn" type="button" @click="rebuild">重新读取</button>
             </div>
             <div class="bba-set-row">
-              <div class="bba-set-text"><span>缓存上限</span><small>超过后按最久未用淘汰；原图始终只在酒馆目录里</small></div>
-              <div class="bba-seg">
-                <button v-for="mb in [80, 160, 320]" :key="mb" type="button" :class="{ 'is-on': settings.cacheLimitMB === mb }" @click="settings.cacheLimitMB = mb">
-                  {{ mb }}M
-                </button>
-                <button type="button" :class="{ 'is-on': settings.cacheLimitMB === 0 }" @click="settings.cacheLimitMB = 0">不限</button>
+              <div class="bba-set-text">
+                <span>本地只存索引</span>
+                <small>路径、时间、提示词；约几百 KB，不含任何图片副本</small>
               </div>
             </div>
             <div class="bba-set-row">
@@ -231,8 +180,8 @@ function formatBytes(n: number): string {
   z-index: 100003;
   display: flex;
   justify-content: flex-end;
-  background: rgba(4, 4, 7, 0.5);
-  backdrop-filter: blur(4px);
+  align-items: flex-end;
+  background: rgba(0, 0, 0, 0.42);
 }
 .bba-sheet {
   width: min(420px, 100%);
@@ -240,10 +189,11 @@ function formatBytes(n: number): string {
   display: flex;
   flex-direction: column;
   color: var(--bba-text);
-  background: var(--bba-panel-bg);
+  background: var(--bba-panel-solid);
   border-left: 1px solid var(--bba-panel-border);
   box-shadow: var(--bba-shadow-panel);
   animation: bba-sheet-in 0.34s var(--bba-ease, cubic-bezier(0.22, 1, 0.36, 1));
+  will-change: transform;
 }
 @keyframes bba-sheet-in {
   from {
@@ -322,17 +272,59 @@ function formatBytes(n: number): string {
   transition: all 0.2s ease;
 }
 .bba-skin i {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: linear-gradient(140deg, #ffd1a8, #ff7f9a);
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+  width: 26px;
+  height: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 5px;
+  background: #17171e;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
+}
+.bba-skin i b {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: #ffb08f;
+}
+.bba-skin i b:nth-child(2) {
+  width: 58%;
+  background: rgba(255, 255, 255, 0.45);
+}
+.bba-skin i b:nth-child(3) {
+  flex: 1;
+  background: linear-gradient(90deg, #ff9d7a, #7e8cff);
+  opacity: 0.7;
 }
 .bba-skin[data-preview='daylight'] i {
-  background: linear-gradient(140deg, #ffffff, #e3d3c2);
+  background: #f7f1e8;
+  border-radius: 7px;
+}
+.bba-skin[data-preview='daylight'] i b {
+  border-radius: 3px;
+  background: #c99a72;
+}
+.bba-skin[data-preview='daylight'] i b:nth-child(1) {
+  display: none;
+}
+.bba-skin[data-preview='daylight'] i b:nth-child(3) {
+  background: linear-gradient(90deg, #d9b596, #e8d3bd);
 }
 .bba-skin[data-preview='noir'] i {
-  background: linear-gradient(140deg, #e6dcc4, #3a352c);
+  background: #080808;
+  border-radius: 1px;
+}
+.bba-skin[data-preview='noir'] i b {
+  border-radius: 0;
+  background: #cdbb96;
+}
+.bba-skin[data-preview='noir'] i b:nth-child(1) {
+  display: none;
+}
+.bba-skin[data-preview='noir'] i b:nth-child(3) {
+  background: #3a352c;
+  opacity: 1;
 }
 .bba-skin.is-on {
   color: var(--bba-text-strong);
@@ -444,7 +436,10 @@ function formatBytes(n: number): string {
 @media (max-width: 640px) {
   .bba-sheet {
     width: 100%;
+    height: min(82vh, 760px);
     border-left: 0;
+    border-top: 1px solid var(--bba-panel-border);
+    border-radius: 20px 20px 0 0;
     animation: bba-sheet-up 0.34s var(--bba-ease, cubic-bezier(0.22, 1, 0.36, 1));
   }
   @keyframes bba-sheet-up {

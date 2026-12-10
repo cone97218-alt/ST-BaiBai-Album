@@ -206,6 +206,7 @@ async function doRefresh(force: boolean): Promise<void> {
 
     let failed = 0;
     const next: AlbumItem[] = [];
+    const existingById = new Map(album.items.map((item) => [item.id, item]));
     let order = 0;
     for (const result of settled) {
       if (result.status !== 'fulfilled') {
@@ -217,6 +218,28 @@ async function doRefresh(force: boolean): Promise<void> {
       for (const file of files) {
         const id = `user/images/${folder}/${file}`;
         const seed = seeds.get(id);
+        const cachedItem = cachedMap.get(id);
+        const existing = existingById.get(id);
+        if (existing) {
+          // 原地更新，保持对象与 DOM 稳定：不因为一次刷新让整页图片重新挂载。
+          existing.folder = folder;
+          existing.character = character;
+          existing.file = file;
+          existing.src = imageUrl(folder, file);
+          existing.download = downloadName(character, file);
+          existing.order = order++;
+          if (seed) {
+            if (seed.prompt) existing.prompt = seed.prompt;
+            if (seed.seed != null) existing.seed = seed.seed;
+            if (seed.createdAt) existing.createdAt = seed.createdAt;
+            if (seed.meta) existing.meta = seed.meta;
+            if (seed.floor != null) existing.floor = seed.floor;
+            if (seed.chatId) existing.chatId = seed.chatId;
+          }
+          existing.sortAt = existing.sortAt || seed?.createdAt || cachedItem?.sortAt || cachedItem?.createdAt || 0;
+          next.push(existing);
+          continue;
+        }
         const item: AlbumItem = {
           id,
           folder,
@@ -231,15 +254,24 @@ async function doRefresh(force: boolean): Promise<void> {
           floor: seed?.floor ?? null,
           chatId: seed?.chatId ?? null,
           order: order++,
-          sortAt: seed?.createdAt || cachedMap.get(id)?.sortAt || cachedMap.get(id)?.createdAt || 0,
+          sortAt: seed?.createdAt || cachedItem?.sortAt || cachedItem?.createdAt || 0,
         };
-        next.push(mergeIndexItem(item, cachedMap.get(id)));
+        next.push(mergeIndexItem(item, cachedItem));
       }
     }
 
     // 目录读取全失败才报错；部分失败只提示数量。
     if (!next.length && failed) throw new Error('图片目录读取失败，请稍后重试');
-    album.items = next;
+    let changed = next.length !== album.items.length;
+    if (!changed) {
+      for (let i = 0; i < next.length; i++) {
+        if (next[i] !== album.items[i]) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (changed) album.items = next;
     album.refreshedAt = Date.now();
     if (failed) album.error = `${failed} 个角色目录读取失败`;
     if (!next.length) album.ready = true;

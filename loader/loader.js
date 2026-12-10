@@ -279,7 +279,7 @@
       var localHash = currentHashFromWindow() || String((await dbGet(KEY_HASH)) || '').toLowerCase();
 
       if (!remoteHash) throw new Error('version.json 缺少 buildHash');
-      if (remoteHash === localHash) {
+      if (remoteHash === localHash || (host.STBaiBaiAlbum && host.STBaiBaiAlbum.build === remoteHash)) {
         if (manual) notify('info', '已是最新版本');
         return { checked: true, updated: false, message: '已是最新', build: localHash };
       }
@@ -312,10 +312,14 @@
   async function boot() {
     var cached = await dbGet(KEY_CODE);
     if (cached) {
-      try {
-        run(cached);
-      } catch (e) {
-        log('cached bundle failed', e);
+      var cachedHash = buildHashOf(cached);
+      // 全局脚本可能被重复执行；同一个 build 已经在跑就不再重挂一次。
+      if (!(host.STBaiBaiAlbum && host.STBaiBaiAlbum.build === cachedHash)) {
+        try {
+          run(cached);
+        } catch (e) {
+          log('cached bundle failed', e);
+        }
       }
     }
     // 给首屏一点时间，再静默检查更新。

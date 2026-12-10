@@ -18,9 +18,9 @@ export interface AlbumSkin {
 }
 
 export const builtinSkins: AlbumSkin[] = [
-  { id: 'warm', name: '暖夜', hint: '暖橙玻璃 · 当前的默认外观', builtin: true },
-  { id: 'daylight', name: '日光', hint: '更轻的留白与更细的描边', builtin: true },
-  { id: 'noir', name: '暗房', hint: '近黑、方角、衬线标题', builtin: true },
+  { id: 'warm', name: '暖夜', hint: '暖橙玻璃 · 大图 Hero', builtin: true },
+  { id: 'daylight', name: '日光', hint: '无 Hero · 方正角色卡 · 更疏的网格', builtin: true },
+  { id: 'noir', name: '暗房', hint: '无 Hero · 近黑方角 · 衬线标题', builtin: true },
 ];
 
 export const customSkins = reactive<AlbumSkin[]>([]);

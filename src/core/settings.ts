@@ -13,8 +13,6 @@ export interface AlbumSettings {
   timeline: boolean;
   /** 动效 */
   motion: boolean;
-  /** 缩略图宽度（px） */
-  thumbWidth: number;
   /** 打开面板时检查远端更新 */
   autoUpdate: boolean;
   /** 皮肤 id */
@@ -25,8 +23,6 @@ export interface AlbumSettings {
   hideScrollbar: boolean;
   /** 灯箱信息呈现：精简条 / 隐藏 / 完整侧栏 */
   lightboxMeta: LightboxMeta;
-  /** 缩略图缓存上限（MB），0 = 不限 */
-  cacheLimitMB: number;
 }
 
 export const DEFAULT_SETTINGS: AlbumSettings = {
@@ -34,13 +30,11 @@ export const DEFAULT_SETTINGS: AlbumSettings = {
   layout: 'grid',
   timeline: true,
   motion: true,
-  thumbWidth: 480,
   autoUpdate: true,
   skin: 'warm',
   appearance: 'auto',
   hideScrollbar: false,
   lightboxMeta: 'compact',
-  cacheLimitMB: 160,
 };
 
 const KEY = 'album:settings:v2';
