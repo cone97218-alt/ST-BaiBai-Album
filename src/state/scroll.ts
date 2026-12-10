@@ -156,6 +156,9 @@ export async function retryPersist(): Promise<void> {
 
 export async function loadScrolls(): Promise<void> {
   if (scroll.loading) return;
+  // 生成中不能重新读盘：读回来的会是新对象，生成结束时加入的章节会挂在旧对象上，
+  // 表现就是“提示画完了，但画卷里没有”。生成结束后再靠 persistQueue 等落库。
+  if (scrollGen.running) return;
   // 上一次没保存成功时，内存里的目录才是最新的；重新读盘会把它覆盖掉。
   if (scroll.loaded && scroll.saveError) return;
   // 有保存正在排队时先等它落库，避免刚画完就进来读到底稿。
@@ -670,7 +673,13 @@ export async function generateArtistVariant(
       if (result.path) pages.push({ path: result.path });
     }
     if (!pages.length) throw new Error('重画没有产出可用的图片');
-    const variant = addChapterVariant(work, chapter, 'artist', pages, artistId, artistName);
+    // 生成期间画卷可能被重新读取/切换，必须挂回当前数组里的同一本、同一话。
+    const liveWork = scroll.works.find((item) => item.id === work.id);
+    const liveChapter = liveWork?.chapters.find((item) => item.id === chapter.id);
+    if (!liveWork || !liveChapter) {
+      throw new Error('这一话在生成期间被删除或重新读取了；图片还在柏宝绘，未写入画卷');
+    }
+    const variant = addChapterVariant(liveWork, liveChapter, 'artist', pages, artistId, artistName);
     const saved = await persist();
     showToast(
       saved
@@ -747,7 +756,12 @@ export async function generateChapterRewrite(
       .filter((page) => Boolean(page.path))
       .map((page) => ({ path: page.path! }));
     if (!pages.length) throw new Error('重写后没有产出可用的图片');
-    const variant = addChapterVariant(work, chapter, 'rewrite', pages, artistId, artistName);
+    const liveWork = scroll.works.find((item) => item.id === work.id);
+    const liveChapter = liveWork?.chapters.find((item) => item.id === chapter.id);
+    if (!liveWork || !liveChapter) {
+      throw new Error('这一话在生成期间被删除或重新读取了；图片还在柏宝绘，未写入画卷');
+    }
+    const variant = addChapterVariant(liveWork, liveChapter, 'rewrite', pages, artistId, artistName);
     const saved = await persist();
     showToast(
       saved
@@ -832,23 +846,28 @@ export async function generateScrollChapter(
       .map((page) => ({ path: page.path! }));
     if (!pages.length) throw new Error('图已经生成，但落盘失败，没有可加入画卷的页');
 
+    // 生成期间画卷可能被重新读取；必须挂回当前数组里的同一本，不能再往旧对象上挂。
+    const liveWork = scroll.works.find((item) => item.id === work.id);
+    if (!liveWork) {
+      throw new Error('这本画卷在生成期间被删除或重新读取了；图片还在柏宝绘，未写入画卷');
+    }
     const chapter: ScrollChapter = {
       id: uid('chapter'),
-      title: `第${work.chapters.length + 1}话`,
+      title: `第${liveWork.chapters.length + 1}话`,
       floors: [...floors],
       pages,
       createdAt: now,
-      recipe: { ...work.recipe },
+      recipe: { ...liveWork.recipe },
     };
-    work.chapters.push(chapter);
-    sortChapters(work);
-    work.updatedAt = now;
-    if (!work.cover) work.cover = imageSrc(pages[0].path);
+    liveWork.chapters.push(chapter);
+    sortChapters(liveWork);
+    liveWork.updatedAt = now;
+    if (!liveWork.cover) liveWork.cover = imageSrc(pages[0].path);
     const saved = await persist();
     showToast(
       saved
-        ? `画完了：${chapterDisplayTitle(work, chapter)} · ${pages.length} 页，已写入「画卷」《${work.title}》`
-        : `图画完了，但画卷目录没保存。图片在「柏宝绘_画卷_${safeFolder(work.title)}」，先别关页面，点顶部「重新保存」。`,
+        ? `画完了：${chapterDisplayTitle(liveWork, chapter)} · ${pages.length} 页，已写入「画卷」《${liveWork.title}》`
+        : `图画完了，但画卷目录没保存。图片在「柏宝绘_画卷_${safeFolder(liveWork.title)}」，先别关页面，点顶部「重新保存」。`,
       saved ? 'success' : 'error',
       saved ? 6000 : 12000,
     );
