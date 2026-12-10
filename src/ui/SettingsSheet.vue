@@ -101,27 +101,27 @@ function chooseSkin(id: string, name: string): void {
             <h3>画卷</h3>
             <div class="bba-set-row is-column">
               <div class="bba-set-text">
-                <span>内置版式</span>
-                <small>两套结构不同的 UI。画卷外观跟随当前皮肤；第三方 CSS 用 registerSkin() 注入，写在皮肤 css 里即可。</small>
+                <span>作品列表</span>
+                <small>两套共用「系列 → 作品 → 话」层级，只改作品列表的排布：网格或列表。</small>
               </div>
               <div class="bba-layouts">
                 <button
                   class="bba-layout"
                   type="button"
-                  :class="{ 'is-on': settings.scrollSkin === 'picacg' }"
-                  @click="settings.scrollSkin = 'picacg'"
+                  :class="{ 'is-on': settings.scrollSkin === 'grid' }"
+                  @click="settings.scrollSkin = 'grid'"
                 >
                   <i class="bba-layout-preview is-shelf"><b /><b /><b /></i>
-                  <span><strong>书架</strong><small>作品 → 话 → 章节列表</small></span>
+                  <span><strong>网格</strong><small>封面卡片铺开</small></span>
                 </button>
                 <button
                   class="bba-layout"
                   type="button"
-                  :class="{ 'is-on': settings.scrollSkin === 'pixiv' }"
-                  @click="settings.scrollSkin = 'pixiv'"
+                  :class="{ 'is-on': settings.scrollSkin === 'list' }"
+                  @click="settings.scrollSkin = 'list'"
                 >
                   <i class="bba-layout-preview is-gallery"><b /><b /><b /><b /></i>
-                  <span><strong>画集</strong><small>每一话作为作品卡铺开</small></span>
+                  <span><strong>列表</strong><small>一行一本作品</small></span>
                 </button>
               </div>
             </div>

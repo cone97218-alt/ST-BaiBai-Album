@@ -3,8 +3,8 @@ import { kvGet, kvSet } from './db';
 
 export type Appearance = 'auto' | 'light' | 'dark';
 export type LightboxMeta = 'compact' | 'hidden' | 'panel';
-/** 画卷版式：书架（哔咔式阅读） / 画集（Pixiv 式作品流）。 */
-export type ScrollSkin = 'picacg' | 'pixiv';
+/** 作品列表版式：网格 / 列表；两套共用同一套「系列 → 作品 → 话」层级。 */
+export type ScrollSkin = 'grid' | 'list';
 
 export interface AlbumSettings {
   /** 魔法棒菜单入口 */
@@ -36,7 +36,7 @@ export const DEFAULT_SETTINGS: AlbumSettings = {
   hideScrollbar: false,
   lightboxMeta: 'compact',
   scrollRtl: false,
-  scrollSkin: 'picacg',
+  scrollSkin: 'grid',
 };
 
 const KEY = 'album:settings:v2';
@@ -59,8 +59,16 @@ export async function loadSettings(): Promise<void> {
       noir: 'sheet',
     };
     if (legacySkin[settings.skin]) settings.skin = legacySkin[settings.skin];
-    if (settings.scrollSkin !== 'pixiv' && settings.scrollSkin !== 'picacg') {
-      settings.scrollSkin = 'picacg';
+    // 旧版画卷版式：picacg = 作品网格；pixiv = 作品列表。两者现在共用同一套层级。
+    const legacyScroll: Record<string, ScrollSkin> = {
+      picacg: 'grid',
+      pixiv: 'list',
+    };
+    if (legacyScroll[settings.scrollSkin]) {
+      settings.scrollSkin = legacyScroll[settings.scrollSkin];
+    }
+    if (settings.scrollSkin !== 'grid' && settings.scrollSkin !== 'list') {
+      settings.scrollSkin = 'grid';
     }
   }
 }

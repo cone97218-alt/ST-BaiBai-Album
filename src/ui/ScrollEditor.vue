@@ -20,6 +20,7 @@ import {
 } from '@/state/scroll';
 import Icon from './Icon.vue';
 import SealIcon from './SealIcon.vue';
+import SelectMenu from './SelectMenu.vue';
 import { showToast } from './uiState';
 
 const props = defineProps<{ work?: ScrollWork | null }>();
@@ -64,6 +65,17 @@ const sizeOptions: Array<{ value: ScrollSize; label: string }> = [
   { value: 'portrait', label: '竖屏' },
   { value: 'landscape', label: '横屏' },
 ];
+const presetOptions = computed(() =>
+  presets.value.map((preset) => ({
+    value: preset.id,
+    label: preset.name,
+    hint: preset.mode === 'comic' ? '漫画分镜' : '单图',
+  })),
+);
+const artistOptions = computed(() => [
+  { value: '', label: '不使用画师串' },
+  ...filteredArtists.value.map((artist) => ({ value: artist.id, label: artist.name })),
+]);
 
 function defaultTitle(): string {
   const name = currentCharacterName() || '未命名角色';
@@ -112,6 +124,10 @@ function choosePreset(id: string): void {
     draft.maxPages = 4;
   }
   if (preset.backend !== 'nai') draft.artistId = '';
+}
+
+function chooseSize(value: string): void {
+  draft.size = value as ScrollSize;
 }
 
 function pickCover(src: string): void {
@@ -249,29 +265,23 @@ function save(): void {
         <div class="bba-field-row">
           <label class="bba-field">
             <span>预设</span>
-            <select :value="draft.presetId" @change="choosePreset(($event.target as HTMLSelectElement).value)">
-              <option v-for="preset in presets" :key="preset.id" :value="preset.id">
-                {{ preset.name }} · {{ preset.mode === 'comic' ? '漫画' : '单图' }}
-              </option>
-            </select>
+            <SelectMenu :model-value="draft.presetId" :options="presetOptions" @update:model-value="choosePreset" />
           </label>
           <label class="bba-field">
             <span>画师串</span>
-            <select v-model="draft.artistId" :disabled="!isNai">
-              <option value="">不使用画师串</option>
-              <option v-for="artist in filteredArtists" :key="artist.id" :value="artist.id">
-                {{ artist.name }}
-              </option>
-            </select>
+            <SelectMenu
+              :model-value="draft.artistId"
+              :options="artistOptions"
+              :disabled="!isNai"
+              @update:model-value="draft.artistId = $event"
+            />
           </label>
         </div>
 
         <div class="bba-field-row">
           <label class="bba-field">
             <span>画幅</span>
-            <select v-model="draft.size">
-              <option v-for="option in sizeOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-            </select>
+            <SelectMenu :model-value="draft.size" :options="sizeOptions" @update:model-value="chooseSize" />
           </label>
           <label class="bba-field">
             <span>携带最近 AI 楼数</span>
@@ -477,7 +487,6 @@ function save(): void {
   color: var(--bba-dim);
 }
 .bba-field input,
-.bba-field select,
 .bba-field textarea {
   width: 100%;
   border: 1px solid rgba(var(--bba-ink-rgb), 0.1);
@@ -494,7 +503,6 @@ function save(): void {
   line-height: 1.6;
 }
 .bba-field input:focus,
-.bba-field select:focus,
 .bba-field textarea:focus {
   border-color: var(--bba-accent-line);
 }

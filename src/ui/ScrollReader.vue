@@ -139,7 +139,7 @@ onBeforeUnmount(() => {
 <template>
   <div
     class="bba-reader"
-    :class="{ 'is-pixiv': settings.scrollSkin === 'pixiv' }"
+    :class="{ 'is-list': settings.scrollSkin === 'list' }"
     @pointerdown="onPointerDown"
     @pointerup="onPointerUp"
   >
@@ -365,10 +365,10 @@ onBeforeUnmount(() => {
   transition: width 0.25s ease;
 }
 /* Pixiv 式阅读：去掉底部进度条，只保留顶部计数，画面更完整 */
-.bba-reader.is-pixiv .bba-reader-foot {
+.bba-reader.is-list .bba-reader-foot {
   display: none;
 }
-.bba-reader.is-pixiv .bba-reader-head {
+.bba-reader.is-list .bba-reader-head {
   background: linear-gradient(to bottom, rgba(8, 8, 11, 0.78), transparent);
 }
 .bba-prompt {

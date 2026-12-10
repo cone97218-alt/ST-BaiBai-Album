@@ -81,26 +81,9 @@ async function askConfirm(request: Omit<DialogRequest, 'input'>): Promise<boolea
   return (await askDialog({ ...request, input: null })) !== null;
 }
 
-const isPixiv = computed(() => settings.scrollSkin === 'pixiv');
+const isList = computed(() => settings.scrollSkin === 'list');
 const selectedWork = computed(() => scroll.works.find((work) => work.id === selectedId.value) ?? null);
 const hiddenByChat = computed(() => Math.max(0, scroll.works.length - visibleWorks.value.length));
-
-interface PixivCard {
-  work: ScrollWork;
-  chapter: ScrollChapter;
-}
-/** Pixiv 式画集：不先分书，直接把每一话当成一张作品铺开。 */
-const pixivFeed = computed<PixivCard[]>(() =>
-  visibleWorks.value
-    .flatMap((work) => work.chapters.map((chapter) => ({ work, chapter })))
-    .sort((left, right) => {
-      const leftFloor = left.chapter.floors.length ? Math.min(...left.chapter.floors) : Number.MAX_SAFE_INTEGER;
-      const rightFloor = right.chapter.floors.length ? Math.min(...right.chapter.floors) : Number.MAX_SAFE_INTEGER;
-      return leftFloor - rightFloor || left.chapter.createdAt - right.chapter.createdAt;
-    }),
-);
-/** 画集里也要能看见“建了但还没画第一话”的作品，否则没有入口编辑。 */
-const pixivPendingWorks = computed(() => visibleWorks.value.filter((work) => !work.chapters.length));
 const readerWork = computed(() => scroll.works.find((work) => work.id === reader.value?.workId) ?? null);
 const readerChapter = computed<ScrollChapter | null>(
   () => readerWork.value?.chapters.find((chapter) => chapter.id === reader.value?.chapterId) ?? null,
@@ -118,10 +101,6 @@ function openWork(work: ScrollWork): void {
   selectedId.value = work.id;
   setActiveWork(work.id);
   mode.value = 'detail';
-}
-
-function openPixivWork(work: ScrollWork): void {
-  openWork(work);
 }
 
 function back(): void {
@@ -254,10 +233,6 @@ function floorText(floors: number[]): string {
   return `第 ${floors[0] + 1}-${floors[floors.length - 1] + 1} 楼`;
 }
 
-function chapterCover(chapter: ScrollChapter): string {
-  const first = chapterPages(chapter)[0];
-  return first ? imageSrc(first.path) : '';
-}
 
 function percent(): number {
   if (!scrollGen.pages) return 0;
@@ -288,17 +263,16 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="bba-scroll-view" :class="isPixiv ? 'is-pixiv' : 'is-picacg'">
+  <div class="bba-scroll-view" :class="{ 'is-list': isList }">
     <header class="bba-scroll-head">
       <div class="bba-scroll-brand">
-        <button v-if="mode === 'detail'" class="bba-scroll-icon-btn" type="button" aria-label="返回书柜" @click="back">
+        <button v-if="mode === 'detail'" class="bba-scroll-icon-btn" type="button" aria-label="返回作品列表" @click="back">
           <Icon name="chevronLeft" :size="18" />
         </button>
         <div>
-          <h1>{{ mode === 'detail' ? (isPixiv ? '画集' : '书架') : isPixiv ? '画集' : '书柜' }}</h1>
+          <h1>画卷</h1>
           <p v-if="mode === 'detail'">返回作品列表</p>
-          <p v-else-if="isPixiv">{{ pixivFeed.length }} 篇作品 · {{ scroll.works.length }} 本</p>
-          <p v-else>{{ scrollSeries.length }} 个系列 · {{ scroll.works.length }} 本</p>
+          <p v-else>{{ scrollSeries.length }} 个系列 · {{ visibleWorks.length }} 本</p>
         </div>
       </div>
       <div v-if="mode === 'shelf'" class="bba-scroll-tools">
@@ -335,18 +309,7 @@ onMounted(() => {
 
         <div v-else-if="!scroll.loaded" class="bba-scroll-loading">正在读取画卷…</div>
 
-        <div v-else-if="isPixiv && !pixivFeed.length && !pixivPendingWorks.length" class="bba-scroll-empty">
-          <span class="bba-scroll-empty-seal"><SealIcon :size="30" /></span>
-          <h2>{{ hiddenByChat ? '本聊天还没有画卷' : '画集还是空的' }}</h2>
-          <p v-if="hiddenByChat">其他聊天还有 {{ hiddenByChat }} 本。当前只筛「本聊天」，可能你要找的在别的聊天里。</p>
-          <p v-else>新建一本，回正文点楼层上的「画卷」画第一话；这里会把每一话当成一张作品铺开。</p>
-          <div class="bba-scroll-empty-actions">
-            <button v-if="hiddenByChat" class="bba-scroll-chip" type="button" @click="scroll.showAll = true">查看全部聊天</button>
-            <button class="bba-scroll-primary" type="button" @click="newWork">新建第一本</button>
-          </div>
-        </div>
-
-        <div v-else-if="!isPixiv && !scrollSeries.length" class="bba-scroll-empty">
+        <div v-else-if="!scrollSeries.length" class="bba-scroll-empty">
           <span class="bba-scroll-empty-seal"><SealIcon :size="30" /></span>
           <h2>{{ hiddenByChat ? '本聊天还没有画卷' : '还没有画卷' }}</h2>
           <p v-if="hiddenByChat">其他聊天还有 {{ hiddenByChat }} 本。当前只筛「本聊天」，可能你要找的在别的聊天里。</p>
@@ -357,39 +320,6 @@ onMounted(() => {
           </div>
         </div>
 
-        <!-- Pixiv 式：按「话」铺开的作品流，不先经过书架 -->
-        <div v-else-if="isPixiv" class="bba-pixiv-feed">
-          <article v-for="card in pixivFeed" :key="`${card.work.id}-${card.chapter.id}`" class="bba-pixiv-card" @click="openPixivWork(card.work)">
-            <div class="bba-pixiv-cover">
-              <img v-if="chapterCover(card.chapter)" :src="chapterCover(card.chapter)" :alt="`${card.work.title} ${card.chapter.title}`" loading="lazy" />
-              <span v-else class="bba-pixiv-empty"><SealIcon :size="24" /></span>
-              <span class="bba-pixiv-pages">{{ chapterPageCount(card.chapter) }}P</span>
-              <span class="bba-pixiv-open"><Icon name="play" :size="12" /> 查看</span>
-            </div>
-            <div class="bba-pixiv-info">
-              <h3>{{ card.work.title }}</h3>
-              <p>{{ chapterDisplayTitle(card.work, card.chapter) }} · {{ card.work.character }}</p>
-              <small>
-                {{ card.work.recipe.presetName }} · {{ chapterActiveArtistName(card.chapter) || '无画师串' }}
-                <template v-if="chapterHasVariants(card.chapter)"> · {{ chapterVersionLabel(card.chapter) }}</template>
-              </small>
-            </div>
-          </article>
-          <article v-for="work in pixivPendingWorks" :key="`pending-${work.id}`" class="bba-pixiv-card is-pending" @click="openPixivWork(work)">
-            <div class="bba-pixiv-cover">
-              <img v-if="work.cover" :src="work.cover" :alt="work.title" loading="lazy" />
-              <span v-else class="bba-pixiv-empty"><SealIcon :size="24" /></span>
-              <span class="bba-pixiv-pages">待画</span>
-            </div>
-            <div class="bba-pixiv-info">
-              <h3>{{ work.title }}</h3>
-              <p>还没有第一话 · {{ work.character }}</p>
-              <small>{{ work.recipe.presetName }}</small>
-            </div>
-          </article>
-        </div>
-
-        <!-- 哔咔式：先书架，再进作品看话 -->
         <template v-else>
           <section v-for="series in scrollSeries" :key="series.name" class="bba-series">
             <header class="bba-series-head">
@@ -454,46 +384,7 @@ onMounted(() => {
           <button class="bba-scroll-chip" type="button" :disabled="scrollGen.running" @click="recoverImages(selectedWork)">找回图片</button>
         </div>
 
-        <!-- Pixiv 式作品页：每一话是一张作品卡，而不是章节行 -->
-        <section v-else-if="isPixiv" class="bba-pixiv-chapters">
-          <header class="bba-chapters-head">
-            <h2>作品</h2>
-            <span>{{ selectedWork.chapters.length }}</span>
-            <i />
-          </header>
-          <div class="bba-pixiv-chapter-grid">
-            <article v-for="chapter in selectedWork.chapters" :key="chapter.id" class="bba-pixiv-chapter-card">
-              <button class="bba-pixiv-chapter-cover" type="button" @click="openReader(selectedWork, chapter, 0)">
-                <img v-if="chapterCover(chapter)" :src="chapterCover(chapter)" alt="" loading="lazy" />
-                <span v-else><SealIcon :size="22" /></span>
-                <em>{{ chapterPageCount(chapter) }}P</em>
-              </button>
-              <div class="bba-pixiv-chapter-info">
-                <div class="bba-chapter-title-row">
-                  <h3>{{ chapterDisplayTitle(selectedWork, chapter) }}</h3>
-                  <VersionSelect
-                    v-if="chapterHasVariants(chapter)"
-                    :chapter="chapter"
-                    @change="setChapterVariant(selectedWork.id, chapter.id, $event)"
-                  />
-                </div>
-                <p>
-                  {{ floorText(chapter.floors) }} · {{ chapterPageCount(chapter) }} 页 ·
-                  {{ chapterActiveArtistName(chapter) || '无画师串' }} · {{ formatDate(chapterActiveCreatedAt(chapter)) }}
-                </p>
-                <div class="bba-pixiv-chapter-actions">
-                  <button type="button" @click="openReader(selectedWork, chapter, 0)">阅读</button>
-                  <button type="button" @click="openRedraw(selectedWork, chapter)">重画</button>
-                  <button type="button" @click="renameChapter(selectedWork, chapter)">改名</button>
-                  <button type="button" class="is-danger" @click="removeChapter(selectedWork, chapter)">删除</button>
-                </div>
-              </div>
-            </article>
-          </div>
-        </section>
-
-        <!-- 哔咔式作品页：章节列表 -->
-        <section v-else class="bba-chapters">
+        <section class="bba-chapters">
           <header class="bba-chapters-head">
             <h2>话</h2>
             <span>{{ selectedWork.chapters.length }}</span>
@@ -799,6 +690,41 @@ onMounted(() => {
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   align-items: start;
   gap: 12px;
+}
+/* 列表版式：同一套「系列 → 作品 → 话」，只是作品行横向排。 */
+.bba-scroll-view.is-list .bba-work-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+.bba-scroll-view.is-list .bba-work-card {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  padding: 9px 2px;
+  border-bottom: 1px solid rgba(var(--bba-ink-rgb), 0.06);
+}
+.bba-scroll-view.is-list .bba-work-cover {
+  width: 74px;
+  aspect-ratio: 3 / 4;
+  border-radius: 8px;
+}
+.bba-scroll-view.is-list .bba-work-card:hover .bba-work-cover {
+  transform: none;
+}
+.bba-scroll-view.is-list .bba-work-info {
+  padding: 0;
+  min-width: 0;
+}
+.bba-scroll-view.is-list .bba-work-info p {
+  margin: 3px 0;
+}
+.bba-scroll-view.is-list .bba-work-progress {
+  left: 5px;
+  bottom: 5px;
+  padding: 1px 5px;
+  font-size: 8px;
 }
 .bba-work-card {
   min-width: 0;
@@ -1347,6 +1273,13 @@ onMounted(() => {
   .bba-work-grid {
     grid-template-columns: repeat(auto-fill, minmax(122px, 1fr));
     gap: 9px;
+  }
+  .bba-scroll-view.is-list .bba-work-card {
+    grid-template-columns: 62px minmax(0, 1fr);
+    gap: 10px;
+  }
+  .bba-scroll-view.is-list .bba-work-cover {
+    width: 62px;
   }
   .bba-pixiv-feed {
     grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));

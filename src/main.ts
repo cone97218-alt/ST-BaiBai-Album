@@ -80,8 +80,9 @@ function mount(): Runtime {
       openAlbum();
       ui.settingsOpen = true;
     },
-    setScrollSkin: (skin: 'picacg' | 'pixiv') => {
-      if (skin === 'picacg' || skin === 'pixiv') settings.scrollSkin = skin;
+    setScrollSkin: (skin: 'grid' | 'list' | 'picacg' | 'pixiv') => {
+      settings.scrollSkin =
+        skin === 'list' || skin === 'pixiv' ? 'list' : 'grid';
     },
     refresh: () => refreshAlbum(true),
     checkUpdate: checkForUpdate,

@@ -88,8 +88,8 @@ async function waitFor<T extends Element>(selector: string, timeout = 6000): Pro
 }
 
 const stage = new URLSearchParams(location.search).get('stage');
-const pixivMode = new URLSearchParams(location.search).get('skin') === 'pixiv';
-if (pixivMode) api?.setScrollSkin?.('pixiv');
+const listMode = ['pixiv', 'list'].includes(new URLSearchParams(location.search).get('skin') || '');
+if (listMode) api?.setScrollSkin?.('list');
 api?.open();
 await waitFor('.bba-logo');
 (document.querySelector<HTMLButtonElement>('.bba-logo'))?.click();
@@ -101,6 +101,13 @@ await waitFor('.bba-scroll-empty, .bba-work-grid');
 check('画卷视图渲染', Boolean(document.querySelector('.bba-scroll-view')));
 check('画卷空状态/书架可见', Boolean(document.querySelector('.bba-scroll-empty, .bba-work-grid')));
 check('楼层画卷按钮注入', Boolean(document.querySelector('.bba-scroll-action')));
+if (listMode) {
+  check(
+    '列表模式仍走系列→作品→话',
+    !document.querySelector('.bba-pixiv-feed') &&
+      Boolean(document.querySelector('.bba-scroll-view')?.classList.contains('is-list')),
+  );
+}
 
 if (stage === 'load') {
   check('画卷数据持久化', Boolean(await waitFor('.bba-work-card')));
@@ -108,6 +115,11 @@ if (stage === 'load') {
 // 新建 → 保存 → 楼层按钮 → 生成 → 阅读
 (await waitFor<HTMLButtonElement>('.bba-scroll-empty-actions .bba-scroll-primary, .bba-scroll-primary.is-large'))?.click();
 check('新建画卷编辑器打开', Boolean(await waitFor('.bba-editor-panel')));
+check(
+  '编辑器下拉使用脚本自绘',
+  document.querySelectorAll('.bba-editor-panel select').length === 0 &&
+    document.querySelectorAll('.bba-editor-panel .bba-select-trigger').length >= 3,
+);
 (document.querySelector<HTMLButtonElement>('.bba-cover-pick'))?.click();
 await waitFor('.bba-cover-sheet');
 const coverButtons = document.querySelectorAll('.bba-cover-grid button');
@@ -126,17 +138,17 @@ check('画卷已创建并进入详情', Boolean(await waitFor('.bba-detail-hero'
 check('楼层画卷确认面板', Boolean(await waitFor('.bba-floor-card')));
 (await waitFor<HTMLButtonElement>('.bba-floor-actions .bba-floor-primary'))?.click();
 check(
-  pixivMode ? '生成后画集有作品卡' : '生成后详情有话',
-  Boolean(await waitFor(pixivMode ? '.bba-pixiv-chapter-card' : '.bba-chapter', 8000)),
+  '生成后详情有话',
+  Boolean(await waitFor('.bba-chapter', 8000)),
 );
 check('详情页不再出现书柜工具', !document.querySelector('.bba-scroll-tools'));
-[...document.querySelectorAll<HTMLButtonElement>('.bba-chapter-actions button, .bba-pixiv-chapter-actions button')]
+[...document.querySelectorAll<HTMLButtonElement>('.bba-chapter-actions button')]
   .find((button) => button.textContent?.includes('改名'))
   ?.click();
 check('改名使用脚本弹窗', Boolean(await waitFor('.bba-dialog')));
 (document.querySelector<HTMLButtonElement>('.bba-dialog .is-quiet'))?.click();
 await wait(150);
-[...document.querySelectorAll<HTMLButtonElement>('.bba-chapter-actions button, .bba-pixiv-chapter-actions button')]
+[...document.querySelectorAll<HTMLButtonElement>('.bba-chapter-actions button')]
   .find((button) => button.textContent?.includes('重画'))
   ?.click();
 check('重画弹窗打开', Boolean(await waitFor('.bba-redraw')));
@@ -173,7 +185,7 @@ check(
   document.querySelector<HTMLButtonElement>('.bba-version-trigger')?.textContent?.includes('原版') || false,
 );
 
-[...document.querySelectorAll<HTMLButtonElement>('.bba-chapter-actions button, .bba-pixiv-chapter-actions button')]
+[...document.querySelectorAll<HTMLButtonElement>('.bba-chapter-actions button')]
   .find((button) => button.textContent?.includes('重画'))
   ?.click();
 await waitFor('.bba-redraw');
@@ -193,7 +205,7 @@ check('重写提示词后版本下拉有 3 项', versionOptions.length >= 3, `${
 document.querySelector<HTMLButtonElement>('.bba-version-trigger')?.click();
 await wait(100);
 
-const chapterSelector = pixivMode ? '.bba-pixiv-chapter-card' : '.bba-chapter';
+const chapterSelector = '.bba-chapter';
 const countBeforeVersionDelete = document.querySelectorAll(chapterSelector).length;
 document.querySelector<HTMLButtonElement>(`${chapterSelector} .is-danger`)?.click();
 check('删除版本有范围选择', Boolean(await waitFor('.bba-del')));
@@ -253,7 +265,7 @@ if (stage === 'shelf') {
   (await waitFor<HTMLButtonElement>('.bba-scroll-icon-btn'))?.click();
   await wait(300);
 } else if (stage !== 'detail') {
-  (await waitFor<HTMLButtonElement>(pixivMode ? '.bba-pixiv-chapter-cover' : '.bba-page-thumb'))?.click();
+  (await waitFor<HTMLButtonElement>('.bba-page-thumb'))?.click();
   check('阅读器打开并有图', Boolean(await waitFor('.bba-reader-page')));
 }
 }
