@@ -56,24 +56,6 @@ export function sidecarPathFor(file: string): string {
   return `/user/files/${file.replace(/\.[^./]*$/, '')}.json`;
 }
 
-/** 探体积/存在性；HEAD 走静态路由，1~2ms。null = 分不清（网络/5xx）。 */
-export async function probeImage(path: string, timeoutMs = 8000): Promise<{ exists: true; size: number | null } | { exists: false } | null> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(path, { method: 'HEAD', signal: controller.signal, cache: 'no-store' });
-    if (response.status === 404) return { exists: false };
-    if (!response.ok) return null;
-    const raw = response.headers.get('content-length');
-    const n = raw === null || raw.trim() === '' ? NaN : Number(raw);
-    return { exists: true, size: Number.isFinite(n) && n >= 0 ? n : null };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 export async function deleteUserImage(path: string): Promise<boolean> {
   const { ok, status } = await postJson('/api/images/delete', { path });
   if (ok) return true;

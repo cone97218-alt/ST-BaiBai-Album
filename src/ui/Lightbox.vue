@@ -623,16 +623,6 @@ onBeforeUnmount(() => {
 .is-dragging .bba-lb-frame {
   transition: none;
 }
-.bba-lb-placeholder {
-  position: absolute;
-  width: 70%;
-  height: 70%;
-  background-size: cover;
-  background-position: center;
-  filter: blur(30px) saturate(1.2);
-  opacity: 0.5;
-  border-radius: 12px;
-}
 .bba-lb-img {
   position: relative;
   max-width: 100%;

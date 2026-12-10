@@ -2,7 +2,7 @@
 import { ref } from 'vue';
 import type { AlbumItem } from '@/state/album';
 
-defineProps<{ item: AlbumItem; size?: number }>();
+defineProps<{ item: AlbumItem }>();
 const loaded = ref(false);
 
 function onLoad(): void {

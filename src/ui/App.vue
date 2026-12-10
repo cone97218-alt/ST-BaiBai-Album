@@ -2,7 +2,6 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { getSTContext, hostDocument, hostWindow } from '@/core/env';
 import { settings } from '@/core/settings';
-import { allSkins, ensureSkin } from '@/theme/skins';
 import {
   album,
   characters,
@@ -71,8 +70,6 @@ const resolvedMode = computed<'light' | 'dark'>(() =>
 function toggleMode(): void {
   settings.appearance = resolvedMode.value === 'dark' ? 'light' : 'dark';
 }
-
-const skins = computed(() => allSkins());
 
 const hero = computed<AlbumItem | null>(() => {
   const items = filteredItems.value;

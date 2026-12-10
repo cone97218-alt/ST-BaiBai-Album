@@ -58,10 +58,6 @@ export async function kvDel(key: string): Promise<void> {
   await tx('readwrite', (s) => s.delete(key) as unknown as IDBRequest<any>);
 }
 
-export async function kvKeys(): Promise<string[]> {
-  return (await tx<string[]>('readonly', (s) => s.getAllKeys() as IDBRequest<string[]>)) ?? [];
-}
-
 /**
  * 0.2.0 曾把 480px WebP 存进 `thumbs` store。0.2.1 起改为直接复用柏宝绘原图，
  * 这里把老 store 的数据原地清掉（不删 store，避免版本升级被旧连接 block）。
