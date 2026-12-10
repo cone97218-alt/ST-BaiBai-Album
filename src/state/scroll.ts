@@ -1582,10 +1582,16 @@ export async function generateScrollChapter(
       for (const page of result.pages) await appendChapterPage(work.id, chapterNow.id, page);
       const liveChapter = liveWork.chapters.find((item) => item.id === chapterNow.id) ?? null;
       if (liveChapter) {
-        liveChapter.status = 'done';
-        delete liveChapter.plan;
-        delete liveChapter.planWidth;
-        delete liveChapter.planHeight;
+        const planned = liveChapter.plan?.pages.length ?? liveChapter.pages.length;
+        if (liveChapter.pages.length >= planned) {
+          liveChapter.status = 'done';
+          delete liveChapter.plan;
+          delete liveChapter.planWidth;
+          delete liveChapter.planHeight;
+        } else {
+          // 有计划页没落盘：保留 plan，让用户能继续画，而不是假装完成。
+          liveChapter.status = 'partial';
+        }
         created = liveChapter;
       }
       liveWork.updatedAt = Date.now();
@@ -1594,13 +1600,22 @@ export async function generateScrollChapter(
     const saved = await persist();
     const finalChapter = created;
     if (!finalChapter) throw new Error('章节没有写进画卷');
-    showToast(
-      saved
-        ? `画完了：${chapterDisplayTitle(liveWork, finalChapter)} · ${finalChapter.pages.length} 页`
-        : '图画完了，但画卷目录没保存。先别关页面，点顶部「重新保存」。',
-      saved ? 'success' : 'error',
-      saved ? 6000 : 12000,
-    );
+    const planned = finalChapter.plan?.pages.length ?? finalChapter.pages.length;
+    if (finalChapter.status === 'partial') {
+      showToast(
+        `画了 ${finalChapter.pages.length}/${planned} 页，还有页没落盘；点「继续画」可以接着画。`,
+        'warning',
+        12000,
+      );
+    } else {
+      showToast(
+        saved
+          ? `画完了：${chapterDisplayTitle(liveWork, finalChapter)} · ${finalChapter.pages.length} 页`
+          : '图画完了，但画卷目录没保存。先别关页面，点顶部「重新保存」。',
+        saved ? 'success' : 'error',
+        saved ? 6000 : 12000,
+      );
+    }
     return finalChapter;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -1695,21 +1710,33 @@ export async function resumeChapter(
     const liveWork = findWork();
     const liveChapter = liveWork?.chapters.find((item) => item.id === chapter.id) ?? null;
     if (liveChapter) {
-      liveChapter.status = 'done';
-      delete liveChapter.plan;
-      delete liveChapter.planWidth;
-      delete liveChapter.planHeight;
+      if (liveChapter.pages.length >= plan.pages.length) {
+        liveChapter.status = 'done';
+        delete liveChapter.plan;
+        delete liveChapter.planWidth;
+        delete liveChapter.planHeight;
+      } else {
+        liveChapter.status = 'partial';
+      }
     }
     if (liveWork) liveWork.updatedAt = Date.now();
     const saved = await persist();
     if (liveChapter) {
-      showToast(
-        saved
-          ? `画完了：${chapterDisplayTitle(liveWork!, liveChapter)} · ${liveChapter.pages.length} 页`
-          : '图画完了，但画卷目录没保存。先别关页面，点顶部「重新保存」。',
-        saved ? 'success' : 'error',
-        saved ? 6000 : 12000,
-      );
+      if (liveChapter.status === 'partial') {
+        showToast(
+          `继续画到 ${liveChapter.pages.length}/${plan.pages.length} 页，还剩几页；可以再点「继续画」。`,
+          'warning',
+          12000,
+        );
+      } else {
+        showToast(
+          saved
+            ? `画完了：${chapterDisplayTitle(liveWork!, liveChapter)} · ${liveChapter.pages.length} 页`
+            : '图画完了，但画卷目录没保存。先别关页面，点顶部「重新保存」。',
+          saved ? 'success' : 'error',
+          saved ? 6000 : 12000,
+        );
+      }
     }
     return liveChapter;
   } catch (error) {
