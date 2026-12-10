@@ -2,9 +2,11 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { imageSrc } from '@/core/cover';
 import { hostDocument } from '@/core/env';
+import { listRecipeArtists, regeneratePage } from '@/core/recipe';
 import { settings } from '@/core/settings';
 import { jumpToFloor } from '@/state/album';
 import {
+  addRedrawnChapter,
   cancelScrollGeneration,
   chapterDisplayTitle,
   deleteChapter,
@@ -24,6 +26,7 @@ import { formatDate } from './format';
 import AppDialog from './AppDialog.vue';
 import Icon from './Icon.vue';
 import SealIcon from './SealIcon.vue';
+import RedrawSheet from './RedrawSheet.vue';
 import ScrollEditor from './ScrollEditor.vue';
 import ScrollReader from './ScrollReader.vue';
 import { showToast } from './uiState';
@@ -33,6 +36,8 @@ const selectedId = ref('');
 const editorOpen = ref(false);
 const editorWork = ref<ScrollWork | null>(null);
 const reader = ref<{ workId: string; chapterId: string; page: number } | null>(null);
+const redraw = ref<{ work: ScrollWork; chapter: ScrollChapter } | null>(null);
+const redrawBusy = ref(false);
 
 interface DialogRequest {
   title: string;
@@ -120,6 +125,47 @@ function saved(work: ScrollWork): void {
 
 function openReader(work: ScrollWork, chapter: ScrollChapter, page = 0): void {
   reader.value = { workId: work.id, chapterId: chapter.id, page };
+}
+
+function openRedraw(work: ScrollWork, chapter: ScrollChapter): void {
+  if (redrawBusy.value) return;
+  redraw.value = { work, chapter };
+}
+
+async function doRedraw(payload: { artistId: string; seed?: number }): Promise<void> {
+  const target = redraw.value;
+  if (!target || redrawBusy.value) return;
+  redrawBusy.value = true;
+  try {
+    const pages = [] as { path: string }[];
+    for (let index = 0; index < target.chapter.pages.length; index += 1) {
+      const page = target.chapter.pages[index];
+      showToast(`正在重画 ${index + 1}/${target.chapter.pages.length}…`, 'info');
+      const result = await regeneratePage({
+        path: page.path,
+        artistId: payload.artistId,
+        seed: payload.seed ? payload.seed + index : undefined,
+      });
+      if (result.path) pages.push({ path: result.path });
+    }
+    if (!pages.length) throw new Error('重画没有产出可用的图片');
+    const artistName = payload.artistId
+      ? listRecipeArtists().find((artist) => artist.id === payload.artistId)?.name || '画师串'
+      : '不使用画师串';
+    const chapter = addRedrawnChapter(
+      target.work,
+      target.chapter,
+      pages,
+      payload.artistId,
+      artistName,
+    );
+    redraw.value = null;
+    showToast(`已新增「${chapterDisplayTitle(target.work, chapter)}」`, 'success');
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : String(error), 'error');
+  } finally {
+    redrawBusy.value = false;
+  }
 }
 
 function continueReading(work: ScrollWork): void {
@@ -212,7 +258,6 @@ onBeforeUnmount(() => {
         <button v-if="mode === 'detail'" class="bba-scroll-icon-btn" type="button" aria-label="返回书柜" @click="back">
           <Icon name="chevronLeft" :size="18" />
         </button>
-        <span v-else class="bba-scroll-seal"><SealIcon :size="20" /></span>
         <div>
           <h1>{{ mode === 'detail' ? (isPixiv ? '画集' : '书架') : isPixiv ? '画集' : '书柜' }}</h1>
           <p v-if="mode === 'detail'">返回作品列表</p>
@@ -373,6 +418,7 @@ onBeforeUnmount(() => {
                 <p>{{ floorText(chapter.floors) }} · {{ formatDate(chapter.createdAt) }}</p>
                 <div class="bba-pixiv-chapter-actions">
                   <button type="button" @click="openReader(selectedWork, chapter, 0)">阅读</button>
+                  <button type="button" @click="openRedraw(selectedWork, chapter)">重画</button>
                   <button type="button" @click="renameChapter(selectedWork, chapter)">改名</button>
                   <button type="button" class="is-danger" @click="removeChapter(selectedWork, chapter)">删除</button>
                 </div>
@@ -398,6 +444,7 @@ onBeforeUnmount(() => {
                 </p>
               </div>
               <div class="bba-chapter-actions">
+                <button type="button" title="换画师重画" @click="openRedraw(selectedWork, chapter)">重画</button>
                 <button type="button" title="改名" @click="renameChapter(selectedWork, chapter)">改名</button>
                 <button type="button" class="is-danger" title="删除这一话" @click="removeChapter(selectedWork, chapter)">删除</button>
               </div>
@@ -421,6 +468,14 @@ onBeforeUnmount(() => {
         </section>
       </template>
     </div>
+
+    <RedrawSheet
+      v-if="redraw"
+      :work="redraw.work"
+      :chapter="redraw.chapter"
+      @close="redraw = null"
+      @confirm="doRedraw"
+    />
 
     <AppDialog
       v-if="dialog"
@@ -463,7 +518,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 14px 20px 10px;
+  padding: 8px 20px 4px;
 }
 .bba-scroll-brand {
   display: flex;
@@ -471,7 +526,6 @@ onBeforeUnmount(() => {
   gap: 10px;
   min-width: 0;
 }
-.bba-scroll-seal,
 .bba-scroll-icon-btn {
   width: 34px;
   height: 34px;
@@ -481,16 +535,13 @@ onBeforeUnmount(() => {
   border: 0;
   border-radius: 10px;
   background: rgba(var(--bba-ink-rgb), 0.06);
-  color: var(--bba-accent);
-}
-.bba-scroll-icon-btn {
   color: var(--bba-text);
   cursor: pointer;
 }
 .bba-scroll-brand h1 {
   margin: 0;
   font-family: var(--bba-serif);
-  font-size: 22px;
+  font-size: 18px;
   font-weight: 600;
   letter-spacing: 0.03em;
   overflow: hidden;
@@ -1153,13 +1204,13 @@ onBeforeUnmount(() => {
 }
 @media (max-width: 760px) {
   .bba-scroll-head {
-    padding: 10px 14px 8px;
+    padding: 7px 14px 3px;
   }
   .bba-scroll-body {
     padding: 0 14px 22px;
   }
   .bba-scroll-brand h1 {
-    font-size: 19px;
+    font-size: 17px;
   }
   .bba-detail-hero {
     gap: 11px;

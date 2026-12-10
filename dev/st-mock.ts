@@ -136,6 +136,12 @@ check('详情页不再出现书柜工具', !document.querySelector('.bba-scroll-
 check('改名使用脚本弹窗', Boolean(await waitFor('.bba-dialog')));
 (document.querySelector<HTMLButtonElement>('.bba-dialog .is-quiet'))?.click();
 await wait(150);
+[...document.querySelectorAll<HTMLButtonElement>('.bba-chapter-actions button, .bba-pixiv-chapter-actions button')]
+  .find((button) => button.textContent?.includes('重画'))
+  ?.click();
+check('重画弹窗打开', Boolean(await waitFor('.bba-redraw')));
+(document.querySelector<HTMLButtonElement>('.bba-redraw .bba-redraw-x'))?.click();
+await wait(150);
 
 if (stage === 'shelf') {
   (await waitFor<HTMLButtonElement>('.bba-scroll-icon-btn'))?.click();
@@ -145,6 +151,16 @@ if (stage === 'shelf') {
   check('阅读器打开并有图', Boolean(await waitFor('.bba-reader-page')));
 }
 }
+
+// 楼层按钮只弹确认框，不打开画卷全屏
+api?.close();
+await wait(700);
+(document.querySelector<HTMLButtonElement>('.bba-scroll-action'))?.click();
+check(
+  '楼层确认框不打开全屏',
+  Boolean(await waitFor('.bba-floor-card')) && !document.querySelector('.bba-panel:not(.bba-panel-leave-active)'),
+);
+(document.querySelector<HTMLButtonElement>('.bba-floor-x'))?.click();
 
 (window as any).__TEST__ = { api, tiles: tiles.length, checks };
 console.log('[st-mock]', checks.join(' | '));

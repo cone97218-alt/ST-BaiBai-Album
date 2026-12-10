@@ -1,7 +1,7 @@
 import { watchEffect } from 'vue';
 import { getSTContext, hostDocument, hostWindow } from '@/core/env';
 import { scrollGen } from '@/state/scroll';
-import { openScroll } from './uiState';
+import { promptFloor } from './uiState';
 
 /**
  * 楼层「画卷」按钮：
@@ -31,7 +31,7 @@ function createButton(floor: number): HTMLDivElement {
     event.preventDefault();
     event.stopPropagation();
     if (scrollGen.running) return;
-    openScroll(floor);
+    promptFloor(floor);
   };
   button.addEventListener('click', activate);
   button.addEventListener('keydown', (event) => {

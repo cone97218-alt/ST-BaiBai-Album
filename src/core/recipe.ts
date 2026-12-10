@@ -58,6 +58,13 @@ export interface RecipeResult {
   artistId: string;
 }
 
+export interface RegenerateRequest {
+  path: string;
+  artistId?: string;
+  seed?: number;
+  size?: 'portrait' | 'landscape';
+}
+
 export interface RecipeBackendStatus {
   backend: 'nai' | 'comfyui' | 'webui';
   configured: boolean;
@@ -75,6 +82,10 @@ interface RecipeApi {
     request: RecipeRequest,
     options?: { signal?: AbortSignal; onProgress?: (progress: RecipeProgress) => void },
   ) => Promise<RecipeResult>;
+  regeneratePage?: (
+    request: RegenerateRequest,
+    options?: { signal?: AbortSignal; onProgress?: (progress: RecipeProgress) => void },
+  ) => Promise<RecipePage>;
 }
 
 function api(): RecipeApi {
@@ -106,4 +117,13 @@ export async function generateFromRecipe(
   options: { signal?: AbortSignal; onProgress?: (progress: RecipeProgress) => void } = {},
 ): Promise<RecipeResult> {
   return api().generateFromRecipe!(request, options);
+}
+
+export async function regeneratePage(
+  request: RegenerateRequest,
+  options: { signal?: AbortSignal; onProgress?: (progress: RecipeProgress) => void } = {},
+): Promise<RecipePage> {
+  const fn = api().regeneratePage;
+  if (!fn) throw new Error('请先把柏宝绘更新到支持重画的版本');
+  return fn(request, options);
 }

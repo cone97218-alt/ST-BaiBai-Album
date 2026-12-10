@@ -272,6 +272,30 @@ export function updateChapter(
   persist();
 }
 
+/** 用侧写重画一话：保留原话，新增一条“重画”记录（同一楼层，排在原话之后）。 */
+export function addRedrawnChapter(
+  work: ScrollWork,
+  source: ScrollChapter,
+  pages: ScrollPage[],
+  artistId: string,
+  artistName: string,
+): ScrollChapter {
+  const chapter: ScrollChapter = {
+    id: uid('chapter'),
+    title: `${chapterDisplayTitle(work, source)} · 重画`,
+    titleCustom: true,
+    floors: [...source.floors],
+    pages,
+    createdAt: Date.now(),
+    recipe: { ...work.recipe, artistId, artistName },
+  };
+  work.chapters.push(chapter);
+  sortChapters(work);
+  work.updatedAt = Date.now();
+  persist();
+  return chapter;
+}
+
 export function deleteChapter(workId: string, chapterId: string): void {
   const work = scroll.works.find((item) => item.id === workId);
   if (!work) return;

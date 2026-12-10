@@ -4,7 +4,7 @@ import { album } from '@/state/album';
 import { loadScrolls, scroll } from '@/state/scroll';
 import SealIcon from './SealIcon.vue';
 import Icon from './Icon.vue';
-import { ui } from './uiState';
+import { setView, ui } from './uiState';
 
 const scrollPages = computed(() =>
   scroll.works.reduce(
@@ -14,7 +14,7 @@ const scrollPages = computed(() =>
 );
 
 function go(view: 'album' | 'scroll'): void {
-  ui.view = view;
+  setView(view);
   ui.viewMenuOpen = false;
   if (view === 'scroll') void loadScrolls();
 }

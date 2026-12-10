@@ -156,7 +156,8 @@ function save(): void {
     minPages = 1;
     maxPages = 1;
   }
-  maxPages = Math.min(8, maxPages);
+  // 去掉原来的 8 张硬限制；只留 200 张防手滑。
+  maxPages = Math.min(200, maxPages);
   minPages = Math.min(minPages, maxPages);
 
   const recipe: ScrollRecipe = {
@@ -277,11 +278,11 @@ function save(): void {
         <div v-if="isComic" class="bba-field-row">
           <label class="bba-field">
             <span>最少页数</span>
-            <input v-model.number="draft.minPages" type="number" min="1" max="8" step="1" />
+            <input v-model.number="draft.minPages" type="number" min="1" max="200" step="1" />
           </label>
           <label class="bba-field">
             <span>最多页数</span>
-            <input v-model.number="draft.maxPages" type="number" min="1" max="8" step="1" />
+            <input v-model.number="draft.maxPages" type="number" min="1" max="200" step="1" />
           </label>
         </div>
         <p v-else class="bba-field-hint">单图预设固定 1 张；要画多页，请选漫画预设。</p>

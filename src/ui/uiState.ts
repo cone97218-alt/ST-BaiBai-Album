@@ -1,4 +1,7 @@
 import { reactive } from 'vue';
+import { hostWindow } from '@/core/env';
+
+const LAST_VIEW_KEY = 'bba:last-view';
 
 export const ui = reactive({
   open: false,
@@ -19,6 +22,22 @@ export const ui = reactive({
   pendingCharacter: '',
 });
 
+try {
+  const last = hostWindow.localStorage.getItem(LAST_VIEW_KEY);
+  if (last === 'scroll' || last === 'album') ui.view = last;
+} catch {
+  /* 隐私模式不阻断 */
+}
+
+export function setView(view: 'album' | 'scroll'): void {
+  ui.view = view;
+  try {
+    hostWindow.localStorage.setItem(LAST_VIEW_KEY, view);
+  } catch {
+    /* ignore */
+  }
+}
+
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
 export function showToast(message: string, kind: 'info' | 'success' | 'warning' | 'error' = 'info'): void {
@@ -34,13 +53,20 @@ export function showToast(message: string, kind: 'info' | 'success' | 'warning' 
 export function openAlbum(opts?: { character?: string; view?: 'album' | 'scroll' }): void {
   ui.open = true;
   if (opts?.character) ui.pendingCharacter = opts.character;
-  ui.view = opts?.view ?? 'album';
+  // 魔法棒菜单是“记忆”入口：没指定 view 就回到上一次看的视图。
+  if (opts?.view) setView(opts.view);
+  else if (ui.view !== 'album' && ui.view !== 'scroll') setView('album');
 }
 
 export function openScroll(floor?: number): void {
   ui.open = true;
-  ui.view = 'scroll';
+  setView('scroll');
   ui.floorPrompt = floor ?? null;
+}
+
+/** 楼层按钮只弹确认框，不打开画卷全屏；全屏必须由用户自己进。 */
+export function promptFloor(floor: number): void {
+  ui.floorPrompt = floor;
 }
 
 export function closeAlbum(): void {

@@ -5,13 +5,14 @@ import {
   activeWork,
   cancelScrollGeneration,
   generateScrollChapter,
+  loadScrolls,
   scroll,
   scrollGen,
   setActiveWork,
 } from '@/state/scroll';
 import Icon from './Icon.vue';
 import SealIcon from './SealIcon.vue';
-import { ui } from './uiState';
+import { openScroll, ui } from './uiState';
 
 const props = defineProps<{ floor: number }>();
 
@@ -24,7 +25,8 @@ const availableWorks = computed(() => {
 });
 
 /** 没选作品时，自动接住本聊天最近一本；只有一本时用户就不用多点一次。 */
-onMounted(() => {
+onMounted(async () => {
+  if (!scroll.loaded) await loadScrolls();
   if (work.value && availableWorks.value.some((item) => item.id === work.value!.id)) return;
   const first = availableWorks.value[0];
   if (first) setActiveWork(first.id);
@@ -42,7 +44,7 @@ function close(): void {
 
 function openScrollPanel(): void {
   ui.floorPrompt = null;
-  ui.view = 'scroll';
+  openScroll();
 }
 
 async function start(): Promise<void> {
@@ -50,7 +52,6 @@ async function start(): Promise<void> {
   const chapter = await generateScrollChapter(work.value, [props.floor]);
   if (chapter) {
     ui.floorPrompt = null;
-    ui.view = 'scroll';
   }
 }
 
