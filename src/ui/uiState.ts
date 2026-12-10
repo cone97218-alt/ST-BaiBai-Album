@@ -28,7 +28,7 @@ export function showToast(message: string, kind: 'info' | 'success' | 'warning' 
   toastTimer = setTimeout(() => {
     ui.toast = '';
     toastTimer = null;
-  }, 2600);
+  }, 3600);
 }
 
 export function openAlbum(opts?: { character?: string; view?: 'album' | 'scroll' }): void {

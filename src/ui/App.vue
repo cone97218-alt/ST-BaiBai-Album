@@ -314,6 +314,8 @@ function close(): void {
 function onKey(e: KeyboardEvent): void {
   if (!ui.open) return;
   if (ui.view !== 'album') {
+    // 对话框/编辑器自己处理键盘，不能让 Esc 顺手把整个相册关掉。
+    if (hostDocument.querySelector('.bba-dialog-scrim, .bba-scroll-editor')) return;
     if (e.key === 'Escape') {
       if (ui.viewMenuOpen) ui.viewMenuOpen = false;
       else if (ui.floorPrompt !== null) ui.floorPrompt = null;
@@ -1295,15 +1297,17 @@ onBeforeUnmount(() => {
   bottom: 34px;
   transform: translateX(-50%);
   z-index: 100010;
-  max-width: min(86vw, 460px);
-  padding: 10px 16px;
+  max-width: min(92vw, 620px);
+  padding: 12px 20px;
   border-radius: 13px;
   background: var(--bba-toast-bg);
   border: 1px solid rgba(var(--bba-ink-rgb), 0.1);
   box-shadow: 0 18px 40px -14px rgba(0, 0, 0, 0.4);
   color: rgba(var(--bba-ink-rgb), 0.92);
-  font-size: 12px;
+  font-size: 12.5px;
+  line-height: 1.65;
   text-align: center;
+  overflow-wrap: anywhere;
   backdrop-filter: blur(16px);
 }
 .bba-toast.is-success {
@@ -1433,6 +1437,8 @@ onBeforeUnmount(() => {
   }
   .bba-toast {
     bottom: max(24px, env(safe-area-inset-bottom));
+    max-width: calc(100vw - 32px);
+    padding: 11px 16px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

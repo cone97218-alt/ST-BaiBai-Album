@@ -125,6 +125,13 @@ check(
   pixivMode ? '生成后画集有作品卡' : '生成后详情有话',
   Boolean(await waitFor(pixivMode ? '.bba-pixiv-chapter-card' : '.bba-chapter', 8000)),
 );
+check('详情页不再出现书柜工具', !document.querySelector('.bba-scroll-tools'));
+[...document.querySelectorAll<HTMLButtonElement>('.bba-chapter-actions button, .bba-pixiv-chapter-actions button')]
+  .find((button) => button.textContent?.includes('改名'))
+  ?.click();
+check('改名使用脚本弹窗', Boolean(await waitFor('.bba-dialog')));
+(document.querySelector<HTMLButtonElement>('.bba-dialog .is-quiet'))?.click();
+await wait(150);
 
 const stage = new URLSearchParams(location.search).get('stage');
 if (stage === 'shelf') {

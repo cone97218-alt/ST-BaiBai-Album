@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { imageSrc } from '@/core/cover';
-import { hostDocument, hostWindow } from '@/core/env';
+import { hostDocument } from '@/core/env';
 import { settings } from '@/core/settings';
 import { jumpToFloor } from '@/state/album';
 import {
@@ -20,6 +20,7 @@ import {
   type ScrollWork,
 } from '@/state/scroll';
 import { formatDate } from './format';
+import AppDialog from './AppDialog.vue';
 import Icon from './Icon.vue';
 import SealIcon from './SealIcon.vue';
 import ScrollEditor from './ScrollEditor.vue';
@@ -31,6 +32,34 @@ const selectedId = ref('');
 const editorOpen = ref(false);
 const editorWork = ref<ScrollWork | null>(null);
 const reader = ref<{ workId: string; chapterId: string; page: number } | null>(null);
+
+interface DialogRequest {
+  title: string;
+  text?: string;
+  input?: string | null;
+  inputLabel?: string;
+  confirmText?: string;
+  danger?: boolean;
+}
+const dialog = ref<DialogRequest | null>(null);
+let dialogResolve: ((value: string | null) => void) | null = null;
+
+function askDialog(request: DialogRequest): Promise<string | null> {
+  dialog.value = request;
+  return new Promise((resolve) => {
+    dialogResolve = resolve;
+  });
+}
+
+function finishDialog(value: string | null): void {
+  dialogResolve?.(value);
+  dialogResolve = null;
+  dialog.value = null;
+}
+
+async function askConfirm(request: Omit<DialogRequest, 'input'>): Promise<boolean> {
+  return (await askDialog({ ...request, input: null })) !== null;
+}
 
 const isPixiv = computed(() => settings.scrollSkin === 'pixiv');
 const selectedWork = computed(() => scroll.works.find((work) => work.id === selectedId.value) ?? null);
@@ -88,31 +117,48 @@ function openReader(work: ScrollWork, chapter: ScrollChapter, page = 0): void {
   reader.value = { workId: work.id, chapterId: chapter.id, page };
 }
 
-function continueWork(work: ScrollWork): void {
-  setActiveWork(work.id);
-  showToast(`《${work.title}》已设为当前画卷，回正文点楼层上的「画卷」`, 'success');
+function continueReading(work: ScrollWork): void {
+  const chapter = work.chapters[work.chapters.length - 1];
+  if (chapter) openReader(work, chapter, 0);
 }
 
-function removeWork(work: ScrollWork): void {
-  const ok = hostWindow.confirm(
-    `删除《${work.title}》？\n\n只删除画卷目录，图片仍然留在柏宝汇图库里（目录：柏宝绘_画卷_${work.title}）。`,
-  );
+function heroStyle(work: ScrollWork): Record<string, string> {
+  return work.cover ? { '--bba-cover': `url("${work.cover}")` } : {};
+}
+
+async function removeWork(work: ScrollWork): Promise<void> {
+  const ok = await askConfirm({
+    title: '删除这本画卷？',
+    text: `只删除画卷目录，图片仍然留在柏宝汇图库里（目录：柏宝绘_画卷_${work.title}）。`,
+    confirmText: '删除画卷',
+    danger: true,
+  });
   if (!ok) return;
   deleteWork(work.id);
   if (selectedId.value === work.id) back();
   showToast('画卷目录已删除，图片仍在柏宝汇', 'info');
 }
 
-function removeChapter(work: ScrollWork, chapter: ScrollChapter): void {
-  const ok = hostWindow.confirm(`删除${chapter.title}？\n\n只删除画卷里的这一话，图片仍留在柏宝汇。`);
+async function removeChapter(work: ScrollWork, chapter: ScrollChapter): Promise<void> {
+  const ok = await askConfirm({
+    title: `删除「${chapter.title}」？`,
+    text: '只删除画卷里的这一话，图片仍留在柏宝汇。',
+    confirmText: '删除这一话',
+    danger: true,
+  });
   if (!ok) return;
   deleteChapter(work.id, chapter.id);
 }
 
-function renameChapter(work: ScrollWork, chapter: ScrollChapter): void {
-  const title = hostWindow.prompt('这一话的标题', chapter.title);
-  if (!title?.trim()) return;
-  updateChapter(work.id, chapter.id, { title: title.trim() });
+async function renameChapter(work: ScrollWork, chapter: ScrollChapter): Promise<void> {
+  const title = await askDialog({
+    title: '改这一话的名字',
+    input: chapter.title,
+    inputLabel: '话标题',
+    confirmText: '保存',
+  });
+  if (!title) return;
+  updateChapter(work.id, chapter.id, { title });
 }
 
 function floorText(floors: number[]): string {
@@ -163,19 +209,16 @@ onBeforeUnmount(() => {
         </button>
         <span v-else class="bba-scroll-seal"><SealIcon :size="20" /></span>
         <div>
-          <h1>{{ mode === 'detail' && selectedWork ? selectedWork.title : isPixiv ? '画集' : '书柜' }}</h1>
-          <p v-if="mode === 'detail' && selectedWork">
-            {{ selectedWork.character }} · {{ selectedWork.chapters.length }} 话 · {{ pageCount(selectedWork) }} 页
-          </p>
+          <h1>{{ mode === 'detail' ? (isPixiv ? '画集' : '书架') : isPixiv ? '画集' : '书柜' }}</h1>
+          <p v-if="mode === 'detail'">返回作品列表</p>
           <p v-else-if="isPixiv">{{ pixivFeed.length }} 篇作品 · {{ scroll.works.length }} 本</p>
           <p v-else>{{ scrollSeries.length }} 个系列 · {{ scroll.works.length }} 本</p>
         </div>
       </div>
-      <div class="bba-scroll-tools">
+      <div v-if="mode === 'shelf'" class="bba-scroll-tools">
         <button class="bba-scroll-chip" type="button" :class="{ 'is-on': scroll.showAll }" @click="scroll.showAll = !scroll.showAll">
           {{ scroll.showAll ? '全部聊天' : '本聊天' }}
         </button>
-        <button v-if="mode === 'detail' && selectedWork" class="bba-scroll-chip" type="button" @click="editWork(selectedWork)">设置</button>
         <button class="bba-scroll-primary" type="button" @click="newWork">
           <SealIcon :size="13" /> 新建
         </button>
@@ -265,13 +308,16 @@ onBeforeUnmount(() => {
       </template>
 
       <template v-else-if="selectedWork">
-        <div class="bba-detail-hero">
+        <div class="bba-detail-hero" :style="heroStyle(selectedWork)">
           <div class="bba-detail-cover">
             <img v-if="selectedWork.cover" :src="selectedWork.cover" :alt="selectedWork.title" />
             <span v-else><SealIcon :size="28" /></span>
           </div>
           <div class="bba-detail-info">
-            <div class="bba-detail-kicker">{{ selectedWork.character }} · {{ formatDate(selectedWork.createdAt) }}</div>
+            <div class="bba-detail-kicker">
+              {{ selectedWork.character }} · {{ formatDate(selectedWork.createdAt) }}
+              <em v-if="selectedWork.id === scroll.activeId">当前作品</em>
+            </div>
             <h2>{{ selectedWork.title }}</h2>
             <div class="bba-detail-chips">
               <span>{{ selectedWork.recipe.presetName }}</span>
@@ -281,8 +327,8 @@ onBeforeUnmount(() => {
             </div>
             <p v-if="selectedWork.note" class="bba-detail-note">{{ selectedWork.note }}</p>
             <div class="bba-detail-actions">
-              <button class="bba-scroll-primary" type="button" @click="continueWork(selectedWork)">
-                <SealIcon :size="13" /> 设为当前
+              <button v-if="selectedWork.chapters.length" class="bba-scroll-primary" type="button" @click="continueReading(selectedWork)">
+                <Icon name="play" :size="12" /> 继续阅读
               </button>
               <button class="bba-scroll-chip" type="button" @click="editWork(selectedWork)">设置</button>
               <button class="bba-scroll-chip is-danger" type="button" @click="removeWork(selectedWork)">删除</button>
@@ -363,6 +409,13 @@ onBeforeUnmount(() => {
         </section>
       </template>
     </div>
+
+    <AppDialog
+      v-if="dialog"
+      v-bind="dialog"
+      @confirm="finishDialog"
+      @cancel="finishDialog(null)"
+    />
 
     <ScrollEditor
       v-if="editorOpen"
@@ -804,18 +857,39 @@ onBeforeUnmount(() => {
   color: #ff9a92;
 }
 .bba-detail-hero {
+  position: relative;
+  isolation: isolate;
   display: flex;
-  gap: 16px;
-  padding: 8px 2px 16px;
+  gap: 18px;
+  margin: 4px 0 16px;
+  padding: 18px;
+  overflow: hidden;
+  border-radius: 16px;
+  background: linear-gradient(135deg, rgba(var(--bba-ink-rgb), 0.065), rgba(var(--bba-ink-rgb), 0.02));
+  border: 1px solid rgba(var(--bba-ink-rgb), 0.06);
+}
+.bba-detail-hero::before {
+  content: '';
+  position: absolute;
+  inset: -24px;
+  z-index: -1;
+  background-image: linear-gradient(110deg, rgba(10, 10, 14, 0.9), rgba(10, 10, 14, 0.45)), var(--bba-cover, none);
+  background-size: cover;
+  background-position: center 30%;
+  filter: blur(24px) saturate(1.15);
+  opacity: 0.28;
+  transform: scale(1.08);
 }
 .bba-detail-cover {
-  width: 132px;
+  width: 148px;
   aspect-ratio: 3 / 4;
   flex: none;
   overflow: hidden;
-  border-radius: 12px;
+  border-radius: 13px;
   background: rgba(var(--bba-ink-rgb), 0.06);
-  box-shadow: var(--bba-shadow-card);
+  box-shadow: 0 18px 36px -16px rgba(0, 0, 0, 0.7);
+  outline: 1px solid rgba(var(--bba-ink-rgb), 0.08);
+  outline-offset: -1px;
 }
 .bba-detail-cover img {
   width: 100%;
@@ -836,15 +910,31 @@ onBeforeUnmount(() => {
   justify-content: center;
 }
 .bba-detail-kicker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
   font-size: 10px;
   color: var(--bba-dim);
   letter-spacing: 0.05em;
 }
+.bba-detail-kicker em {
+  padding: 1px 7px;
+  border-radius: 20px;
+  background: var(--bba-accent-soft);
+  border: 1px solid var(--bba-accent-line);
+  color: var(--bba-accent);
+  font-size: 9px;
+  font-style: normal;
+  letter-spacing: 0.04em;
+}
 .bba-detail-info h2 {
-  margin: 3px 0 8px;
+  margin: 6px 0 10px;
   font-family: var(--bba-serif);
-  font-size: 28px;
+  font-size: 32px;
   font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1.08;
 }
 .bba-detail-chips {
   display: flex;
@@ -893,8 +983,16 @@ onBeforeUnmount(() => {
   padding-bottom: 10px;
 }
 .bba-chapter {
-  padding: 10px 0 13px;
-  border-bottom: 1px solid rgba(var(--bba-ink-rgb), 0.055);
+  margin-bottom: 8px;
+  padding: 12px 13px 13px;
+  border-radius: 12px;
+  background: rgba(var(--bba-ink-rgb), 0.035);
+  border: 1px solid rgba(var(--bba-ink-rgb), 0.055);
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+.bba-chapter:hover {
+  background: rgba(var(--bba-ink-rgb), 0.055);
+  border-color: rgba(var(--bba-ink-rgb), 0.1);
 }
 .bba-chapter-head {
   display: flex;
@@ -951,7 +1049,7 @@ onBeforeUnmount(() => {
 }
 .bba-page-thumb {
   position: relative;
-  width: 58px;
+  width: 64px;
   aspect-ratio: 3 / 4;
   flex: none;
   overflow: hidden;
@@ -979,7 +1077,7 @@ onBeforeUnmount(() => {
 }
 .bba-page-more {
   flex: none;
-  width: 58px;
+  width: 64px;
   border: 1px dashed rgba(var(--bba-ink-rgb), 0.14);
   border-radius: 6px;
   background: none;
