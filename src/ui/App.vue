@@ -158,7 +158,7 @@ function startHero(): void {
 }
 
 function openHero(): void {
-  if (heroItem.value) ui.lightboxId = heroItem.value.id;
+  if (heroItem.value) openItem(heroItem.value.id);
 }
 
 const totalChars = computed(() => characters.value.length);
@@ -199,9 +199,24 @@ const sections = computed<Section[]>(() => {
 
 const lightboxIndex = computed(() => filteredItems.value.findIndex((x) => x.id === ui.lightboxId));
 
-function openAt(index: number): void {
-  const item = filteredItems.value[index];
-  if (item) ui.lightboxId = item.id;
+function openItem(id: string): void {
+  const at = filteredItems.value.findIndex((item) => item.id === id);
+  // 点开之前先把这一张和左右两张塞进浏览器缓存/解码队列，灯箱挂载时就不用从零开始。
+  if (at >= 0) {
+    for (const offset of [0, 1, -1, 2, -2]) {
+      const item = filteredItems.value[at + offset];
+      if (!item) continue;
+      try {
+        const img = new hostWindow.Image();
+        img.decoding = 'async';
+        img.src = item.src;
+        img.decode?.().catch(() => {});
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  ui.lightboxId = id;
 }
 function openCharacter(name: string): void {
   album.character = album.character === name ? '__all__' : name;
@@ -584,7 +599,7 @@ onBeforeUnmount(() => {
                   v-for="item in visibleItems"
                   :key="item.id"
                   :item="item"
-                  @open="ui.lightboxId = item.id"
+                  @open="openItem(item.id)"
                   @fav="onFav(item)"
                 />
               </div>
@@ -601,7 +616,7 @@ onBeforeUnmount(() => {
                       v-for="item in section.items"
                       :key="item.id"
                       :item="item"
-                      @open="ui.lightboxId = item.id"
+                      @open="openItem(item.id)"
                       @fav="onFav(item)"
                     />
                   </div>

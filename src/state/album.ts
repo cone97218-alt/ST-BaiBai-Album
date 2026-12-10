@@ -326,7 +326,7 @@ export async function removeItem(item: AlbumItem): Promise<boolean> {
     // 接口说删了不代表磁盘真删了（路径错一位时服务端会当 404 静默吞掉）。
     // 再用 HEAD 确认一次：还在就先别把相册里的条目拿掉，免得“相册删了、百宝绘还在”。
     try {
-      const stillThere = await fetch(`/${item.id}`, { method: 'HEAD', cache: 'no-store' });
+      const stillThere = await fetch(item.src, { method: 'HEAD', cache: 'no-store' });
       if (stillThere.ok) {
         album.error = '删除没有生效：文件仍在磁盘上，请确认柏宝绘版本和路径';
         return false;
