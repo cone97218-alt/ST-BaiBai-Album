@@ -52,5 +52,5 @@ export function allSkins(): AlbumSkin[] {
 }
 
 export function ensureSkin(id: string): string {
-  return allSkins().some((s) => s.id === id) ? id : 'warm';
+  return allSkins().some((s) => s.id === id) ? id : 'gallery';
 }

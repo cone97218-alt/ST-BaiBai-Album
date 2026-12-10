@@ -8,7 +8,7 @@ import {
   type ScrollWork,
 } from '@/state/scroll';
 import Icon from './Icon.vue';
-import ArtistSelect from './ArtistSelect.vue';
+import SelectMenu from './SelectMenu.vue';
 
 const props = defineProps<{
   work: ScrollWork;
@@ -34,6 +34,10 @@ const canRewrite = computed(() => props.chapter.floors.length > 0);
 const currentName = computed(
   () => artists.value.find((artist) => artist.id === artistId.value)?.name || '不使用画师串',
 );
+const artistOptions = computed(() => [
+  { value: '', label: '不使用画师串' },
+  ...artists.value.map((artist) => ({ value: artist.id, label: artist.name })),
+]);
 const pageCount = computed(() => chapterPageCount(props.chapter));
 
 onMounted(() => {
@@ -110,7 +114,11 @@ function confirm(): void {
 
       <label class="bba-redraw-field">
         <span>这次用哪个画师串</span>
-        <ArtistSelect v-model="artistId" :artists="artists" :disabled="loading" />
+        <SelectMenu
+          v-model="artistId"
+          :options="artistOptions"
+          :disabled="loading"
+        />
       </label>
 
       <label v-if="mode === 'artist'" class="bba-redraw-field">

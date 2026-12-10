@@ -155,11 +155,11 @@ check('重画弹窗打开', Boolean(await waitFor('.bba-redraw')));
 check('重画区分两种方式', document.querySelectorAll('.bba-redraw-mode').length === 2);
 check(
   '画师选择器不是浏览器原生下拉',
-  Boolean(document.querySelector('.bba-artist-trigger')) && !document.querySelector('.bba-redraw select'),
+  Boolean(document.querySelector('.bba-redraw .bba-select-trigger')) && !document.querySelector('.bba-redraw select'),
 );
-(document.querySelector<HTMLButtonElement>('.bba-artist-trigger'))?.click();
-check('画师选择器使用脚本弹层', Boolean(await waitFor('.bba-artist-pop')));
-(document.querySelector<HTMLButtonElement>('.bba-artist-trigger'))?.click();
+(document.querySelector<HTMLButtonElement>('.bba-redraw .bba-select-trigger'))?.click();
+check('画师选择器使用脚本弹层', Boolean(await waitFor('.bba-redraw .bba-select-pop')));
+(document.querySelector<HTMLButtonElement>('.bba-redraw .bba-select-trigger'))?.click();
 (await waitFor<HTMLButtonElement>('.bba-redraw-actions .bba-redraw-btn:not(.is-quiet)'))?.click();
 await wait(80);
 check('开始重画后弹窗自动关闭', !document.querySelector('.bba-redraw'));
