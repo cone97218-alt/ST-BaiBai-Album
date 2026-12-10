@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onMounted } from 'vue';
+import { currentChatId } from '@/core/env';
 import {
   activeWork,
   cancelScrollGeneration,
   generateScrollChapter,
   scroll,
   scrollGen,
+  setActiveWork,
 } from '@/state/scroll';
 import Icon from './Icon.vue';
 import SealIcon from './SealIcon.vue';
@@ -14,6 +16,21 @@ import { ui } from './uiState';
 const props = defineProps<{ floor: number }>();
 
 const work = computed(() => activeWork.value);
+const availableWorks = computed(() => {
+  const chatId = currentChatId();
+  return scroll.works
+    .filter((item) => !chatId || item.chatId === chatId || item.chatId === 'local')
+    .sort((left, right) => right.updatedAt - left.updatedAt);
+});
+
+/** 没选作品时，自动接住本聊天最近一本；只有一本时用户就不用多点一次。 */
+onMounted(() => {
+  if (work.value && availableWorks.value.some((item) => item.id === work.value!.id)) return;
+  const first = availableWorks.value[0];
+  if (first) setActiveWork(first.id);
+  else setActiveWork('');
+});
+
 const progress = computed(() => {
   if (!scrollGen.pages) return 0;
   return Math.min(100, (scrollGen.page / scrollGen.pages) * 100);
@@ -58,8 +75,8 @@ function cancel(): void {
       </header>
 
       <div v-if="!work" class="bba-floor-empty">
-        <p>还没有选中的画卷。</p>
-        <button class="bba-floor-primary" type="button" @click="openScrollPanel">先去画卷里新建或选一本</button>
+        <p>这个聊天档还没有画卷。先建一本，再回来点这一楼。</p>
+        <button class="bba-floor-primary" type="button" @click="openScrollPanel">去新建一本画卷</button>
       </div>
 
       <template v-else>

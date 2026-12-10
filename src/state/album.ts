@@ -135,6 +135,11 @@ function seedFromCurrentChat(): Map<string, ChatSeed> {
   return map;
 }
 
+/** 当前聊天 extra 里出现过的图片路径集合（用于封面候选：只要本聊天档的图）。 */
+export function currentChatImageIds(): Set<string> {
+  return new Set(seedFromCurrentChat().keys());
+}
+
 function applySeed(item: AlbumItem, seed: ChatSeed | undefined): void {
   if (!seed) return;
   if (seed.prompt) item.prompt = seed.prompt;

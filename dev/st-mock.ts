@@ -104,6 +104,12 @@ check('楼层画卷按钮注入', Boolean(document.querySelector('.bba-scroll-ac
 // 新建 → 保存 → 楼层按钮 → 生成 → 阅读
 (await waitFor<HTMLButtonElement>('.bba-scroll-primary.is-large'))?.click();
 check('新建画卷编辑器打开', Boolean(await waitFor('.bba-editor-panel')));
+(document.querySelector<HTMLButtonElement>('.bba-cover-pick'))?.click();
+await waitFor('.bba-cover-sheet');
+const coverButtons = document.querySelectorAll('.bba-cover-grid button');
+check('封面只列本角色本聊天', coverButtons.length === 6, `${coverButtons.length} 张`);
+(document.querySelector<HTMLButtonElement>('.bba-cover-sheet .bba-editor-x'))?.click();
+await wait(200);
 const titleInput = document.querySelector<HTMLInputElement>('.bba-editor-panel input[type="text"]');
 if (titleInput) {
   titleInput.value = '测试画卷';

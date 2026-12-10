@@ -10,7 +10,7 @@ import {
   type RecipeArtist,
   type RecipePreset,
 } from '@/core/recipe';
-import { album, refreshAlbum } from '@/state/album';
+import { album, currentChatImageIds, refreshAlbum } from '@/state/album';
 import {
   createWork,
   updateWork,
@@ -50,6 +50,14 @@ const selectedPreset = computed(() => presets.value.find((preset) => preset.id =
 const isComic = computed(() => selectedPreset.value?.mode === 'comic');
 const isNai = computed(() => selectedPreset.value?.backend === 'nai');
 const filteredArtists = computed(() => (isNai.value ? artists.value : []));
+/** 封面候选：只给「当前角色 + 当前聊天档」里真正出现过的图。 */
+const coverCandidates = computed(() => {
+  const ids = currentChatImageIds();
+  const character = currentCharacterName();
+  return album.items.filter(
+    (item) => ids.has(item.id) && (!character || item.character === character),
+  );
+});
 
 const sizeOptions: Array<{ value: ScrollSize; label: string }> = [
   { value: 'auto', label: '自动（按画面）' },
@@ -304,9 +312,14 @@ function save(): void {
           <h3>从相册选封面</h3>
           <button class="bba-editor-x" type="button" @click="pickingCover = false"><Icon name="close" :size="16" /></button>
         </header>
-        <div v-if="!album.items.length" class="bba-cover-empty-note">相册里还没有图，先上传一张吧。</div>
+        <p class="bba-cover-filter-note">
+          只显示「{{ currentCharacterName() || '当前角色' }}」在当前聊天档里的图 · {{ coverCandidates.length }} 张
+        </p>
+        <div v-if="!coverCandidates.length" class="bba-cover-empty-note">
+          当前聊天里还没有这个角色的图。可以换成本地上传，或先在正文里让柏宝绘出图。
+        </div>
         <div v-else class="bba-cover-grid">
-          <button v-for="item in album.items.slice(0, 80)" :key="item.id" type="button" @click="pickCover(item.src)">
+          <button v-for="item in coverCandidates.slice(0, 60)" :key="item.id" type="button" @click="pickCover(item.src)">
             <img :src="item.src" alt="" loading="lazy" />
           </button>
         </div>
@@ -549,15 +562,27 @@ function save(): void {
   margin: 0;
   font-size: 14px;
 }
+.bba-cover-filter-note {
+  margin: 0;
+  padding: 4px 16px 6px;
+  color: var(--bba-dim);
+  font-size: 10px;
+  line-height: 1.5;
+}
 .bba-cover-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  grid-auto-rows: 1fr;
+  align-content: start;
   gap: 6px;
-  padding: 8px 16px 18px;
+  padding: 4px 16px 18px;
   overflow: auto;
+  min-height: 0;
 }
 .bba-cover-grid button {
+  position: relative;
   aspect-ratio: 3 / 4;
+  min-height: 0;
   padding: 0;
   overflow: hidden;
   border: 0;
@@ -566,6 +591,8 @@ function save(): void {
   cursor: pointer;
 }
 .bba-cover-grid img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
