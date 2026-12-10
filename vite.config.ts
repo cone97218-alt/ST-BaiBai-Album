@@ -27,6 +27,18 @@ export default defineConfig({
             res.end('bundle not built');
           }
         });
+        server.middlewares.use(async (req, res, next) => {
+          if (!req.url?.startsWith('/raw-loader.js')) return next();
+          try {
+            const code = await readFile(path.join(root, 'loader/loader.js'), 'utf8');
+            res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-store');
+            res.end(code);
+          } catch {
+            res.statusCode = 404;
+            res.end('loader missing');
+          }
+        });
         server.middlewares.use((req, _res, next) => {
           const url = req.url || '';
           if (url.startsWith('/user/images/')) {
