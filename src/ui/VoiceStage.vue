@@ -55,8 +55,9 @@ function drawBase(): void {
   ctx.globalCompositeOperation = 'source-over';
   ctx.clearRect(0, 0, w, h);
 
-  // 等比铺满
-  const scale = Math.max(w / img.naturalWidth, h / img.naturalHeight);
+  // 等比铺满，并多画 14% 的余量：大半径模糊不会在边缘露出透明/黑边。
+  const overscan = 1.14;
+  const scale = Math.max(w / img.naturalWidth, h / img.naturalHeight) * overscan;
   const dw = img.naturalWidth * scale;
   const dh = img.naturalHeight * scale;
   const dx = (w - dw) / 2;
@@ -64,14 +65,25 @@ function drawBase(): void {
 
   const supportsCanvasFilter = 'filter' in (ctx as unknown as Record<string, unknown>);
   if (supportsCanvasFilter) {
-    (ctx as unknown as { filter: string }).filter = 'blur(16px) brightness(0.68) saturate(0.92)';
+    // 更接近真实毛玻璃：强模糊 + 稍微提饱和 + 压暗，再叠一层很轻的冷色/高光。
+    (ctx as unknown as { filter: string }).filter =
+      'blur(28px) saturate(1.22) brightness(0.62) contrast(1.06)';
     ctx.drawImage(img, dx, dy, dw, dh);
     (ctx as unknown as { filter: string }).filter = 'none';
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-atop';
+    const tint = ctx.createLinearGradient(0, 0, w, h);
+    tint.addColorStop(0, 'rgba(226, 236, 255, 0.055)');
+    tint.addColorStop(0.45, 'rgba(255, 255, 255, 0.018)');
+    tint.addColorStop(1, 'rgba(32, 26, 48, 0.11)');
+    ctx.fillStyle = tint;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
     el.style.filter = 'none';
   } else {
     // 少数浏览器没有 CanvasRenderingContext2D.filter：退回 CSS 滤镜。
     ctx.drawImage(img, dx, dy, dw, dh);
-    el.style.filter = 'blur(16px) brightness(0.68) saturate(0.92)';
+    el.style.filter = 'blur(28px) saturate(1.22) brightness(0.62) contrast(1.06)';
   }
 
   // 重放已擦轨迹
@@ -93,7 +105,9 @@ function eraseAt(x: number, y: number, radius: number, record = true): void {
   ctx.globalCompositeOperation = 'destination-out';
   const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius);
   gradient.addColorStop(0, 'rgba(0,0,0,1)');
-  gradient.addColorStop(0.65, 'rgba(0,0,0,0.92)');
+  gradient.addColorStop(0.52, 'rgba(0,0,0,0.98)');
+  gradient.addColorStop(0.76, 'rgba(0,0,0,0.72)');
+  gradient.addColorStop(0.92, 'rgba(0,0,0,0.22)');
   gradient.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = gradient;
   ctx.beginPath();
@@ -228,6 +242,7 @@ defineExpose({ reset });
       @pointercancel="onPointerUp"
       @pointerleave="onPointerUp"
     />
+    <div v-if="src && !failed" class="bba-voice-stage-glass" aria-hidden="true" />
     <div v-if="!src" class="bba-voice-stage-empty">
       <span>还没有背景图</span>
       <small>生成背景后，可以在这里擦开毛玻璃</small>
@@ -244,6 +259,62 @@ defineExpose({ reset });
   background: radial-gradient(120% 90% at 50% 10%, #2a2433 0%, #0f0d14 70%);
   touch-action: none;
   user-select: none;
+  isolation: isolate;
+}
+.bba-voice-stage::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  box-shadow:
+    inset 0 0 90px rgba(0, 0, 0, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+/* 毛玻璃的质感层：细颗粒 + 斜向高光 + 非常慢的扫光；不参与擦拭，只做表面质感。 */
+.bba-voice-stage-glass {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background-image:
+    radial-gradient(120% 90% at 16% 0%, rgba(255, 255, 255, 0.08), transparent 48%),
+    linear-gradient(135deg, rgba(255, 255, 255, 0.04), transparent 34%, rgba(255, 255, 255, 0.015) 62%, transparent),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.86' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='.62'/%3E%3C/svg%3E");
+  background-size: auto, auto, 180px 180px;
+  mix-blend-mode: soft-light;
+  opacity: 0.42;
+}
+.bba-voice-stage-glass::after {
+  content: '';
+  position: absolute;
+  inset: -30% -45%;
+  background: linear-gradient(
+    112deg,
+    transparent 36%,
+    rgba(255, 255, 255, 0.1) 47%,
+    rgba(255, 255, 255, 0.035) 53%,
+    transparent 64%
+  );
+  mix-blend-mode: screen;
+  opacity: 0.55;
+  transform: translateX(-32%);
+  animation: bba-glass-sheen 11s ease-in-out infinite;
+}
+@keyframes bba-glass-sheen {
+  0%,
+  100% {
+    transform: translateX(-32%);
+  }
+  50% {
+    transform: translateX(32%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bba-voice-stage-glass::after {
+    animation: none;
+    opacity: 0.25;
+  }
 }
 .bba-voice-stage-img {
   position: absolute;
