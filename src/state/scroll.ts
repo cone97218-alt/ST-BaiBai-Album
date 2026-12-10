@@ -2,7 +2,12 @@ import { computed, reactive } from 'vue';
 import { imageSrc } from '../core/cover';
 import { kvGetStrict, kvSet } from '../core/db';
 import { currentCharacterName, currentChatId } from '../core/env';
-import { generateFromRecipe, recipeReady, type RecipeProgress } from '../core/recipe';
+import {
+  generateFromRecipe,
+  recipeReady,
+  regeneratePage,
+  type RecipeProgress,
+} from '../core/recipe';
 import { showToast } from '../ui/uiState';
 
 /**
@@ -29,13 +34,36 @@ export interface ScrollPage {
   path: string;
 }
 
+export type ScrollVariantKind = 'artist' | 'rewrite';
+
+/**
+ * 同一话的另一个版本：
+ * - artist：提示词/分镜原样复用，只换画师串；
+ * - rewrite：丢弃旧提示词，重新读来源楼层让 AI 重写。
+ * 版本不覆盖原图，只在话内切换。
+ */
+export interface ScrollVariant {
+  id: string;
+  kind: ScrollVariantKind;
+  label: string;
+  artistId: string;
+  artistName: string;
+  pages: ScrollPage[];
+  createdAt: number;
+  recipe: ScrollRecipe;
+}
+
 export interface ScrollChapter {
   id: string;
   title: string;
   /** 用户手动改过名：保留原名，不再按楼层顺序自动编号。 */
   titleCustom?: boolean;
   floors: number[];
+  /** 原版页；其它版本在 variants 里，互不覆盖。 */
   pages: ScrollPage[];
+  variants?: ScrollVariant[];
+  /** 空 = 原版，否则是 variants 里的版本 id。 */
+  activeVariantId?: string;
   createdAt: number;
   recipe: ScrollRecipe;
 }
@@ -113,7 +141,12 @@ export async function loadScrolls(): Promise<void> {
         typeof work.title === 'string' &&
         Array.isArray(work.chapters),
     );
-    for (const work of scroll.works) sortChapters(work);
+    let migrated = false;
+    for (const work of scroll.works) {
+      if (migrateLegacyRedraws(work)) migrated = true;
+      sortChapters(work);
+    }
+    if (migrated) persist();
 
     const active = await kvGetStrict<string>(ACTIVE_KEY);
     if (active.ok && typeof active.value === 'string' && scroll.works.some((work) => work.id === active.value)) {
@@ -184,6 +217,87 @@ export function sortChapters(work: ScrollWork): void {
   );
 }
 
+function sameFloors(left: number[], right: number[]): boolean {
+  const norm = (floors: number[]) => [...floors].sort((a, b) => a - b).join(',');
+  return norm(left) === norm(right);
+}
+
+/** 0.6.2 以前“重画”会单独长出一话；读旧目录时并回原话的版本下拉框。 */
+function migrateLegacyRedraws(work: ScrollWork): boolean {
+  const legacy = work.chapters.filter((chapter) => /·\s*重画\s*$/.test(chapter.title));
+  if (!legacy.length) return false;
+  const removed = new Set<ScrollChapter>();
+  for (const old of legacy) {
+    if (!old.pages?.length) continue;
+    const base = work.chapters
+      .filter((chapter) => !legacy.includes(chapter) && sameFloors(chapter.floors, old.floors))
+      .sort((left, right) => left.createdAt - right.createdAt)[0];
+    if (!base) continue;
+    base.variants ??= [];
+    const exists = base.variants.some(
+      (variant) =>
+        variant.pages.length === old.pages.length &&
+        variant.pages[0]?.path === old.pages[0]?.path,
+    );
+    if (!exists) {
+      const artistId = old.recipe?.artistId || '';
+      const artistName = old.recipe?.artistName || '画师串';
+      base.variants.push({
+        id: old.id,
+        kind: 'artist',
+        label: uniqueVariantLabel(base, `换画师 · ${artistName}`),
+        artistId,
+        artistName,
+        pages: old.pages,
+        createdAt: old.createdAt,
+        recipe: old.recipe ? { ...old.recipe } : { ...base.recipe, artistId, artistName },
+      });
+    }
+    removed.add(old);
+  }
+  if (!removed.size) return false;
+  work.chapters = work.chapters.filter((chapter) => !removed.has(chapter));
+  return true;
+}
+
+function uniqueVariantLabel(chapter: ScrollChapter, base: string): string {
+  const used = new Set((chapter.variants ?? []).map((variant) => variant.label));
+  if (!used.has(base)) return base;
+  let index = 2;
+  while (used.has(`${base}（${index}）`)) index += 1;
+  return `${base}（${index}）`;
+}
+
+export function chapterActiveVariant(chapter: ScrollChapter): ScrollVariant | null {
+  if (!chapter.activeVariantId) return null;
+  return chapter.variants?.find((variant) => variant.id === chapter.activeVariantId) ?? null;
+}
+
+/** UI 与阅读器统一从这里取页：切版本时只改 activeVariantId，不动原图。 */
+export function chapterPages(chapter: ScrollChapter): ScrollPage[] {
+  return chapterActiveVariant(chapter)?.pages ?? chapter.pages;
+}
+
+export function chapterPageCount(chapter: ScrollChapter): number {
+  return chapterPages(chapter).length;
+}
+
+export function chapterHasVariants(chapter: ScrollChapter): boolean {
+  return Boolean(chapter.variants?.length);
+}
+
+export function chapterActiveArtistName(chapter: ScrollChapter): string {
+  return chapterActiveVariant(chapter)?.artistName || chapter.recipe.artistName;
+}
+
+export function chapterActiveCreatedAt(chapter: ScrollChapter): number {
+  return chapterActiveVariant(chapter)?.createdAt || chapter.createdAt;
+}
+
+export function chapterVersionLabel(chapter: ScrollChapter): string {
+  return chapterActiveVariant(chapter)?.label || '原版';
+}
+
 /** 自动编号按“排序后的位置”现算；用户改过名或旧自定义名则原样显示。 */
 /** 这一楼插进去之后会是第几话（按楼层排序后的位置）。 */
 export function chapterInsertionNumber(work: ScrollWork, floors: number[]): number {
@@ -199,11 +313,18 @@ export function chapterDisplayTitle(work: ScrollWork, chapter: ScrollChapter): s
 }
 
 export function pageCount(work: ScrollWork): number {
-  return work.chapters.reduce((sum, chapter) => sum + chapter.pages.length, 0);
+  return work.chapters.reduce((sum, chapter) => sum + chapterPageCount(chapter), 0);
 }
 
-export function chapterPageCount(chapter: ScrollChapter): number {
-  return chapter.pages.length;
+export function setChapterVariant(workId: string, chapterId: string, variantId: string): boolean {
+  const work = scroll.works.find((item) => item.id === workId);
+  const chapter = work?.chapters.find((item) => item.id === chapterId);
+  if (!work || !chapter) return false;
+  if (variantId && !chapter.variants?.some((variant) => variant.id === variantId)) return false;
+  chapter.activeVariantId = variantId || undefined;
+  work.updatedAt = Date.now();
+  persist();
+  return true;
 }
 
 export interface CreateWorkInput {
@@ -278,28 +399,32 @@ export function updateChapter(
   persist();
 }
 
-/** 用侧写重画一话：保留原话，新增一条“重画”记录（同一楼层，排在原话之后）。 */
-export function addRedrawnChapter(
+/** 给同一话追加一个版本：原版 pages 永远不动，只在话内切换。 */
+export function addChapterVariant(
   work: ScrollWork,
-  source: ScrollChapter,
+  chapter: ScrollChapter,
+  kind: ScrollVariantKind,
   pages: ScrollPage[],
   artistId: string,
   artistName: string,
-): ScrollChapter {
-  const chapter: ScrollChapter = {
-    id: uid('chapter'),
-    title: `${chapterDisplayTitle(work, source)} · 重画`,
-    titleCustom: true,
-    floors: [...source.floors],
+): ScrollVariant {
+  const base = kind === 'rewrite' ? `重写提示词 · ${artistName}` : `换画师 · ${artistName}`;
+  const variant: ScrollVariant = {
+    id: uid('variant'),
+    kind,
+    label: uniqueVariantLabel(chapter, base),
+    artistId,
+    artistName,
     pages,
     createdAt: Date.now(),
     recipe: { ...work.recipe, artistId, artistName },
   };
-  work.chapters.push(chapter);
-  sortChapters(work);
+  chapter.variants ??= [];
+  chapter.variants.push(variant);
+  chapter.activeVariantId = variant.id;
   work.updatedAt = Date.now();
   persist();
-  return chapter;
+  return variant;
 }
 
 export function deleteChapter(workId: string, chapterId: string): void {
@@ -345,6 +470,157 @@ function progressText(progress: RecipeProgress): string {
 
 export function cancelScrollGeneration(): void {
   controller?.abort();
+}
+
+function generationBlocked(work: ScrollWork): boolean {
+  if (scrollGen.running) {
+    showToast('已有一话正在画，等它完成再点', 'warning');
+    return true;
+  }
+  if (!recipeReady()) {
+    showToast('请先把柏宝绘更新到带画卷接口的版本', 'warning');
+    return true;
+  }
+  const chatId = currentChatId();
+  if (work.chatId && work.chatId !== 'local' && chatId && work.chatId !== chatId) {
+    showToast('这本画卷属于另一个聊天档，先切回那个聊天再画', 'warning');
+    return true;
+  }
+  return false;
+}
+
+/** 方式一：保留提示词和分镜，只换画师串，逐页重画成同一话的新版本。 */
+export async function generateArtistVariant(
+  work: ScrollWork,
+  chapter: ScrollChapter,
+  artistId: string,
+  artistName: string,
+  seed?: number,
+): Promise<ScrollVariant | null> {
+  if (generationBlocked(work)) return null;
+  const source = chapterPages(chapter);
+  if (!source.length) {
+    showToast('这一话没有可重画的页', 'warning');
+    return null;
+  }
+
+  controller = new AbortController();
+  scrollGen.running = true;
+  scrollGen.phase = '正在准备重画…';
+  scrollGen.page = 0;
+  scrollGen.pages = source.length;
+  scrollGen.error = '';
+  scrollGen.workId = work.id;
+
+  try {
+    const pages: ScrollPage[] = [];
+    for (let index = 0; index < source.length; index += 1) {
+      scrollGen.phase = `正在换画师重画 ${index + 1}/${source.length} 页…`;
+      scrollGen.page = index + 1;
+      const result = await regeneratePage(
+        {
+          path: source[index].path,
+          artistId,
+          seed: seed ? seed + index : undefined,
+        },
+        { signal: controller.signal },
+      );
+      if (result.path) pages.push({ path: result.path });
+    }
+    if (!pages.length) throw new Error('重画没有产出可用的图片');
+    const variant = addChapterVariant(work, chapter, 'artist', pages, artistId, artistName);
+    showToast(
+      `已加入「${variant.label}」，在话标题旁的下拉框切换`,
+      'success',
+      6000,
+    );
+    return variant;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    scrollGen.error = message;
+    showToast(message, 'error');
+    return null;
+  } finally {
+    scrollGen.running = false;
+    scrollGen.phase = '';
+    scrollGen.page = 0;
+    scrollGen.pages = 0;
+    controller = null;
+  }
+}
+
+/** 方式二：丢掉旧提示词，重新读来源楼层让 AI 重写，再出图成同一话的新版本。 */
+export async function generateChapterRewrite(
+  work: ScrollWork,
+  chapter: ScrollChapter,
+  artistId: string,
+  artistName: string,
+): Promise<ScrollVariant | null> {
+  if (generationBlocked(work)) return null;
+  if (!chapter.floors.length) {
+    showToast('这一话没有记录来源楼层，没法重写提示词；可以先换画师', 'warning');
+    return null;
+  }
+  if (!work.recipe.presetId) {
+    showToast('这本画卷还没选预设', 'warning');
+    return null;
+  }
+
+  controller = new AbortController();
+  scrollGen.running = true;
+  scrollGen.phase = '正在准备重写…';
+  scrollGen.page = 0;
+  scrollGen.pages = 0;
+  scrollGen.error = '';
+  scrollGen.workId = work.id;
+
+  try {
+    const result = await generateFromRecipe(
+      {
+        floors: [...chapter.floors],
+        presetId: work.recipe.presetId,
+        artistId,
+        size: work.recipe.size === 'auto' ? undefined : work.recipe.size,
+        minPages: work.recipe.minPages,
+        maxPages: work.recipe.maxPages,
+        contextMessages: work.recipe.contextMessages || undefined,
+        group: `画卷_${safeFolder(work.title)}`,
+        note: work.note || undefined,
+        save: true,
+      },
+      {
+        signal: controller.signal,
+        onProgress: (progress) => {
+          scrollGen.phase = progressText(progress);
+          scrollGen.page = progress.page ?? 0;
+          scrollGen.pages = progress.pages ?? 0;
+        },
+      },
+    );
+
+    const pages: ScrollPage[] = result.pages
+      .filter((page) => Boolean(page.path))
+      .map((page) => ({ path: page.path! }));
+    if (!pages.length) throw new Error('重写后没有产出可用的图片');
+    const variant = addChapterVariant(work, chapter, 'rewrite', pages, artistId, artistName);
+    showToast(
+      `已重写并加入「${variant.label}」，在话标题旁的下拉框切换`,
+      'success',
+      6000,
+    );
+    return variant;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    scrollGen.error = message;
+    showToast(message, 'error');
+    return null;
+  } finally {
+    scrollGen.running = false;
+    scrollGen.phase = '';
+    scrollGen.page = 0;
+    scrollGen.pages = 0;
+    controller = null;
+  }
 }
 
 export async function generateScrollChapter(

@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { album } from '@/state/album';
-import { loadScrolls, scroll } from '@/state/scroll';
+import { chapterPageCount, loadScrolls, scroll } from '@/state/scroll';
 import SealIcon from './SealIcon.vue';
 import Icon from './Icon.vue';
 import { setView, ui } from './uiState';
 
 const scrollPages = computed(() =>
   scroll.works.reduce(
-    (sum, work) => sum + work.chapters.reduce((n, chapter) => n + chapter.pages.length, 0),
+    (sum, work) => sum + work.chapters.reduce((n, chapter) => n + chapterPageCount(chapter), 0),
     0,
   ),
 );

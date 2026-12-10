@@ -27,11 +27,12 @@ SillyTavern 酒馆助手（TavernHelper / JS-Slash-Runner）全局脚本，支�
 - **入口**：每个 AI 剧情楼的 `⋯` 按钮区多一个「画卷」印章按钮；点开后确认作品、配方、页数，再开始。
 - **配方**：作品绑定一套「预设 + 画师串」，可单独设画幅、每话页数、携带最近 AI 楼数。
 - **本作临时设定**：例如固定服装；只进本次提示词，不写角色库、不写正文。
+- **重画 / 版本**：同一话可以保存多个版本，话标题旁用下拉框切换。「换画师串」保留原提示词和分镜，只换画风；「重写提示词」清空旧 tag，重新读来源楼层让 AI 重写。两种都不覆盖原版。
 - **存储**：图片仍然落在 `user/images/柏宝绘_画卷_<作品名>/`，侧写由柏宝绘照常写；相册只记路径、话序和配方，不复制图片、不复制提示词。
 - **阅读器**：全屏沉浸式，预加载前后页，支持滑动/键盘/左右点击、左右阅读方向、按需读取侧写提示词。
 - **自定义 CSS**：设置 → 画卷 → 自定义 CSS，只作用于画卷。
 
-> 画卷需要柏宝绘 **v0.4.0+**（`listPromptPresets` / `listArtists` / `generateFromRecipe`）。
+> 画卷需要柏宝绘 **v0.4.0+**（`listPromptPresets` / `listArtists` / `generateFromRecipe`）；「重画 / 版本」需要 **v0.4.1+**（`regeneratePage`）。
 
 ## 三种版式 + 昼夜配色
 
@@ -54,7 +55,7 @@ SillyTavern 酒馆助手（TavernHelper / JS-Slash-Runner）全局脚本，支�
 
 ## 安装（一次性）
 
-0. **先把柏宝绘更新到 `v0.4.0+`**：相册通过它的公开接口列图、读侧写、删图；画卷还需要 `generateFromRecipe`。旧版仍能看相册，但画卷会提示先更新。
+0. **先把柏宝绘更新到 `v0.4.1+`**：相册通过它的公开接口列图、读侧写、删图；画卷需要 `generateFromRecipe`，重画版本还需要 `regeneratePage`。旧版仍能看相册，但画卷会提示先更新。
 1. 打开 SillyTavern → **酒馆助手（JS-Slash-Runner）** → **脚本** → **全局脚本**。
 2. 点「导入脚本」，选择 [`loader/album-loader.json`](loader/album-loader.json)。
 3. 启用即可。首次会从 GitHub 拉取 `dist/st-baibai-album.js`，之后每次启动自动检查更新。

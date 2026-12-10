@@ -2,21 +2,29 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { imageSrc } from '@/core/cover';
 import { hostDocument } from '@/core/env';
-import { listRecipeArtists, regeneratePage } from '@/core/recipe';
+import { listRecipeArtists } from '@/core/recipe';
 import { settings } from '@/core/settings';
 import { jumpToFloor } from '@/state/album';
 import {
-  addRedrawnChapter,
   cancelScrollGeneration,
+  chapterActiveArtistName,
+  chapterActiveCreatedAt,
   chapterDisplayTitle,
+  chapterHasVariants,
+  chapterPageCount,
+  chapterPages,
+  chapterVersionLabel,
   deleteChapter,
   deleteWork,
+  generateArtistVariant,
+  generateChapterRewrite,
   loadScrolls,
   pageCount,
   scroll,
   scrollGen,
   scrollSeries,
   setActiveWork,
+  setChapterVariant,
   visibleWorks,
   updateChapter,
   type ScrollChapter,
@@ -90,6 +98,14 @@ const readerWork = computed(() => scroll.works.find((work) => work.id === reader
 const readerChapter = computed<ScrollChapter | null>(
   () => readerWork.value?.chapters.find((chapter) => chapter.id === reader.value?.chapterId) ?? null,
 );
+const readerPages = computed(() => (readerChapter.value ? chapterPages(readerChapter.value) : []));
+const readerChapterTitle = computed(() => {
+  if (!readerWork.value || !readerChapter.value) return '';
+  const title = chapterDisplayTitle(readerWork.value, readerChapter.value);
+  return chapterHasVariants(readerChapter.value)
+    ? `${title} · ${chapterVersionLabel(readerChapter.value)}`
+    : title;
+});
 
 function openWork(work: ScrollWork): void {
   selectedId.value = work.id;
@@ -132,40 +148,37 @@ function openRedraw(work: ScrollWork, chapter: ScrollChapter): void {
   redraw.value = { work, chapter };
 }
 
-async function doRedraw(payload: { artistId: string; seed?: number }): Promise<void> {
+async function doRedraw(payload: {
+  mode: 'artist' | 'rewrite';
+  artistId: string;
+  seed?: number;
+}): Promise<void> {
   const target = redraw.value;
   if (!target || redrawBusy.value) return;
   redrawBusy.value = true;
   try {
-    const pages = [] as { path: string }[];
-    for (let index = 0; index < target.chapter.pages.length; index += 1) {
-      const page = target.chapter.pages[index];
-      showToast(`正在重画 ${index + 1}/${target.chapter.pages.length}…`, 'info');
-      const result = await regeneratePage({
-        path: page.path,
-        artistId: payload.artistId,
-        seed: payload.seed ? payload.seed + index : undefined,
-      });
-      if (result.path) pages.push({ path: result.path });
-    }
-    if (!pages.length) throw new Error('重画没有产出可用的图片');
     const artistName = payload.artistId
       ? listRecipeArtists().find((artist) => artist.id === payload.artistId)?.name || '画师串'
       : '不使用画师串';
-    const chapter = addRedrawnChapter(
-      target.work,
-      target.chapter,
-      pages,
-      payload.artistId,
-      artistName,
-    );
-    redraw.value = null;
-    showToast(`已新增「${chapterDisplayTitle(target.work, chapter)}」`, 'success');
-  } catch (error) {
-    showToast(error instanceof Error ? error.message : String(error), 'error');
+    const variant =
+      payload.mode === 'rewrite'
+        ? await generateChapterRewrite(target.work, target.chapter, payload.artistId, artistName)
+        : await generateArtistVariant(
+            target.work,
+            target.chapter,
+            payload.artistId,
+            artistName,
+            payload.seed,
+          );
+    if (variant) redraw.value = null;
   } finally {
     redrawBusy.value = false;
   }
+}
+
+function switchVersion(work: ScrollWork, chapter: ScrollChapter, event: Event): void {
+  const value = (event.target as HTMLSelectElement).value;
+  setChapterVariant(work.id, chapter.id, value);
 }
 
 function continueReading(work: ScrollWork): void {
@@ -212,6 +225,11 @@ function floorText(floors: number[]): string {
   if (!floors.length) return '未记录来源';
   if (floors.length === 1) return `第 ${floors[0] + 1} 楼`;
   return `第 ${floors[0] + 1}-${floors[floors.length - 1] + 1} 楼`;
+}
+
+function chapterCover(chapter: ScrollChapter): string {
+  const first = chapterPages(chapter)[0];
+  return first ? imageSrc(first.path) : '';
 }
 
 function percent(): number {
@@ -308,15 +326,18 @@ onBeforeUnmount(() => {
         <div v-else-if="isPixiv" class="bba-pixiv-feed">
           <article v-for="card in pixivFeed" :key="`${card.work.id}-${card.chapter.id}`" class="bba-pixiv-card" @click="openPixivWork(card.work)">
             <div class="bba-pixiv-cover">
-              <img v-if="card.chapter.pages[0]" :src="imageSrc(card.chapter.pages[0].path)" :alt="`${card.work.title} ${card.chapter.title}`" loading="lazy" />
+              <img v-if="chapterCover(card.chapter)" :src="chapterCover(card.chapter)" :alt="`${card.work.title} ${card.chapter.title}`" loading="lazy" />
               <span v-else class="bba-pixiv-empty"><SealIcon :size="24" /></span>
-              <span class="bba-pixiv-pages">{{ card.chapter.pages.length }}P</span>
+              <span class="bba-pixiv-pages">{{ chapterPageCount(card.chapter) }}P</span>
               <span class="bba-pixiv-open"><Icon name="play" :size="12" /> 查看</span>
             </div>
             <div class="bba-pixiv-info">
               <h3>{{ card.work.title }}</h3>
               <p>{{ chapterDisplayTitle(card.work, card.chapter) }} · {{ card.work.character }}</p>
-              <small>{{ card.work.recipe.presetName }}<template v-if="card.work.recipe.artistName"> · {{ card.work.recipe.artistName }}</template></small>
+              <small>
+                {{ card.work.recipe.presetName }} · {{ chapterActiveArtistName(card.chapter) || '无画师串' }}
+                <template v-if="chapterHasVariants(card.chapter)"> · {{ chapterVersionLabel(card.chapter) }}</template>
+              </small>
             </div>
           </article>
           <article v-for="work in pixivPendingWorks" :key="`pending-${work.id}`" class="bba-pixiv-card is-pending" @click="openPixivWork(work)">
@@ -405,13 +426,24 @@ onBeforeUnmount(() => {
           <div class="bba-pixiv-chapter-grid">
             <article v-for="chapter in selectedWork.chapters" :key="chapter.id" class="bba-pixiv-chapter-card">
               <button class="bba-pixiv-chapter-cover" type="button" @click="openReader(selectedWork, chapter, 0)">
-                <img v-if="chapter.pages[0]" :src="imageSrc(chapter.pages[0].path)" alt="" loading="lazy" />
+                <img v-if="chapterCover(chapter)" :src="chapterCover(chapter)" alt="" loading="lazy" />
                 <span v-else><SealIcon :size="22" /></span>
-                <em>{{ chapter.pages.length }}P</em>
+                <em>{{ chapterPageCount(chapter) }}P</em>
               </button>
               <div class="bba-pixiv-chapter-info">
-                <h3>{{ chapterDisplayTitle(selectedWork, chapter) }}</h3>
-                <p>{{ floorText(chapter.floors) }} · {{ formatDate(chapter.createdAt) }}</p>
+                <div class="bba-chapter-title-row">
+                  <h3>{{ chapterDisplayTitle(selectedWork, chapter) }}</h3>
+                  <label v-if="chapterHasVariants(chapter)" class="bba-version-select" @click.stop>
+                    <select :value="chapter.activeVariantId || ''" aria-label="切换这一话的版本" @change="switchVersion(selectedWork, chapter, $event)">
+                      <option value="">原版</option>
+                      <option v-for="variant in chapter.variants" :key="variant.id" :value="variant.id">{{ variant.label }}</option>
+                    </select>
+                  </label>
+                </div>
+                <p>
+                  {{ floorText(chapter.floors) }} · {{ chapterPageCount(chapter) }} 页 ·
+                  {{ chapterActiveArtistName(chapter) || '无画师串' }} · {{ formatDate(chapterActiveCreatedAt(chapter)) }}
+                </p>
                 <div class="bba-pixiv-chapter-actions">
                   <button type="button" @click="openReader(selectedWork, chapter, 0)">阅读</button>
                   <button type="button" @click="openRedraw(selectedWork, chapter)">重画</button>
@@ -433,21 +465,30 @@ onBeforeUnmount(() => {
           <article v-for="chapter in selectedWork.chapters" :key="chapter.id" class="bba-chapter">
             <header class="bba-chapter-head">
               <div>
-                <h3>{{ chapterDisplayTitle(selectedWork, chapter) }}</h3>
+                <div class="bba-chapter-title-row">
+                  <h3>{{ chapterDisplayTitle(selectedWork, chapter) }}</h3>
+                  <label v-if="chapterHasVariants(chapter)" class="bba-version-select" @click.stop>
+                    <select :value="chapter.activeVariantId || ''" aria-label="切换这一话的版本" @change="switchVersion(selectedWork, chapter, $event)">
+                      <option value="">原版</option>
+                      <option v-for="variant in chapter.variants" :key="variant.id" :value="variant.id">{{ variant.label }}</option>
+                    </select>
+                  </label>
+                </div>
                 <p>
                   <button type="button" @click="jumpToFloor(chapter.floors[0])">{{ floorText(chapter.floors) }}</button>
-                  · {{ chapter.pages.length }} 页 · {{ formatDate(chapter.createdAt) }}
+                  · {{ chapterPageCount(chapter) }} 页 ·
+                  {{ chapterActiveArtistName(chapter) || '无画师串' }} · {{ formatDate(chapterActiveCreatedAt(chapter)) }}
                 </p>
               </div>
               <div class="bba-chapter-actions">
-                <button type="button" title="换画师重画" @click="openRedraw(selectedWork, chapter)">重画</button>
+                <button type="button" title="换画师或重写提示词" @click="openRedraw(selectedWork, chapter)">重画</button>
                 <button type="button" title="改名" @click="renameChapter(selectedWork, chapter)">改名</button>
                 <button type="button" class="is-danger" title="删除这一话" @click="removeChapter(selectedWork, chapter)">删除</button>
               </div>
             </header>
             <div class="bba-page-strip">
               <button
-                v-for="(pageItem, pageIndex) in chapter.pages.slice(0, 10)"
+                v-for="(pageItem, pageIndex) in chapterPages(chapter).slice(0, 10)"
                 :key="`${chapter.id}-${pageIndex}`"
                 type="button"
                 class="bba-page-thumb"
@@ -489,10 +530,10 @@ onBeforeUnmount(() => {
 
     <ScrollReader
       v-if="reader && readerWork && readerChapter"
-      :pages="readerChapter.pages"
+      :pages="readerPages"
       :start-index="reader.page"
       :title="readerWork.title"
-      :chapter-title="readerWork && readerChapter ? chapterDisplayTitle(readerWork, readerChapter) : ''"
+      :chapter-title="readerChapterTitle"
       @close="reader = null"
     />
   </div>
@@ -1039,6 +1080,55 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
+}
+.bba-chapter-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  min-width: 0;
+}
+.bba-version-select {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--bba-dim);
+}
+.bba-version-select select {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 23px;
+  max-width: 172px;
+  padding: 0 20px 0 8px;
+  border: 1px solid rgba(var(--bba-ink-rgb), 0.11);
+  border-radius: 6px;
+  background: rgba(var(--bba-ink-rgb), 0.035);
+  color: var(--bba-dim);
+  font: inherit;
+  font-size: 9.5px;
+  line-height: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  outline: none;
+}
+.bba-version-select select:focus {
+  border-color: var(--bba-accent-line);
+}
+.bba-version-select::after {
+  content: '';
+  position: absolute;
+  right: 7px;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  border-right: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  transform: translateY(-72%) rotate(45deg);
+  pointer-events: none;
 }
 .bba-chapter-head h3 {
   margin: 0;

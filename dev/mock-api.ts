@@ -112,6 +112,18 @@ export function installFetch(target: Window): void {
         artistId: request.artistId ?? '',
       };
     },
+    regeneratePage: async (request: any, options: any = {}) => {
+      options.onProgress?.({ phase: 'generating', page: 1, pages: 1 });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return {
+        path: '/mock/03.jpg',
+        prompt: PROMPT,
+        seed: request.seed ?? 303,
+        width: 832,
+        height: 1216,
+        charactersApplied: true,
+      };
+    },
   };
 
   const originalFetch = target.fetch.bind(target);

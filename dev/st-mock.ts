@@ -140,8 +140,34 @@ await wait(150);
   .find((button) => button.textContent?.includes('重画'))
   ?.click();
 check('重画弹窗打开', Boolean(await waitFor('.bba-redraw')));
-(document.querySelector<HTMLButtonElement>('.bba-redraw .bba-redraw-x'))?.click();
-await wait(150);
+check('重画区分两种方式', document.querySelectorAll('.bba-redraw-mode').length === 2);
+(await waitFor<HTMLButtonElement>('.bba-redraw-actions .bba-redraw-btn:not(.is-quiet)'))?.click();
+const versionSelect = await waitFor<HTMLSelectElement>('.bba-version-select select', 9000);
+check(
+  '换画师后出现版本下拉',
+  Boolean(versionSelect) && versionSelect!.options.length === 2 && versionSelect!.selectedIndex === 1,
+  versionSelect ? versionSelect.options[versionSelect.selectedIndex]?.textContent || '' : '',
+);
+versionSelect!.value = '';
+versionSelect!.dispatchEvent(new Event('change', { bubbles: true }));
+await wait(120);
+check('可切回原版', (document.querySelector<HTMLSelectElement>('.bba-version-select select'))?.value === '');
+
+[...document.querySelectorAll<HTMLButtonElement>('.bba-chapter-actions button, .bba-pixiv-chapter-actions button')]
+  .find((button) => button.textContent?.includes('重画'))
+  ?.click();
+await waitFor('.bba-redraw');
+document.querySelector<HTMLButtonElement>('.bba-redraw-mode:nth-child(2)')?.click();
+await wait(80);
+(await waitFor<HTMLButtonElement>('.bba-redraw-actions .bba-redraw-btn:not(.is-quiet)'))?.click();
+const deadline = Date.now() + 9000;
+let versionOptions = 0;
+while (Date.now() < deadline) {
+  versionOptions = document.querySelector<HTMLSelectElement>('.bba-version-select select')?.options.length || 0;
+  if (versionOptions >= 3 && !document.querySelector('.bba-redraw')) break;
+  await wait(120);
+}
+check('重写提示词后版本下拉有 3 项', versionOptions >= 3, `${versionOptions} 项`);
 
 if (stage === 'shelf') {
   (await waitFor<HTMLButtonElement>('.bba-scroll-icon-btn'))?.click();
