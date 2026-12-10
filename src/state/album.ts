@@ -71,6 +71,19 @@ export async function toggleFavorite(id: string): Promise<void> {
   await kvSet(FAV_KEY, [...album.favorites]);
 }
 
+/** 导入备份时合并收藏；返回新增数量。 */
+export async function mergeFavorites(ids: string[]): Promise<number> {
+  let added = 0;
+  for (const id of ids) {
+    if (typeof id === 'string' && id && !album.favorites.includes(id)) {
+      album.favorites.push(id);
+      added += 1;
+    }
+  }
+  if (added) await kvSet(FAV_KEY, [...album.favorites]);
+  return added;
+}
+
 function decodePath(path: string): string {
   try {
     return path

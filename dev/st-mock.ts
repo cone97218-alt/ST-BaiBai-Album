@@ -69,6 +69,10 @@ check('样式已注入', Boolean(document.getElementById('st-baibai-album-style'
 
 api?.open();
 await new Promise((r) => setTimeout(r, 1800));
+// 首次进相册要等 IndexedDB 和 /api/images 都回来，固定 1.8s 在慢机器上不够。
+for (let i = 0; i < 60 && !document.querySelector('.bba-tile'); i += 1) {
+  await new Promise((r) => setTimeout(r, 100));
+}
 
 const tiles = document.querySelectorAll('.bba-tile');
 check('图片卡片渲染', tiles.length > 0, `${tiles.length} 张`);
@@ -264,10 +268,114 @@ check(
 if (stage === 'shelf') {
   (await waitFor<HTMLButtonElement>('.bba-scroll-icon-btn'))?.click();
   await wait(300);
+  check('书架显示新章节角标', Boolean(document.querySelector('.bba-work-new')));
 } else if (stage !== 'detail') {
+  (document.querySelector<HTMLButtonElement>('.bba-detail-actions .bba-scroll-chip.is-danger'))?.click();
+  check('删除画卷有范围选择', Boolean(await waitFor('.bba-work-del')));
+  check(
+    '可只删目录或连图删除',
+    document.querySelectorAll('.bba-work-del-choice').length === 2,
+  );
+  (document.querySelector<HTMLButtonElement>('.bba-work-del-x'))?.click();
+  await wait(150);
+
   (await waitFor<HTMLButtonElement>('.bba-page-thumb'))?.click();
-  check('阅读器打开并有图', Boolean(await waitFor('.bba-reader-page')));
+  check('阅读器打开并有图', Boolean(await waitFor('.bba-reader-page.is-top')));
+  const readerImg = document.querySelector<HTMLElement>('.bba-reader-page.is-top');
+  const readerRect = readerImg?.getBoundingClientRect();
+  check(
+    '阅读器图片铺满高度',
+    Boolean(readerRect && readerRect.height >= window.innerHeight - 8),
+    `${Math.round(readerRect?.height || 0)} / ${window.innerHeight}`,
+  );
+  const readerStage = document.querySelector<HTMLElement>('.bba-reader-stage');
+  const stageRect = readerStage?.getBoundingClientRect();
+  const counterText = document.querySelector('.bba-reader-title small')?.textContent || '';
+  const readerTotal = Number(/(\d+)\s*\/\s*(\d+)/.exec(counterText)?.[2] || '0');
+  if (readerStage && stageRect && readerTotal > 1) {
+    const beforeCounter = counterText;
+    const tapAt = (ratio: number) => {
+      const options = {
+        bubbles: true,
+        pointerId: 1,
+        button: 0,
+        clientX: stageRect.left + stageRect.width * ratio,
+        clientY: stageRect.top + stageRect.height / 2,
+      } as PointerEventInit;
+      readerStage.dispatchEvent(new PointerEvent('pointerdown', options));
+      readerStage.dispatchEvent(new PointerEvent('pointerup', options));
+    };
+    tapAt(0.85);
+    await wait(400);
+    const afterCounter = document.querySelector('.bba-reader-title small')?.textContent || '';
+    check('点左右两侧可翻页', afterCounter !== beforeCounter, `${beforeCounter} → ${afterCounter}`);
+    tapAt(0.15);
+    await wait(300);
+    check(
+      '点左侧可翻回上一页',
+      (document.querySelector('.bba-reader-title small')?.textContent || '') === beforeCounter,
+    );
+    tapAt(0.5);
+    await wait(200);
+    check('点中间隐藏工具栏', Boolean(document.querySelector('.bba-reader-head.is-hidden')));
+    tapAt(0.5);
+    await wait(200);
+    tapAt(0.85);
+    await wait(350);
+  }
+  (document.querySelector<HTMLButtonElement>('.bba-reader-actions .bba-reader-btn:last-child'))?.click();
+  await wait(250);
+  (await waitFor<HTMLButtonElement>('.bba-page-more'))?.click();
+  check(
+    '阅读记忆回到上次页码',
+    Boolean(await waitFor('.bba-reader')) &&
+      Boolean(document.querySelector('.bba-reader-title small')?.textContent?.includes('2 / 2')),
+    document.querySelector('.bba-reader-title small')?.textContent || '',
+  );
+  (document.querySelector<HTMLButtonElement>('.bba-reader-actions .bba-reader-btn:last-child'))?.click();
+  await wait(250);
 }
+
+(document.querySelector<HTMLButtonElement>('.bba-head-actions [aria-label="备份与恢复"]'))?.click();
+check('备份与恢复面板打开', Boolean(await waitFor('.bba-backup')));
+check(
+  '备份面板提供导出与导入',
+  Boolean(document.querySelector('.bba-backup-block .bba-backup-btn')) &&
+    document.querySelectorAll('.bba-backup-block').length === 2,
+);
+// 用当前真实目录造一份备份，再走一遍“选文件 → 解析 → 覆盖导入”，不依赖下载落盘。
+// （导出按钮只验证存在；headless 里真正点下载会卡住浏览器，所以不点。）
+const backupPayload = {
+  app: 'ST-BaiBai-Album',
+  kind: 'album-backup',
+  version: 1,
+  exportedAt: new Date().toISOString(),
+  appVersion: '0.8.0',
+  works: api.scrollWorks?.() || [],
+  favorites: [],
+};
+const backupFile = new File([JSON.stringify(backupPayload)], 'mock-backup.json', {
+  type: 'application/json',
+});
+const transfer = new DataTransfer();
+transfer.items.add(backupFile);
+const fileInput = document.querySelector<HTMLInputElement>('.bba-backup-file');
+if (fileInput) {
+  fileInput.files = transfer.files;
+  fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+}
+check('备份文件可解析', Boolean(await waitFor('.bba-backup-preview')));
+(document.querySelector<HTMLButtonElement>('.bba-backup-mode.is-danger'))?.click();
+await wait(80);
+(document.querySelector<HTMLButtonElement>('.bba-backup-preview .bba-backup-btn.is-primary'))?.click();
+await wait(900);
+check(
+  '覆盖导入后画卷仍在',
+  (api.scrollWorks?.()?.length || 0) > 0 &&
+    Boolean(await waitFor('.bba-work-grid, .bba-detail-hero')),
+);
+(document.querySelector<HTMLButtonElement>('.bba-backup-x'))?.click();
+await wait(200);
 }
 
 // 楼层按钮只弹确认框，不打开画卷全屏

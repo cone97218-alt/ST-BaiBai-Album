@@ -1,8 +1,8 @@
 import { computed, reactive } from 'vue';
-import { imageSrc } from '../core/cover';
-import { kvGetStrict, kvSet, kvSetStrict } from '../core/db';
+import { coverPathFromSrc, imageSrc, isUploadedCover } from '../core/cover';
+import { kvGet, kvGetStrict, kvSet, kvSetStrict } from '../core/db';
 import { currentCharacterName, currentChatId } from '../core/env';
-import { listGallery } from '../core/images';
+import { FOLDER_PREFIX, deleteImage, listGallery } from '../core/images';
 import {
   generateFromRecipe,
   recipeReady,
@@ -65,6 +65,8 @@ export interface ScrollChapter {
   variants?: ScrollVariant[];
   /** 空 = 原版，否则是 variants 里的版本 id。 */
   activeVariantId?: string;
+  /** 阅读记忆：当前版本读到第几页（0 基），关掉再进接着看。 */
+  lastReadPage?: number;
   createdAt: number;
   recipe: ScrollRecipe;
 }
@@ -78,6 +80,13 @@ export interface ScrollWork {
   note: string;
   recipe: ScrollRecipe;
   chapters: ScrollChapter[];
+  /**
+   * 固定的图库目录名（`柏宝绘_画卷_…`）。
+   * 创建时生成一次，之后改标题也不会变，避免旧图留在旧文件夹里找不回来。
+   */
+  folder?: string;
+  /** 上次读到的话，用于「继续阅读」。 */
+  lastChapterId?: string;
   /** 明确删掉过的图片路径；「找回图片」必须跳过，避免删了又被找回来。 */
   ignoredPaths?: string[];
   createdAt: number;
@@ -86,6 +95,8 @@ export interface ScrollWork {
 
 const WORKS_KEY = 'scroll:works:v1';
 const ACTIVE_KEY = 'scroll:active:v1';
+/** 每本作品“已经看到第几话”，用来算新章节角标。 */
+const SEEN_KEY = 'scroll:seen:v1';
 
 export interface ScrollFocus {
   workId: string;
@@ -103,6 +114,9 @@ export const scroll = reactive({
   activeId: '',
   showAll: false,
   focus: null as ScrollFocus | null,
+  /** workId → 已看到的话数；没读过盘的旧数据不显示角标。 */
+  seen: {} as Record<string, number>,
+  seenLoaded: false,
 });
 
 export const scrollGen = reactive({
@@ -119,6 +133,81 @@ let persistQueue: Promise<boolean> = Promise.resolve(true);
 
 function uid(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+}
+
+/**
+ * 作品对应的图库目录。旧数据没有 folder 字段时才用标题现算，
+ * 新数据一律用创建时固定下来的名字，改标题不会把图拆到两个文件夹。
+ */
+export function workFolderName(work: ScrollWork): string {
+  return work.folder || `${FOLDER_PREFIX}画卷_${safeFolder(work.title)}`;
+}
+
+/** 百宝汇生成接口只接收 `画卷_<名字>`，前缀由柏宝绘自己补。 */
+function workGroupName(work: ScrollWork): string {
+  const name = workFolderName(work);
+  return name.startsWith(FOLDER_PREFIX) ? name.slice(FOLDER_PREFIX.length) : name;
+}
+
+function uniqueFolderName(base: string, used: Set<string>): string {
+  let candidate = base;
+  let index = 2;
+  while (used.has(candidate)) {
+    candidate = `${base}_${index}`;
+    index += 1;
+  }
+  return candidate;
+}
+
+/** 已经看到第几话：只认本机记录过的作品，导入/首次升级不会满屏“新”。 */
+export function unseenChapters(work: ScrollWork): number {
+  if (!scroll.seenLoaded) return 0;
+  const seen = scroll.seen[work.id];
+  if (seen == null) return 0;
+  return Math.max(0, work.chapters.length - seen);
+}
+
+export const totalUnseen = computed(() =>
+  visibleWorks.value.reduce((sum, work) => sum + unseenChapters(work), 0),
+);
+
+export function markWorkSeen(workId: string): void {
+  const work = scroll.works.find((item) => item.id === workId);
+  if (!work || !scroll.seenLoaded) return;
+  if (scroll.seen[workId] === work.chapters.length) return;
+  scroll.seen[workId] = work.chapters.length;
+  void kvSet(SEEN_KEY, { ...scroll.seen });
+}
+
+/** 把新导入/覆盖进来的作品标记为已读，避免一导入就全是红点。 */
+export function markAllSeen(): void {
+  scroll.seen = Object.fromEntries(scroll.works.map((work) => [work.id, work.chapters.length]));
+  scroll.seenLoaded = true;
+  void kvSet(SEEN_KEY, { ...scroll.seen });
+}
+
+let seenPromise: Promise<void> | null = null;
+
+async function ensureSeenLoaded(): Promise<void> {
+  if (scroll.seenLoaded) return;
+  if (seenPromise) return seenPromise;
+  seenPromise = (async () => {
+    const stored = await kvGet<Record<string, number>>(SEEN_KEY);
+    if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+      const map: Record<string, number> = {};
+      for (const [key, value] of Object.entries(stored)) {
+        if (typeof value === 'number' && Number.isFinite(value)) map[key] = value;
+      }
+      scroll.seen = map;
+      scroll.seenLoaded = true;
+      return;
+    }
+    // 第一次升级到带角标的版本：现有话都算已读。
+    scroll.seen = Object.fromEntries(scroll.works.map((work) => [work.id, work.chapters.length]));
+    scroll.seenLoaded = true;
+    await kvSet(SEEN_KEY, { ...scroll.seen });
+  })();
+  return seenPromise;
 }
 
 function persist(): Promise<boolean> {
@@ -154,13 +243,17 @@ export async function retryPersist(): Promise<void> {
   showToast(saved ? '画卷目录已保存' : scroll.saveError, saved ? 'success' : 'error', 6000);
 }
 
-export async function loadScrolls(): Promise<void> {
-  if (scroll.loading) return;
+/**
+ * 读取画卷目录。返回 false 表示这次其实没读（正在生成 / 上次保存失败 / 读盘失败），
+ * 界面不能把 false 也提示成“已重新读取”。
+ */
+export async function loadScrolls(): Promise<boolean> {
+  if (scroll.loading) return false;
   // 生成中不能重新读盘：读回来的会是新对象，生成结束时加入的章节会挂在旧对象上，
   // 表现就是“提示画完了，但画卷里没有”。生成结束后再靠 persistQueue 等落库。
-  if (scrollGen.running) return;
+  if (scrollGen.running) return false;
   // 上一次没保存成功时，内存里的目录才是最新的；重新读盘会把它覆盖掉。
-  if (scroll.loaded && scroll.saveError) return;
+  if (scroll.loaded && scroll.saveError) return false;
   // 有保存正在排队时先等它落库，避免刚画完就进来读到底稿。
   await persistQueue;
   scroll.loading = true;
@@ -172,12 +265,12 @@ export async function loadScrolls(): Promise<void> {
     if (!stored.ok) {
       scroll.loadError = '读取画卷目录失败，先别新建，点重试。';
       scroll.loaded = false;
-      return;
+      return false;
     }
     if (stored.value !== null && !Array.isArray(stored.value)) {
       scroll.loadError = '画卷目录格式损坏，已停止读取。';
       scroll.loaded = false;
-      return;
+      return false;
     }
     scroll.works = (stored.value ?? []).filter(
       (work): work is ScrollWork =>
@@ -187,11 +280,30 @@ export async function loadScrolls(): Promise<void> {
         Array.isArray(work.chapters),
     );
     let migrated = false;
+    const usedFolders = new Set<string>();
     for (const work of scroll.works) {
+      if (!work.folder) {
+        // 旧数据：沿用按标题算出来的旧目录，保证已经画过的图还能找回。
+        const base = `${FOLDER_PREFIX}画卷_${safeFolder(work.title)}`;
+        work.folder = uniqueFolderName(base, usedFolders);
+        migrated = true;
+      }
+      usedFolders.add(work.folder);
       if (migrateLegacyRedraws(work)) migrated = true;
       sortChapters(work);
     }
     if (migrated) persist();
+    await ensureSeenLoaded();
+    // 目录里已经不存在的作品，从角标记录里一起清掉。
+    const alive = new Set(scroll.works.map((work) => work.id));
+    let seenChanged = false;
+    for (const id of Object.keys(scroll.seen)) {
+      if (!alive.has(id)) {
+        delete scroll.seen[id];
+        seenChanged = true;
+      }
+    }
+    if (seenChanged) void kvSet(SEEN_KEY, { ...scroll.seen });
 
     const active = await kvGetStrict<string>(ACTIVE_KEY);
     if (active.ok && typeof active.value === 'string' && scroll.works.some((work) => work.id === active.value)) {
@@ -202,6 +314,7 @@ export async function loadScrolls(): Promise<void> {
       scroll.activeId = '';
     }
     scroll.loaded = true;
+    return true;
   } finally {
     scroll.loading = false;
   }
@@ -359,6 +472,223 @@ export function chapterVersionLabel(chapter: ScrollChapter): string {
   return chapterActiveVariant(chapter)?.label || '原版';
 }
 
+let progressTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** 阅读记忆：记住读到哪一话哪一页；写盘延后 700ms，翻页时不必每页都落库。 */
+export function rememberReading(workId: string, chapterId: string, page: number): void {
+  const work = scroll.works.find((item) => item.id === workId);
+  const chapter = work?.chapters.find((item) => item.id === chapterId);
+  if (!work || !chapter) return;
+  const total = chapterPageCount(chapter);
+  chapter.lastReadPage = total ? Math.max(0, Math.min(total - 1, Math.round(page))) : 0;
+  work.lastChapterId = chapterId;
+  if (progressTimer) clearTimeout(progressTimer);
+  progressTimer = setTimeout(() => {
+    progressTimer = null;
+    persist();
+  }, 700);
+}
+
+/** 「继续阅读」用：上次读到的话；没记录过就退到最后一话。 */
+export function lastReadChapter(work: ScrollWork): ScrollChapter | null {
+  if (work.lastChapterId) {
+    const found = work.chapters.find((chapter) => chapter.id === work.lastChapterId);
+    if (found) return found;
+  }
+  return work.chapters[work.chapters.length - 1] ?? null;
+}
+
+/* ───────────────────────── 备份导入 / 导出 ───────────────────────── */
+
+export interface ImportedWorksResult {
+  works: number;
+  chapters: number;
+  pages: number;
+  skipped: number;
+}
+
+interface ImportReport extends ImportedWorksResult {}
+
+function asString(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback;
+}
+
+function asNumber(value: unknown, fallback = 0): number {
+  const num = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(num) ? num : fallback;
+}
+
+function normalizeRecipe(raw: any, fallback?: ScrollRecipe): ScrollRecipe {
+  const size = raw?.size;
+  const minPages = Math.max(1, Math.min(200, Math.round(asNumber(raw?.minPages, fallback?.minPages ?? 2))));
+  const maxPages = Math.max(
+    minPages,
+    Math.min(200, Math.round(asNumber(raw?.maxPages, fallback?.maxPages ?? Math.max(2, minPages)))),
+  );
+  return {
+    presetId: asString(raw?.presetId, fallback?.presetId ?? ''),
+    presetName: asString(raw?.presetName, fallback?.presetName ?? '未命名预设'),
+    artistId: asString(raw?.artistId, fallback?.artistId ?? ''),
+    artistName: asString(raw?.artistName, fallback?.artistName ?? ''),
+    size: size === 'auto' || size === 'portrait' || size === 'landscape' ? size : (fallback?.size ?? 'portrait'),
+    minPages,
+    maxPages,
+    contextMessages: Math.max(0, Math.round(asNumber(raw?.contextMessages, fallback?.contextMessages ?? 0))),
+  };
+}
+
+function normalizePages(raw: unknown): ScrollPage[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((page) => (page && typeof page.path === 'string' && page.path.trim() ? { path: page.path.trim() } : null))
+    .filter((page): page is ScrollPage => Boolean(page))
+    .slice(0, 2000);
+}
+
+function normalizeChapter(raw: any, fallbackRecipe: ScrollRecipe): ScrollChapter | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const title = asString(raw.title).trim();
+  if (!title) return null;
+  const pages = normalizePages(raw.pages);
+  const variantsRaw = Array.isArray(raw.variants) ? raw.variants : [];
+  const variants: ScrollVariant[] = variantsRaw
+    .map((variant: any): ScrollVariant | null => {
+      if (!variant || typeof variant !== 'object') return null;
+      const variantPages = normalizePages(variant.pages);
+      if (!variantPages.length) return null;
+      const kind: ScrollVariantKind = variant.kind === 'rewrite' ? 'rewrite' : 'artist';
+      return {
+        id: asString(variant.id) || uid('variant'),
+        kind,
+        label: asString(variant.label, kind === 'rewrite' ? '重写提示词' : '换画师'),
+        artistId: asString(variant.artistId),
+        artistName: asString(variant.artistName, '画师串'),
+        pages: variantPages,
+        createdAt: asNumber(variant.createdAt, Date.now()),
+        recipe: normalizeRecipe(variant.recipe, fallbackRecipe),
+      };
+    })
+    .filter((variant: ScrollVariant | null): variant is ScrollVariant => Boolean(variant))
+    .slice(0, 40);
+  const active = asString(raw.activeVariantId);
+  return {
+    id: asString(raw.id) || uid('chapter'),
+    title,
+    titleCustom: raw.titleCustom === true ? true : undefined,
+    floors: Array.isArray(raw.floors)
+      ? raw.floors.map((floor: unknown) => Math.max(0, Math.round(asNumber(floor)))).filter((n: number) => Number.isFinite(n))
+      : [],
+    pages,
+    variants: variants.length ? variants : undefined,
+    activeVariantId: variants.some((variant) => variant.id === active) ? active : undefined,
+    lastReadPage: raw.lastReadPage != null ? Math.max(0, Math.round(asNumber(raw.lastReadPage))) : undefined,
+    createdAt: asNumber(raw.createdAt, Date.now()),
+    recipe: normalizeRecipe(raw.recipe, fallbackRecipe),
+  };
+}
+
+function normalizeWork(raw: any): ScrollWork | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const title = asString(raw.title).trim() || '未命名画卷';
+  const recipe = normalizeRecipe(raw.recipe);
+  const chapters: ScrollChapter[] = (Array.isArray(raw.chapters) ? raw.chapters : [])
+    .map((chapter: any) => normalizeChapter(chapter, recipe))
+    .filter((chapter: ScrollChapter | null): chapter is ScrollChapter => Boolean(chapter))
+    .slice(0, 2000);
+  const ignored = Array.isArray(raw.ignoredPaths)
+    ? raw.ignoredPaths.filter((path: unknown): path is string => typeof path === 'string')
+    : undefined;
+  const lastChapterId = asString(raw.lastChapterId);
+  return {
+    id: asString(raw.id) || uid('scroll'),
+    chatId: asString(raw.chatId, 'local') || 'local',
+    character: asString(raw.character).trim() || '未命名角色',
+    title,
+    cover: asString(raw.cover),
+    note: asString(raw.note),
+    recipe,
+    chapters,
+    folder: asString(raw.folder) || undefined,
+    lastChapterId: chapters.some((chapter) => chapter.id === lastChapterId) ? lastChapterId : undefined,
+    ignoredPaths: ignored?.length ? ignored.slice(-500) : undefined,
+    createdAt: asNumber(raw.createdAt, Date.now()),
+    updatedAt: asNumber(raw.updatedAt, Date.now()),
+  };
+}
+
+export function exportScrollWorks(): ScrollWork[] {
+  return JSON.parse(JSON.stringify(scroll.works)) as ScrollWork[];
+}
+
+/**
+ * 导入备份：只接受 JSON 里合法的作品/话/页，字段缺失时补默认值。
+ * merge 跳过同 id 的作品；replace 整份替换（图片文件不会跟着移动，仍指向原目录）。
+ */
+export async function importScrollWorks(
+  rawWorks: unknown,
+  mode: 'merge' | 'replace',
+): Promise<ImportedWorksResult> {
+  if (!Array.isArray(rawWorks)) throw new Error('备份文件里没有作品列表');
+  const incoming = rawWorks
+    .map((raw) => normalizeWork(raw))
+    .filter((work: ScrollWork | null): work is ScrollWork => Boolean(work));
+  if (!incoming.length) throw new Error('备份文件里没有可导入的作品');
+
+  const report: ImportReport = { works: 0, chapters: 0, pages: 0, skipped: 0 };
+  const countWork = (work: ScrollWork): void => {
+    report.works += 1;
+    report.chapters += work.chapters.length;
+    report.pages += work.chapters.reduce((sum, chapter) => sum + chapterPageCount(chapter), 0);
+  };
+
+  if (mode === 'replace') {
+    const used = new Set<string>();
+    for (const work of incoming) {
+      const base = work.folder || `${FOLDER_PREFIX}画卷_${safeFolder(work.title)}`;
+      work.folder = uniqueFolderName(base, used);
+      used.add(work.folder);
+      countWork(work);
+    }
+    scroll.works = incoming;
+    scroll.activeId = scroll.works[0]?.id ?? '';
+    void kvSet(ACTIVE_KEY, scroll.activeId);
+    markAllSeen();
+  } else {
+    const byId = new Map(scroll.works.map((work) => [work.id, work]));
+    const used = new Set(scroll.works.map((work) => workFolderName(work)));
+    const added: string[] = [];
+    for (const work of incoming) {
+      if (byId.has(work.id)) {
+        report.skipped += 1;
+        continue;
+      }
+      const base = work.folder || `${FOLDER_PREFIX}画卷_${safeFolder(work.title)}`;
+      work.folder = uniqueFolderName(base, used);
+      used.add(work.folder);
+      scroll.works.push(work);
+      byId.set(work.id, work);
+      added.push(work.id);
+      countWork(work);
+    }
+    if (!scroll.activeId && scroll.works.length) {
+      scroll.activeId = scroll.works[0].id;
+      void kvSet(ACTIVE_KEY, scroll.activeId);
+    }
+    markWorksSeen(added);
+  }
+  await persist();
+  return report;
+}
+
+function markWorksSeen(ids: string[]): void {
+  if (!scroll.seenLoaded || !ids.length) return;
+  for (const id of ids) {
+    const work = scroll.works.find((item) => item.id === id);
+    if (work) scroll.seen[id] = work.chapters.length;
+  }
+  void kvSet(SEEN_KEY, { ...scroll.seen });
+}
+
 /** 自动编号按“排序后的位置”现算；用户改过名或旧自定义名则原样显示。 */
 /** 这一楼插进去之后会是第几话（按楼层排序后的位置）。 */
 export function chapterInsertionNumber(work: ScrollWork, floors: number[]): number {
@@ -402,19 +732,31 @@ export function createWork(input: CreateWorkInput): ScrollWork | null {
     return null;
   }
   const now = Date.now();
+  const id = uid('scroll');
+  const title = input.title.trim() || '未命名画卷';
+  const used = new Set(scroll.works.map((item) => workFolderName(item)));
   const work: ScrollWork = {
-    id: uid('scroll'),
+    id,
     chatId: currentChatId() || 'local',
     character: currentCharacterName() || '未命名角色',
-    title: input.title.trim() || '未命名画卷',
+    title,
     cover: input.cover ?? '',
     note: input.note ?? '',
     recipe: { ...input.recipe },
     chapters: [],
+    // 目录名带一小段随机 id：两本同名作品不会互相串图，之后改标题也不改目录。
+    folder: uniqueFolderName(
+      `${FOLDER_PREFIX}画卷_${safeFolder(title)}_${id.slice(-4)}`,
+      used,
+    ),
     createdAt: now,
     updatedAt: now,
   };
   scroll.works.unshift(work);
+  if (scroll.seenLoaded) {
+    scroll.seen[id] = 0;
+    void kvSet(SEEN_KEY, { ...scroll.seen });
+  }
   setActiveWork(work.id);
   persist();
   return work;
@@ -427,23 +769,19 @@ export function updateWork(
   const work = scroll.works.find((item) => item.id === id);
   if (!work) return null;
   if (typeof patch.title === 'string') work.title = patch.title.trim() || work.title;
-  if (typeof patch.cover === 'string') work.cover = patch.cover;
+  if (typeof patch.cover === 'string' && patch.cover !== work.cover) {
+    const previous = work.cover;
+    work.cover = patch.cover;
+    // 换封面时把上一张“上传的封面”删掉，避免封面文件夹越攒越多。
+    if (previous && isUploadedCover(previous)) {
+      void deleteImage(`/${coverPathFromSrc(previous)}`).catch(() => false);
+    }
+  }
   if (typeof patch.note === 'string') work.note = patch.note;
   if (patch.recipe) work.recipe = { ...patch.recipe };
   work.updatedAt = Date.now();
   persist();
   return work;
-}
-
-export function deleteWork(id: string): void {
-  const index = scroll.works.findIndex((work) => work.id === id);
-  if (index < 0) return;
-  scroll.works.splice(index, 1);
-  if (scroll.activeId === id) {
-    scroll.activeId = scroll.works[0]?.id ?? '';
-    void kvSet(ACTIVE_KEY, scroll.activeId);
-  }
-  persist();
 }
 
 export function updateChapter(
@@ -487,17 +825,32 @@ export function addChapterVariant(
   return variant;
 }
 
-export function deleteChapter(workId: string, chapterId: string): void {
+export async function deleteChapter(
+  workId: string,
+  chapterId: string,
+  options: DeleteOptions = {},
+): Promise<DeleteStats> {
   const work = scroll.works.find((item) => item.id === workId);
-  if (!work) return;
+  if (!work) return { files: 0, failed: 0, deleted: [] };
   const index = work.chapters.findIndex((chapter) => chapter.id === chapterId);
-  if (index < 0) return;
+  if (index < 0) return { files: 0, failed: 0, deleted: [] };
   const [removed] = work.chapters.splice(index, 1);
-  // 图片本身不删，但必须记住“用户主动删过”，否则「找回图片」会把它们复活。
-  markIgnored(work, removed.pages);
-  for (const variant of removed.variants ?? []) markIgnored(work, variant.pages);
+  const paths = chapterAllPaths(removed);
+  // 图片默认不删，但必须记住“用户主动删过”，否则「找回图片」会把它们复活。
+  markIgnored(work, paths.map((path) => ({ path })));
+  if (work.lastChapterId === chapterId) {
+    work.lastChapterId = work.chapters[work.chapters.length - 1]?.id;
+  }
+  let stats: DeleteStats = { files: 0, failed: 0, deleted: [] };
+  if (options.deleteImages) {
+    stats = await removeImageFiles(paths);
+    // 文件真删掉了，就不再需要“别找回来”的墓碑。
+    unmarkIgnored(work, stats.deleted);
+    repairDeletedCover(work, stats.deleted);
+  }
   work.updatedAt = Date.now();
-  persist();
+  await persist();
+  return stats;
 }
 
 function normalizePath(path: string): string {
@@ -507,7 +860,104 @@ function normalizePath(path: string): string {
 function markIgnored(work: ScrollWork, pages: ScrollPage[]): void {
   const ignored = new Set((work.ignoredPaths ?? []).map(normalizePath));
   for (const page of pages) ignored.add(normalizePath(page.path));
-  work.ignoredPaths = [...ignored];
+  // 忽略表只用于“别把删掉的图找回来”，留最近 500 条就够；否则长期使用会无限膨胀。
+  work.ignoredPaths = [...ignored].slice(-500);
+}
+
+function unmarkIgnored(work: ScrollWork, paths: string[]): void {
+  if (!work.ignoredPaths?.length || !paths.length) return;
+  const gone = new Set(paths.map(normalizePath));
+  work.ignoredPaths = work.ignoredPaths.filter((path) => !gone.has(normalizePath(path)));
+}
+
+/** 封面图被物理删掉时，换成第一页；不要让作品停在破图上。 */
+function repairDeletedCover(work: ScrollWork, deleted: string[]): void {
+  if (!work.cover || !deleted.length) return;
+  const coverPath = normalizePath(coverPathFromSrc(work.cover));
+  if (!deleted.some((path) => normalizePath(path) === coverPath)) return;
+  const first = work.chapters[0] ? chapterPages(work.chapters[0])[0]?.path : '';
+  work.cover = first ? imageSrc(first) : '';
+}
+
+export interface DeleteOptions {
+  /** 同时从柏宝汇删除图片文件；默认只删画卷目录。 */
+  deleteImages?: boolean;
+}
+
+export interface DeleteStats {
+  files: number;
+  failed: number;
+  /** 真正删掉的路径（未编码），用来同步清理忽略表。 */
+  deleted: string[];
+}
+
+function chapterAllPaths(chapter: ScrollChapter): string[] {
+  const paths = chapter.pages.map((page) => page.path);
+  for (const variant of chapter.variants ?? []) {
+    for (const page of variant.pages) paths.push(page.path);
+  }
+  return paths;
+}
+
+/** 串行太多会等到用户以为卡死；4 路并发既快又不会打爆酒馆。 */
+async function removeImageFiles(paths: string[]): Promise<DeleteStats> {
+  const unique = [...new Set(paths.map(normalizePath).filter(Boolean))];
+  const stats: DeleteStats = { files: 0, failed: 0, deleted: [] };
+  if (!unique.length) return stats;
+  let cursor = 0;
+  const worker = async (): Promise<void> => {
+    while (cursor < unique.length) {
+      const path = unique[cursor];
+      cursor += 1;
+      try {
+        const ok = await deleteImage(`/${path}`);
+        if (ok) {
+          stats.files += 1;
+          stats.deleted.push(path);
+        } else {
+          stats.failed += 1;
+        }
+      } catch {
+        stats.failed += 1;
+      }
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  return stats;
+}
+
+export function deleteWork(id: string, options: DeleteOptions = {}): Promise<DeleteStats> {
+  return deleteWorkFiles(id, options);
+}
+
+async function deleteWorkFiles(id: string, options: DeleteOptions): Promise<DeleteStats> {
+  const index = scroll.works.findIndex((work) => work.id === id);
+  if (index < 0) return { files: 0, failed: 0, deleted: [] };
+  const [work] = scroll.works.splice(index, 1);
+  if (scroll.activeId === id) {
+    scroll.activeId = scroll.works[0]?.id ?? '';
+    void kvSet(ACTIVE_KEY, scroll.activeId);
+  }
+  if (scroll.seen[id] != null) {
+    delete scroll.seen[id];
+    void kvSet(SEEN_KEY, { ...scroll.seen });
+  }
+  let stats: DeleteStats = { files: 0, failed: 0, deleted: [] };
+  if (options.deleteImages) {
+    const paths = work.chapters.flatMap((chapter) => chapterAllPaths(chapter));
+    // 封面可能只是相册里的一张普通图；只有上传的封面或本作品目录里的图才跟着删，
+    // 不然会把聊天正文还在用的图一起删掉。
+    if (work.cover) {
+      const coverPath = coverPathFromSrc(work.cover);
+      const folder = workFolderName(work);
+      if (isUploadedCover(work.cover) || coverPath.includes(`/${folder}/`)) {
+        paths.push(coverPath);
+      }
+    }
+    stats = await removeImageFiles(paths);
+  }
+  await persist();
+  return stats;
 }
 
 export function chapterTotalPageCount(chapter: ScrollChapter): number {
@@ -522,28 +972,40 @@ export function chapterVersionCount(chapter: ScrollChapter): number {
 }
 
 /** 删当前版本：有其它版本时保留它们；原版被删则把一个其它版本提为新原版。 */
-export function deleteChapterVersion(workId: string, chapterId: string): boolean {
+export async function deleteChapterVersion(
+  workId: string,
+  chapterId: string,
+  options: DeleteOptions = {},
+): Promise<DeleteStats> {
   const work = scroll.works.find((item) => item.id === workId);
   const chapter = work?.chapters.find((item) => item.id === chapterId);
-  if (!work || !chapter) return false;
+  if (!work || !chapter) return { files: 0, failed: 0, deleted: [] };
   const active = chapterActiveVariant(chapter);
+  let removedPaths: string[] = [];
   if (active) {
+    removedPaths = active.pages.map((page) => page.path);
     markIgnored(work, active.pages);
     chapter.variants = (chapter.variants ?? []).filter((variant) => variant.id !== active.id);
     chapter.activeVariantId = undefined;
   } else if (!chapter.variants?.length) {
-    deleteChapter(workId, chapterId);
-    return true;
+    return deleteChapter(workId, chapterId, options);
   } else {
+    removedPaths = chapter.pages.map((page) => page.path);
     markIgnored(work, chapter.pages);
     const promoted = chapter.variants.shift()!;
     chapter.pages = promoted.pages;
     chapter.recipe = { ...promoted.recipe };
     chapter.activeVariantId = undefined;
   }
+  let stats: DeleteStats = { files: 0, failed: 0, deleted: [] };
+  if (options.deleteImages) {
+    stats = await removeImageFiles(removedPaths);
+    unmarkIgnored(work, stats.deleted);
+    repairDeletedCover(work, stats.deleted);
+  }
   work.updatedAt = Date.now();
-  persist();
-  return true;
+  await persist();
+  return stats;
 }
 
 export interface ScrollRecovery {
@@ -561,7 +1023,7 @@ export async function recoverScrollImages(work: ScrollWork): Promise<ScrollRecov
     showToast('正在画图，先等这一轮结束再找回；否则会把画到一半的页也收进来', 'warning', 6000);
     return null;
   }
-  const folderName = `柏宝绘_画卷_${safeFolder(work.title)}`;
+  const folderName = workFolderName(work);
   let folders;
   try {
     folders = await listGallery();
@@ -780,7 +1242,7 @@ export async function generateChapterRewrite(
         minPages: work.recipe.minPages,
         maxPages: work.recipe.maxPages,
         contextMessages: work.recipe.contextMessages || undefined,
-        group: `画卷_${safeFolder(work.title)}`,
+        group: workGroupName(work),
         note: work.note || undefined,
         save: true,
       },
@@ -868,7 +1330,7 @@ export async function generateScrollChapter(
         minPages: work.recipe.minPages,
         maxPages: work.recipe.maxPages,
         contextMessages: work.recipe.contextMessages || undefined,
-        group: `画卷_${safeFolder(work.title)}`,
+        group: workGroupName(work),
         note: work.note || undefined,
         save: true,
       },
@@ -909,7 +1371,7 @@ export async function generateScrollChapter(
     showToast(
       saved
         ? `画完了：${chapterDisplayTitle(liveWork, chapter)} · ${pages.length} 页，已写入「画卷」《${liveWork.title}》`
-        : `图画完了，但画卷目录没保存。图片在「柏宝绘_画卷_${safeFolder(liveWork.title)}」，先别关页面，点顶部「重新保存」。`,
+        : `图画完了，但画卷目录没保存。图片在「${workFolderName(liveWork)}」，先别关页面，点顶部「重新保存」。`,
       saved ? 'success' : 'error',
       saved ? 6000 : 12000,
     );

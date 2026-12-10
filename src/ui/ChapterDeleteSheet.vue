@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import {
   chapterDisplayTitle,
   chapterTotalPageCount,
@@ -13,9 +13,11 @@ import Icon from './Icon.vue';
 const props = defineProps<{ work: ScrollWork; chapter: ScrollChapter }>();
 const emit = defineEmits<{
   (e: 'close'): void;
-  (e: 'delete-current'): void;
-  (e: 'delete-all'): void;
+  (e: 'delete-current', deleteFiles: boolean): void;
+  (e: 'delete-all', deleteFiles: boolean): void;
 }>();
+
+const deleteFiles = ref(false);
 
 const totalPages = computed(() => chapterTotalPageCount(props.chapter));
 const versionCount = computed(() => chapterVersionCount(props.chapter));
@@ -41,7 +43,7 @@ const currentDescription = computed(() => {
         <span class="bba-del-icon"><Icon name="trash" :size="17" /></span>
         <div>
           <h2>删除「{{ chapterDisplayTitle(work, chapter) }}」</h2>
-          <p>先选删除范围。图片都不会立刻从柏宝汇删除。</p>
+          <p>先选删除范围。不勾选时只删画卷目录，图片留在柏宝绘。</p>
         </div>
         <button class="bba-del-x" type="button" aria-label="关闭" @click="emit('close')">
           <Icon name="close" :size="16" />
@@ -54,14 +56,23 @@ const currentDescription = computed(() => {
         <small>{{ currentPages }} 页 · 共 {{ versionCount }} 个版本 / {{ totalPages }} 页</small>
       </div>
 
-      <button class="bba-del-choice" type="button" @click="emit('delete-current')">
+      <label class="bba-del-toggle">
+        <input v-model="deleteFiles" type="checkbox" />
+        <span>
+          <strong>同时删除图片文件</strong>
+          <small>会从柏宝绘图库里真正删掉，之后再也找不回来。</small>
+        </span>
+      </label>
+
+      <button class="bba-del-choice" type="button" @click="emit('delete-current', deleteFiles)">
         <strong>删除当前版本</strong>
         <small>{{ currentDescription }}</small>
       </button>
 
-      <button class="bba-del-choice is-danger" type="button" @click="emit('delete-all')">
+      <button class="bba-del-choice is-danger" type="button" @click="emit('delete-all', deleteFiles)">
         <strong>删除所有版本</strong>
-        <small>整话从画卷移走；图片仍留在柏宝汇，之后「找回图片」会跳过这些图。</small>
+        <small v-if="deleteFiles">整话和 {{ totalPages }} 页图片一起删除，不能恢复。</small>
+        <small v-else>整话从画卷移走；图片仍留在柏宝绘，之后「找回图片」会跳过这些图。</small>
       </button>
 
       <footer class="bba-del-actions">
@@ -155,6 +166,43 @@ const currentDescription = computed(() => {
 .bba-del-current small {
   color: var(--bba-dim);
   font-size: 9.5px;
+}
+.bba-del-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin-top: 10px;
+  padding: 9px 11px;
+  border: 1px solid rgba(var(--bba-ink-rgb), 0.1);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.bba-del-toggle input {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 1px 0 0;
+  accent-color: var(--bba-accent);
+  cursor: pointer;
+}
+.bba-del-toggle span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.bba-del-toggle strong {
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.bba-del-toggle small {
+  color: var(--bba-dim);
+  font-size: 9.5px;
+  line-height: 1.5;
+}
+.bba-del-toggle:has(input:checked) {
+  border-color: var(--bba-accent-line);
+  background: var(--bba-accent-soft);
 }
 .bba-del-choice {
   width: 100%;

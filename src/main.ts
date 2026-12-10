@@ -8,6 +8,7 @@ import { clearLegacyThumbs, kvDel, kvGet, kvSet } from './core/db';
 import { checkForUpdate } from './core/update';
 import { allSkins, ensureSkin, registerSkin } from './theme/skins';
 import { album, refreshAlbum } from './state/album';
+import { exportScrollWorks } from './state/scroll';
 import { bindScrollFloorButtons } from './ui/floorAction';
 import { closeAlbum, openAlbum, openScroll, toggleAlbum, ui } from './ui/uiState';
 
@@ -88,6 +89,8 @@ function mount(): Runtime {
     checkUpdate: checkForUpdate,
     count: () => album.items.length,
     favorites: () => [...album.favorites],
+    /** 只读快照：给外部脚本/测试确认画卷目录，不要直接改返回值。 */
+    scrollWorks: () => exportScrollWorks(),
     skins: () => allSkins(),
     registerSkin: (skin: Parameters<typeof registerSkin>[0]) => registerSkin(skin),
     dispose: () => dispose(),

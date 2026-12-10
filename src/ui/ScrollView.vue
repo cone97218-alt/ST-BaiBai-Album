@@ -18,9 +18,12 @@ import {
   deleteWork,
   generateArtistVariant,
   generateChapterRewrite,
+  lastReadChapter,
   loadScrolls,
+  markWorkSeen,
   pageCount,
   recoverScrollImages,
+  rememberReading,
   retryPersist,
   scroll,
   scrollGen,
@@ -28,14 +31,17 @@ import {
   setActiveWork,
   setChapterVariant,
   takeScrollFocus,
+  unseenChapters,
   visibleWorks,
   updateChapter,
+  workFolderName,
   type ScrollChapter,
   type ScrollWork,
 } from '@/state/scroll';
 import { formatDate } from './format';
 import AppDialog from './AppDialog.vue';
 import ChapterDeleteSheet from './ChapterDeleteSheet.vue';
+import WorkDeleteSheet from './WorkDeleteSheet.vue';
 import Icon from './Icon.vue';
 import SealIcon from './SealIcon.vue';
 import RedrawSheet from './RedrawSheet.vue';
@@ -52,6 +58,8 @@ const reader = ref<{ workId: string; chapterId: string; page: number } | null>(n
 const redraw = ref<{ work: ScrollWork; chapter: ScrollChapter; mode?: 'artist' | 'rewrite' } | null>(null);
 const redrawBusy = ref(false);
 const deleteTarget = ref<{ work: ScrollWork; chapter: ScrollChapter } | null>(null);
+const workDeleteTarget = ref<ScrollWork | null>(null);
+const workDeleteBusy = ref(false);
 
 interface DialogRequest {
   title: string;
@@ -89,6 +97,14 @@ const readerChapter = computed<ScrollChapter | null>(
   () => readerWork.value?.chapters.find((chapter) => chapter.id === reader.value?.chapterId) ?? null,
 );
 const readerPages = computed(() => (readerChapter.value ? chapterPages(readerChapter.value) : []));
+
+// 覆盖导入/删除作品后，之前选中的作品可能已经不存在：自动退回书架，避免空白详情页。
+watch(selectedWork, (work) => {
+  if (!work && mode.value === 'detail') {
+    mode.value = 'shelf';
+    selectedId.value = '';
+  }
+});
 const readerChapterTitle = computed(() => {
   if (!readerWork.value || !readerChapter.value) return '';
   const title = chapterDisplayTitle(readerWork.value, readerChapter.value);
@@ -101,6 +117,7 @@ function openWork(work: ScrollWork): void {
   selectedId.value = work.id;
   setActiveWork(work.id);
   mode.value = 'detail';
+  markWorkSeen(work.id);
 }
 
 function back(): void {
@@ -125,8 +142,16 @@ function saved(work: ScrollWork): void {
   mode.value = 'detail';
 }
 
-function openReader(work: ScrollWork, chapter: ScrollChapter, page = 0): void {
-  reader.value = { workId: work.id, chapterId: chapter.id, page };
+function openReader(work: ScrollWork, chapter: ScrollChapter, page?: number): void {
+  const start = page ?? chapter.lastReadPage ?? 0;
+  reader.value = { workId: work.id, chapterId: chapter.id, page: start };
+  // 打开就算“读过这一话”，并记住位置；翻页时会持续更新。
+  rememberReading(work.id, chapter.id, start);
+}
+
+function onReaderProgress(pageIndex: number): void {
+  if (!readerWork.value || !readerChapter.value) return;
+  rememberReading(readerWork.value.id, readerChapter.value.id, pageIndex);
 }
 
 function openRedraw(work: ScrollWork, chapter: ScrollChapter): void {
@@ -163,21 +188,37 @@ async function doRedraw(payload: {
 }
 
 function continueReading(work: ScrollWork): void {
-  const chapter = work.chapters[work.chapters.length - 1];
-  if (chapter) openReader(work, chapter, 0);
+  const chapter = lastReadChapter(work);
+  if (chapter) openReader(work, chapter);
 }
 
-async function removeWork(work: ScrollWork): Promise<void> {
-  const ok = await askConfirm({
-    title: '删除这本画卷？',
-    text: `共 ${work.chapters.length} 话、${pageCount(work)} 页。只删除画卷目录，图片仍然留在柏宝汇图库里（目录：柏宝绘_画卷_${work.title}）。`,
-    confirmText: '删除画卷',
-    danger: true,
-  });
-  if (!ok) return;
-  deleteWork(work.id);
-  if (selectedId.value === work.id) back();
-  showToast('画卷目录已删除，图片仍在柏宝汇', 'info');
+function removeWork(work: ScrollWork): void {
+  if (workDeleteBusy.value) return;
+  workDeleteTarget.value = work;
+}
+
+async function doDeleteWork(deleteFiles: boolean): Promise<void> {
+  const work = workDeleteTarget.value;
+  if (!work || workDeleteBusy.value) return;
+  workDeleteTarget.value = null;
+  workDeleteBusy.value = true;
+  try {
+    const stats = await deleteWork(work.id, { deleteImages: deleteFiles });
+    if (selectedId.value === work.id) back();
+    if (!deleteFiles) {
+      showToast('画卷目录已删除，图片仍留在柏宝绘', 'info', 6000);
+    } else if (stats.failed) {
+      showToast(
+        `画卷已删除；${stats.files} 张图已删，${stats.failed} 张没删掉，仍留在柏宝绘`,
+        'warning',
+        8000,
+      );
+    } else {
+      showToast(`画卷和 ${stats.files} 张图已删除`, 'info', 6000);
+    }
+  } finally {
+    workDeleteBusy.value = false;
+  }
 }
 
 async function recoverImages(work: ScrollWork): Promise<void> {
@@ -187,7 +228,7 @@ async function recoverImages(work: ScrollWork): Promise<void> {
   }
   const ok = await askConfirm({
     title: '找回画卷图片？',
-    text: `会扫描柏宝汇里的「柏宝绘_画卷_${work.title}」文件夹，把还没进画卷的图接回来。已经收录的图不会重复加入。`,
+    text: `会扫描柏宝汇里的「${workFolderName(work)}」文件夹，把还没进画卷的图接回来。已经收录的图不会重复加入。`,
     confirmText: '开始找回',
   });
   if (!ok) return;
@@ -198,22 +239,37 @@ function removeChapter(work: ScrollWork, chapter: ScrollChapter): void {
   deleteTarget.value = { work, chapter };
 }
 
-function doDeleteCurrent(): void {
+async function doDeleteCurrent(deleteFiles: boolean): Promise<void> {
   const target = deleteTarget.value;
   if (!target) return;
   const label = chapterVersionLabel(target.chapter);
   deleteTarget.value = null;
-  if (deleteChapterVersion(target.work.id, target.chapter.id)) {
-    showToast(`已删除当前版本「${label}」；图片仍留在柏宝汇`, 'info', 5000);
+  const stats = await deleteChapterVersion(target.work.id, target.chapter.id, {
+    deleteImages: deleteFiles,
+  });
+  if (!deleteFiles) {
+    showToast(`已删除当前版本「${label}」；图片仍留在柏宝绘`, 'info', 5000);
+  } else if (stats.failed) {
+    showToast(`已删除「${label}」；${stats.files} 张图已删，${stats.failed} 张没删掉`, 'warning', 7000);
+  } else {
+    showToast(`已删除「${label}」和 ${stats.files} 张图`, 'info', 5000);
   }
 }
 
-function doDeleteAll(): void {
+async function doDeleteAll(deleteFiles: boolean): Promise<void> {
   const target = deleteTarget.value;
   if (!target) return;
   deleteTarget.value = null;
-  deleteChapter(target.work.id, target.chapter.id);
-  showToast('已删除这一话的所有版本；图片仍留在柏宝汇', 'info', 5000);
+  const stats = await deleteChapter(target.work.id, target.chapter.id, {
+    deleteImages: deleteFiles,
+  });
+  if (!deleteFiles) {
+    showToast('已删除这一话的所有版本；图片仍留在柏宝绘', 'info', 5000);
+  } else if (stats.failed) {
+    showToast(`这一话已删除；${stats.files} 张图已删，${stats.failed} 张没删掉`, 'warning', 7000);
+  } else {
+    showToast(`这一话和 ${stats.files} 张图已删除`, 'info', 5000);
+  }
 }
 
 async function renameChapter(work: ScrollWork, chapter: ScrollChapter): Promise<void> {
@@ -250,6 +306,7 @@ function applyFocus(): void {
   selectedId.value = work.id;
   setActiveWork(work.id);
   mode.value = 'detail';
+  markWorkSeen(work.id);
   if (focus.openRedraw) {
     redraw.value = { work, chapter, mode: focus.redrawMode };
   }
@@ -333,6 +390,7 @@ onMounted(() => {
                   <img v-if="work.cover" :src="work.cover" :alt="work.title" loading="lazy" />
                   <span v-else class="bba-work-cover-empty"><SealIcon :size="24" /></span>
                   <em v-if="work.id === scroll.activeId">当前</em>
+                  <span v-if="unseenChapters(work)" class="bba-work-new">新 {{ unseenChapters(work) }}</span>
                   <span v-if="work.chapters.length" class="bba-work-progress">已画 {{ work.chapters.length }} 话</span>
                 </div>
                 <div class="bba-work-info">
@@ -403,8 +461,9 @@ onMounted(() => {
                 </div>
                 <p>
                   <button type="button" @click="jumpToFloor(chapter.floors[0])">{{ floorText(chapter.floors) }}</button>
-                  · {{ chapterPageCount(chapter) }} 页 ·
-                  {{ chapterActiveArtistName(chapter) || '无画师串' }} · {{ formatDate(chapterActiveCreatedAt(chapter)) }}
+                  · {{ chapterPageCount(chapter) }} 页
+                  <template v-if="chapter.lastReadPage"> · 读到第 {{ chapter.lastReadPage + 1 }} 页</template>
+                  · {{ chapterActiveArtistName(chapter) || '无画师串' }} · {{ formatDate(chapterActiveCreatedAt(chapter)) }}
                 </p>
               </div>
               <div class="bba-chapter-actions">
@@ -424,7 +483,7 @@ onMounted(() => {
                 <img :src="imageSrc(pageItem.path)" alt="" loading="lazy" />
                 <span>{{ pageIndex + 1 }}</span>
               </button>
-              <button class="bba-page-more" type="button" @click="openReader(selectedWork, chapter, 0)">
+              <button class="bba-page-more" type="button" @click="openReader(selectedWork, chapter)">
                 阅读本话
               </button>
             </div>
@@ -451,6 +510,14 @@ onMounted(() => {
       @delete-all="doDeleteAll"
     />
 
+    <WorkDeleteSheet
+      v-if="workDeleteTarget"
+      :work="workDeleteTarget"
+      @close="workDeleteTarget = null"
+      @delete-catalog="doDeleteWork(false)"
+      @delete-all="doDeleteWork(true)"
+    />
+
     <AppDialog
       v-if="dialog"
       v-bind="dialog"
@@ -471,6 +538,7 @@ onMounted(() => {
       :start-index="reader.page"
       :title="readerWork.title"
       :chapter-title="readerChapterTitle"
+      @progress="onReaderProgress"
       @close="reader = null"
     />
   </div>
@@ -801,6 +869,25 @@ onMounted(() => {
   font-size: 9px;
   letter-spacing: 0.04em;
   backdrop-filter: blur(6px);
+}
+/* 新章节角标：比“当前”更醒目，点进作品后自动消失。 */
+.bba-work-new {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  padding: 2px 7px;
+  border-radius: 20px;
+  background: var(--bba-accent);
+  color: var(--bba-strong-text);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+.bba-scroll-view.is-list .bba-work-new {
+  right: 4px;
+  top: 4px;
+  font-size: 8px;
 }
 .bba-detail-hero {
   position: relative;

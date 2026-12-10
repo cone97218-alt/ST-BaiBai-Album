@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { album } from '@/state/album';
-import { chapterPageCount, loadScrolls, scroll } from '@/state/scroll';
+import { chapterPageCount, loadScrolls, scroll, totalUnseen } from '@/state/scroll';
 import SealIcon from './SealIcon.vue';
 import Icon from './Icon.vue';
 import { setView, ui } from './uiState';
@@ -45,7 +45,8 @@ function go(view: 'album' | 'scroll'): void {
           <strong>画卷</strong>
           <small>{{ scroll.works.length }} 本 · {{ scrollPages }} 页</small>
         </span>
-        <em v-if="ui.view === 'scroll'">当前</em>
+        <em v-if="totalUnseen" class="bba-view-new">{{ totalUnseen > 9 ? '9+' : totalUnseen }} 新</em>
+        <em v-else-if="ui.view === 'scroll'">当前</em>
       </button>
 
       <footer class="bba-view-card-foot">以后的新功能也从这里进</footer>
@@ -145,6 +146,13 @@ function go(view: 'album' | 'scroll'): void {
   font-size: 9px;
   font-style: normal;
   color: var(--bba-accent);
+}
+.bba-view-item em.bba-view-new {
+  padding: 2px 6px;
+  border-radius: 20px;
+  background: var(--bba-accent);
+  color: var(--bba-strong-text);
+  font-weight: 600;
 }
 .bba-view-card-foot {
   padding: 8px 9px 5px;

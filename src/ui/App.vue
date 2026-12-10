@@ -13,6 +13,7 @@ import {
 } from '@/state/album';
 import { formatDate, formatClock } from './format';
 import { showToast, ui } from './uiState';
+import BackupSheet from './BackupSheet.vue';
 import Cover from './Cover.vue';
 import CharacterMenu from './CharacterMenu.vue';
 import FloorPrompt from './FloorPrompt.vue';
@@ -23,10 +24,11 @@ import SealIcon from './SealIcon.vue';
 import SettingsSheet from './SettingsSheet.vue';
 import Tile from './Tile.vue';
 import ViewMenu from './ViewMenu.vue';
-import { loadScrolls } from '@/state/scroll';
+import { loadScrolls, totalUnseen } from '@/state/scroll';
 
 const scrollEl = ref<HTMLElement>();
 const searchEl = ref<HTMLInputElement>();
+const backupOpen = ref(false);
 let savedScroll = 0;
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -172,8 +174,13 @@ const allCovers = computed(() => characters.value.slice(0, 4));
 
 async function doRefreshCurrent(): Promise<void> {
   if (ui.view === 'scroll') {
-    await loadScrolls();
-    showToast('画卷目录已重新读取', 'success');
+    const ok = await loadScrolls();
+    // loadScrolls 在“正在生成 / 上次保存失败”时会跳过读盘，不能一律报成功。
+    showToast(
+      ok ? '画卷目录已重新读取' : '这次没有重新读取：正在画图或上次保存还没成功',
+      ok ? 'success' : 'warning',
+      5000,
+    );
   } else {
     await doRefresh();
   }
@@ -305,6 +312,7 @@ function close(): void {
   ui.settingsOpen = false;
   ui.floorPrompt = null;
   ui.viewMenuOpen = false;
+  backupOpen.value = false;
   if (refreshTimer) {
     clearTimeout(refreshTimer);
     refreshTimer = null;
@@ -313,6 +321,13 @@ function close(): void {
 
 function onKey(e: KeyboardEvent): void {
   if (!ui.open) return;
+  if (backupOpen.value) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      backupOpen.value = false;
+    }
+    return;
+  }
   if (ui.view !== 'album') {
     // 对话框/编辑器自己处理键盘，不能让 Esc 顺手把整个相册关掉。
     if (hostDocument.querySelector('.bba-dialog-scrim, .bba-scroll-editor')) return;
@@ -404,7 +419,9 @@ watch(
         ui.pendingCharacter = '';
       }
       await refreshAlbum();
+      // 相册页也顺手读一次画卷目录：视图菜单的统计和新章节角标要能立刻显示。
       if (ui.view === 'scroll' || ui.floorPrompt !== null) await loadScrolls();
+      else void loadScrolls();
       resetHero();
       startHero();
     } else {
@@ -506,6 +523,7 @@ onBeforeUnmount(() => {
             >
               <i v-if="ui.view === 'album'" class="fa-solid fa-images" aria-hidden="true" />
               <SealIcon v-else :size="18" />
+              <i v-if="totalUnseen" class="bba-logo-badge">{{ totalUnseen > 9 ? '9+' : totalUnseen }}</i>
             </button>
             <div class="bba-brand-text">
               <strong>{{ ui.view === 'scroll' ? '画卷' : '相册' }}</strong>
@@ -524,6 +542,15 @@ onBeforeUnmount(() => {
             </button>
             <button class="bba-round-btn" type="button" aria-label="刷新" @click="doRefreshCurrent">
               <Icon name="refresh" :size="17" />
+            </button>
+            <button
+              class="bba-round-btn"
+              type="button"
+              aria-label="备份与恢复"
+              title="备份与恢复：导出/导入画卷和收藏"
+              @click="backupOpen = true"
+            >
+              <Icon name="download" :size="17" />
             </button>
             <button class="bba-round-btn" type="button" aria-label="设置" @click="ui.settingsOpen = true">
               <Icon name="settings" :size="17" />
@@ -703,6 +730,8 @@ onBeforeUnmount(() => {
 
     <SettingsSheet :open="ui.settingsOpen" @close="ui.settingsOpen = false" />
 
+    <BackupSheet v-if="backupOpen" @close="backupOpen = false" />
+
     <Transition name="bba-toast">
       <div v-if="ui.toast" class="bba-toast" :class="`is-${ui.toastKind}`">{{ ui.toast }}</div>
     </Transition>
@@ -797,6 +826,7 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 .bba-logo {
+  position: relative;
   width: 32px;
   height: 32px;
   flex: none;
@@ -815,6 +845,25 @@ onBeforeUnmount(() => {
 }
 .bba-logo:active {
   transform: scale(0.94);
+}
+/* 新章节角标：贴在左上角切换按钮上，点进对应作品后消失 */
+.bba-logo-badge {
+  position: absolute;
+  top: -5px;
+  right: -6px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  display: grid;
+  place-items: center;
+  border-radius: 20px;
+  background: var(--bba-accent);
+  color: var(--bba-strong-text);
+  font-size: 8.5px;
+  font-style: normal;
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.35);
 }
 .bba-brand-text {
   display: flex;

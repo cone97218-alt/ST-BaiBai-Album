@@ -5,7 +5,7 @@ import { getSTContext, hostWindow } from './env';
  * 自己上传时走 ST 现有 /api/images/upload，落到专用封面目录，和百宝汇的图片管理同一套。
  */
 
-const COVER_FOLDER = '柏宝绘_画卷_封面';
+export const COVER_FOLDER = '柏宝绘_画卷_封面';
 const MAX_BYTES = 12 * 1024 * 1024;
 
 function fileToBase64(file: File): Promise<string> {
@@ -75,4 +75,24 @@ export async function uploadScrollCover(file: File): Promise<string> {
 /** 把百宝汇/ST 的未编码路径变成可放进 <img src> 的地址。 */
 export function imageSrc(path: string): string {
   return encodePath(path);
+}
+
+/** 从 <img src> 形式的地址还原成 `/user/images/...` 路径（删除文件时要用未编码路径）。 */
+export function coverPathFromSrc(src: string): string {
+  return String(src || '')
+    .replace(/^\/+/, '')
+    .split('/')
+    .map((segment) => {
+      try {
+        return decodeURIComponent(segment);
+      } catch {
+        return segment;
+      }
+    })
+    .join('/');
+}
+
+/** 只认“上传到封面文件夹”的图；正文页不能因为被拿来当封面就在换封面时删掉。 */
+export function isUploadedCover(src: string): boolean {
+  return coverPathFromSrc(src).includes(`${COVER_FOLDER}/`);
 }

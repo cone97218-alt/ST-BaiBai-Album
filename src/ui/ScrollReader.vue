@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { imageSrc } from '@/core/cover';
 import { copyText, hostWindow } from '@/core/env';
 import { getImageMeta } from '@/core/images';
@@ -15,17 +15,35 @@ const props = defineProps<{
   title: string;
   chapterTitle: string;
 }>();
-const emit = defineEmits<{ (e: 'close'): void }>();
+const emit = defineEmits<{
+  (e: 'close'): void;
+  (e: 'progress', index: number): void;
+}>();
+
+const HINT_KEY = 'bba:reader-tap-hint';
 
 const index = ref(0);
 const promptOpen = ref(false);
 const promptLoading = ref(false);
 const promptText = ref('');
 const promptError = ref('');
+const chromeVisible = ref(true);
+const showHint = ref(false);
+const ready = ref(false);
+const failed = ref(false);
+const prevSrc = ref('');
+const dragX = ref(0);
+const dragging = ref(false);
+const stageEl = ref<HTMLElement>();
+let hintTimer: ReturnType<typeof setTimeout> | null = null;
 
 const page = computed(() => props.pages[index.value] ?? null);
 const src = computed(() => (page.value ? imageSrc(page.value.path) : ''));
-const progress = computed(() => props.pages.length ? ((index.value + 1) / props.pages.length) * 100 : 0);
+const progress = computed(() => (props.pages.length ? ((index.value + 1) / props.pages.length) * 100 : 0));
+const trackStyle = computed(() => ({
+  transform: `translate3d(${dragX.value}px, 0, 0)`,
+  transition: dragging.value ? 'none' : 'transform 0.18s ease',
+}));
 
 function clamp(value: number): number {
   return Math.max(0, Math.min(props.pages.length - 1, value));
@@ -33,23 +51,84 @@ function clamp(value: number): number {
 
 function go(delta: number): void {
   const next = clamp(index.value + delta);
+  dragX.value = 0;
   if (next !== index.value) index.value = next;
 }
 
-function preload(): void {
-  for (const offset of [1, 2, -1]) {
+/** 右→左阅读时，屏幕左侧才是“下一页”。所有入口都走这里，避免两套方向判断。 */
+function backwardDir(): number {
+  return settings.scrollRtl ? 1 : -1;
+}
+function forwardDir(): number {
+  return settings.scrollRtl ? -1 : 1;
+}
+
+function preloadAround(): void {
+  for (const offset of [1, 2, 3, -1, -2]) {
     const target = props.pages[index.value + offset];
     if (!target) continue;
-    try {
-      const img = new hostWindow.Image();
-      img.decoding = 'async';
-      img.src = imageSrc(target.path);
-      img.decode?.().catch(() => {});
-    } catch {
-      /* ignore */
-    }
+    warm(imageSrc(target.path), offset === 1 || offset === -1);
   }
 }
+
+const warmed = new Set<string>();
+function warm(url: string, decode = false): void {
+  if (!url || warmed.has(url)) return;
+  if (warmed.size > 240) warmed.clear();
+  warmed.add(url);
+  try {
+    const img = new hostWindow.Image();
+    img.decoding = 'async';
+    img.src = url;
+    if (decode) img.decode?.().catch(() => {});
+  } catch {
+    /* ignore */
+  }
+}
+
+function onImageLoad(): void {
+  ready.value = true;
+  failed.value = false;
+}
+
+function onImageError(): void {
+  ready.value = true;
+  failed.value = true;
+}
+
+watch(
+  src,
+  (value, previous) => {
+    if (previous && previous !== value) prevSrc.value = previous;
+    ready.value = false;
+    failed.value = false;
+    if (!value) return;
+    warm(value, true);
+    preloadAround();
+    // 缓存命中时 load 事件可能已经错过，下一拍再确认一次。
+    void nextTick(() => {
+      const img = stageEl.value?.querySelector<HTMLImageElement>('.bba-reader-page.is-top');
+      if (img?.complete && img.naturalWidth > 0) ready.value = true;
+    });
+  },
+  { immediate: true },
+);
+
+watch(index, (value) => {
+  promptOpen.value = false;
+  promptText.value = '';
+  promptError.value = '';
+  emit('progress', value);
+  preloadAround();
+});
+
+watch(
+  () => props.startIndex,
+  (value) => {
+    index.value = clamp(value || 0);
+  },
+  { immediate: true },
+);
 
 async function loadPrompt(): Promise<void> {
   const current = page.value;
@@ -79,22 +158,70 @@ async function copyPrompt(): Promise<void> {
   showToast('提示词已复制', 'success');
 }
 
-let pointerStart: { x: number; y: number } | null = null;
+/* —— 点按 / 拖动：整块舞台都是翻页区，中间留给“显示/隐藏工具栏” —— */
+let start: { x: number; y: number; at: number } | null = null;
+let pointerId = -1;
+let moved = false;
 
 function onPointerDown(event: PointerEvent): void {
   if (event.button !== 0) return;
-  pointerStart = { x: event.clientX, y: event.clientY };
-  (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+  if ((event.target as HTMLElement).closest('button')) return;
+  start = { x: event.clientX, y: event.clientY, at: Date.now() };
+  pointerId = event.pointerId;
+  moved = false;
+  dragX.value = 0;
+  dragging.value = true;
+  try {
+    stageEl.value?.setPointerCapture?.(event.pointerId);
+  } catch {
+    /* 合成事件/老浏览器不支持捕获时不影响点按 */
+  }
+}
+
+function onPointerMove(event: PointerEvent): void {
+  if (!dragging.value || !start) return;
+  const dx = event.clientX - start.x;
+  const dy = event.clientY - start.y;
+  if (Math.abs(dx) < 6 || Math.abs(dx) < Math.abs(dy)) return;
+  moved = true;
+  const atEdge = (index.value <= 0 && dx > 0) || (index.value >= props.pages.length - 1 && dx < 0);
+  dragX.value = atEdge ? dx * 0.32 : dx;
 }
 
 function onPointerUp(event: PointerEvent): void {
-  if (!pointerStart) return;
-  const dx = event.clientX - pointerStart.x;
-  const dy = event.clientY - pointerStart.y;
-  pointerStart = null;
-  if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy)) return;
-  const forward = settings.scrollRtl ? dx > 0 : dx < 0;
-  go(forward ? 1 : -1);
+  if (!dragging.value || !start) return;
+  const dx = event.clientX - start.x;
+  const dy = event.clientY - start.y;
+  const elapsed = Date.now() - start.at;
+  dragging.value = false;
+  start = null;
+  if (pointerId >= 0) {
+    try {
+      stageEl.value?.releasePointerCapture?.(pointerId);
+    } catch {
+      /* ignore */
+    }
+    pointerId = -1;
+  }
+  if (Math.abs(dx) >= 52 && Math.abs(dx) > Math.abs(dy)) {
+    go(dx < 0 ? forwardDir() : backwardDir());
+    return;
+  }
+  dragX.value = 0;
+  if (moved || Math.abs(dy) > 12 || elapsed > 700) return;
+  const rect = stageEl.value?.getBoundingClientRect();
+  if (!rect) return;
+  const x = event.clientX - rect.left;
+  if (x < rect.width * 0.34) go(backwardDir());
+  else if (x > rect.width * 0.66) go(forwardDir());
+  else chromeVisible.value = !chromeVisible.value;
+}
+
+function onPointerCancel(): void {
+  dragging.value = false;
+  dragX.value = 0;
+  start = null;
+  pointerId = -1;
 }
 
 function onKey(event: KeyboardEvent): void {
@@ -107,43 +234,111 @@ function onKey(event: KeyboardEvent): void {
   }
   if (event.key === 'ArrowLeft' || event.key === 'a' || event.key === 'A') {
     event.preventDefault();
-    go(settings.scrollRtl ? 1 : -1);
+    go(backwardDir());
   } else if (event.key === 'ArrowRight' || event.key === 'd' || event.key === 'D') {
     event.preventDefault();
-    go(settings.scrollRtl ? -1 : 1);
+    go(forwardDir());
+  } else if (event.key === ' ' || event.key === 'Spacebar') {
+    event.preventDefault();
+    go(event.shiftKey ? backwardDir() : forwardDir());
   }
 }
 
-watch(index, () => {
-  promptOpen.value = false;
-  promptText.value = '';
-  promptError.value = '';
-  preload();
-});
-
-watch(() => props.startIndex, (value) => {
-  index.value = clamp(value || 0);
-}, { immediate: true });
+function markHintSeen(): void {
+  try {
+    hostWindow.localStorage.setItem(HINT_KEY, '1');
+  } catch {
+    /* ignore */
+  }
+}
 
 onMounted(() => {
   index.value = clamp(props.startIndex || 0);
-  preload();
+  preloadAround();
+  // 第一次进阅读器才提示“点左右两侧翻页”，之后不再打扰。
+  try {
+    if (!hostWindow.localStorage.getItem(HINT_KEY) && props.pages.length > 1) {
+      showHint.value = true;
+      hintTimer = setTimeout(() => {
+        showHint.value = false;
+        markHintSeen();
+      }, 3200);
+    }
+  } catch {
+    /* ignore */
+  }
   hostWindow.addEventListener('keydown', onKey);
 });
 
 onBeforeUnmount(() => {
   hostWindow.removeEventListener('keydown', onKey);
+  if (hintTimer) clearTimeout(hintTimer);
+  if (showHint.value) markHintSeen();
 });
 </script>
 
 <template>
-  <div
-    class="bba-reader"
-    :class="{ 'is-list': settings.scrollSkin === 'list' }"
-    @pointerdown="onPointerDown"
-    @pointerup="onPointerUp"
-  >
-    <header class="bba-reader-head">
+  <div class="bba-reader" :class="{ 'is-list': settings.scrollSkin === 'list' }">
+    <div
+      ref="stageEl"
+      class="bba-reader-stage"
+      @pointerdown="onPointerDown"
+      @pointermove="onPointerMove"
+      @pointerup="onPointerUp"
+      @pointercancel="onPointerCancel"
+    >
+      <div class="bba-reader-track" :style="trackStyle">
+        <img
+          v-if="prevSrc"
+          class="bba-reader-page is-under"
+          :src="prevSrc"
+          alt=""
+          decoding="async"
+          draggable="false"
+        />
+        <img
+          v-if="src"
+          :key="src"
+          class="bba-reader-page is-top"
+          :class="{ 'is-ready': ready }"
+          :src="src"
+          :alt="`${title} ${chapterTitle} 第 ${index + 1} 页`"
+          decoding="async"
+          draggable="false"
+          @load="onImageLoad"
+          @error="onImageError"
+        />
+      </div>
+
+      <div v-if="src && !ready" class="bba-reader-wait"><i /></div>
+      <p v-if="failed" class="bba-reader-error">这一页图片没加载出来，检查柏宝绘图库里的文件是否还在。</p>
+
+      <button
+        class="bba-reader-nav is-left"
+        type="button"
+        :aria-label="settings.scrollRtl ? '下一页' : '上一页'"
+        :disabled="settings.scrollRtl ? index >= pages.length - 1 : index <= 0"
+        @click.stop="go(backwardDir())"
+      >
+        <Icon name="chevronLeft" :size="26" />
+      </button>
+
+      <button
+        class="bba-reader-nav is-right"
+        type="button"
+        :aria-label="settings.scrollRtl ? '上一页' : '下一页'"
+        :disabled="settings.scrollRtl ? index <= 0 : index >= pages.length - 1"
+        @click.stop="go(forwardDir())"
+      >
+        <Icon name="chevronRight" :size="26" />
+      </button>
+
+      <Transition name="bba-hint">
+        <p v-if="showHint" class="bba-reader-hint">点左右两侧翻页 · 中间隐藏工具栏</p>
+      </Transition>
+    </div>
+
+    <header class="bba-reader-head" :class="{ 'is-hidden': !chromeVisible }">
       <button class="bba-reader-btn" type="button" aria-label="返回" @click="emit('close')">
         <Icon name="chevronLeft" :size="18" />
       </button>
@@ -161,41 +356,7 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <div class="bba-reader-stage">
-      <button
-        class="bba-reader-nav is-left"
-        type="button"
-        :aria-label="settings.scrollRtl ? '下一页' : '上一页'"
-        :disabled="settings.scrollRtl ? index >= pages.length - 1 : index <= 0"
-        @click.stop="go(settings.scrollRtl ? 1 : -1)"
-      >
-        <Icon name="chevronLeft" :size="26" />
-      </button>
-
-      <Transition name="bba-page" mode="out-in">
-        <img
-          v-if="src"
-          :key="src"
-          class="bba-reader-page"
-          :src="src"
-          :alt="`${title} ${chapterTitle} 第 ${index + 1} 页`"
-          decoding="async"
-          draggable="false"
-        />
-      </Transition>
-
-      <button
-        class="bba-reader-nav is-right"
-        type="button"
-        :aria-label="settings.scrollRtl ? '上一页' : '下一页'"
-        :disabled="settings.scrollRtl ? index <= 0 : index >= pages.length - 1"
-        @click.stop="go(settings.scrollRtl ? -1 : 1)"
-      >
-        <Icon name="chevronRight" :size="26" />
-      </button>
-    </div>
-
-    <footer class="bba-reader-foot">
+    <footer class="bba-reader-foot" :class="{ 'is-hidden': !chromeVisible }">
       <div class="bba-reader-bar"><i :style="{ width: `${progress}%` }" /></div>
       <span>{{ index + 1 }} / {{ pages.length }}</span>
     </footer>
@@ -225,23 +386,100 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .bba-reader {
+  /* 阅读器挂在相册面板里，而面板的 backdrop-filter 会让 fixed 退化成“相对面板”。
+     用 vw/vh + 居中位移强制铺满真实视口，而不是面板的 90vh。 */
   position: fixed;
-  inset: 0;
+  left: 50%;
+  top: 50%;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  transform: translate(-50%, -50%);
   z-index: 100030;
-  display: flex;
-  flex-direction: column;
+  overflow: hidden;
   background: #08080b;
   color: #f4f2ef;
-  touch-action: pan-y;
+  touch-action: pinch-zoom;
+}
+.bba-reader-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  touch-action: pinch-zoom;
+  cursor: default;
+}
+.bba-reader-track {
+  position: absolute;
+  inset: 0;
+  will-change: transform;
+}
+/* 整页铺满：竖图占满高度、横图占满宽度，不再缩成中间一小块 */
+.bba-reader-page {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.bba-reader-page.is-under {
+  opacity: 0.85;
+}
+.bba-reader-page.is-top {
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+.bba-reader-page.is-top.is-ready {
+  opacity: 1;
+}
+.bba-reader-wait {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 26px;
+  height: 26px;
+  margin: -13px 0 0 -13px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.16);
+  border-top-color: rgba(255, 255, 255, 0.7);
+  animation: bba-reader-spin 0.8s linear infinite;
+  pointer-events: none;
+}
+@keyframes bba-reader-spin {
+  to { transform: rotate(360deg); }
+}
+.bba-reader-error {
+  position: absolute;
+  left: 50%;
+  top: 54%;
+  width: min(320px, 82%);
+  margin: 0;
+  transform: translateX(-50%);
+  text-align: center;
+  font-size: 11px;
+  line-height: 1.7;
+  color: #ffb3ac;
+  pointer-events: none;
 }
 .bba-reader-head {
-  flex: none;
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  z-index: 3;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: max(12px, env(safe-area-inset-top)) 14px 10px;
-  background: linear-gradient(to bottom, rgba(8, 8, 11, 0.96), transparent);
-  z-index: 3;
+  padding: max(12px, env(safe-area-inset-top)) 14px 22px;
+  background: linear-gradient(to bottom, rgba(8, 8, 11, 0.9), rgba(8, 8, 11, 0.55) 55%, transparent);
+  transition: opacity 0.2s ease;
+}
+.bba-reader-head.is-hidden,
+.bba-reader-foot.is-hidden {
+  opacity: 0;
+  pointer-events: none;
 }
 .bba-reader-title {
   flex: 1;
@@ -249,6 +487,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 1px;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.6);
 }
 .bba-reader-title strong {
   font-size: 13px;
@@ -259,7 +498,7 @@ onBeforeUnmount(() => {
 }
 .bba-reader-title small {
   font-size: 10px;
-  color: rgba(255, 255, 255, 0.45);
+  color: rgba(255, 255, 255, 0.6);
   letter-spacing: 0.04em;
 }
 .bba-reader-actions {
@@ -273,37 +512,19 @@ onBeforeUnmount(() => {
   place-items: center;
   border: 0;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.08);
-  color: rgba(255, 255, 255, 0.86);
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.88);
   cursor: pointer;
+  backdrop-filter: blur(6px);
 }
 .bba-reader-btn.is-on {
-  background: rgba(255, 157, 122, 0.2);
+  background: rgba(255, 157, 122, 0.22);
   color: #ffb69c;
 }
 .bba-reader-btn.is-small {
   width: 28px;
   height: 28px;
   background: rgba(255, 255, 255, 0.07);
-}
-.bba-reader-stage {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 4px 6px;
-}
-.bba-reader-page {
-  max-width: 100%;
-  max-height: 100%;
-  width: auto;
-  height: auto;
-  object-fit: contain;
-  border-radius: 2px;
-  box-shadow: 0 20px 60px -20px rgba(0, 0, 0, 0.9);
-  user-select: none;
 }
 .bba-reader-nav {
   position: absolute;
@@ -317,7 +538,7 @@ onBeforeUnmount(() => {
   border: 0;
   border-radius: 14px;
   background: rgba(255, 255, 255, 0.045);
-  color: rgba(255, 255, 255, 0.5);
+  color: rgba(255, 255, 255, 0.55);
   cursor: pointer;
   opacity: 0;
   transition: opacity 0.2s ease, background 0.2s ease;
@@ -340,22 +561,28 @@ onBeforeUnmount(() => {
   right: 12px;
 }
 .bba-reader-foot {
-  flex: none;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 3;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 5px;
-  padding: 8px 18px max(12px, env(safe-area-inset-bottom));
+  padding: 20px 18px max(12px, env(safe-area-inset-bottom));
   font-size: 10px;
-  color: rgba(255, 255, 255, 0.36);
+  color: rgba(255, 255, 255, 0.45);
   font-variant-numeric: tabular-nums;
+  background: linear-gradient(to top, rgba(8, 8, 11, 0.86), transparent);
+  transition: opacity 0.2s ease;
 }
 .bba-reader-bar {
   width: min(420px, 72%);
   height: 2px;
   overflow: hidden;
   border-radius: 2px;
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.14);
 }
 .bba-reader-bar i {
   display: block;
@@ -369,12 +596,28 @@ onBeforeUnmount(() => {
   display: none;
 }
 .bba-reader.is-list .bba-reader-head {
-  background: linear-gradient(to bottom, rgba(8, 8, 11, 0.78), transparent);
+  background: linear-gradient(to bottom, rgba(8, 8, 11, 0.72), transparent);
+}
+.bba-reader-hint {
+  position: absolute;
+  left: 50%;
+  bottom: calc(64px + env(safe-area-inset-bottom));
+  z-index: 4;
+  margin: 0;
+  padding: 7px 13px;
+  transform: translateX(-50%);
+  border-radius: 20px;
+  background: rgba(0, 0, 0, 0.62);
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 11px;
+  white-space: nowrap;
+  pointer-events: none;
+  backdrop-filter: blur(8px);
 }
 .bba-prompt {
   position: absolute;
   right: 14px;
-  bottom: 52px;
+  bottom: 64px;
   z-index: 5;
   width: min(380px, calc(100% - 28px));
   max-height: 52%;
@@ -423,12 +666,12 @@ onBeforeUnmount(() => {
 .bba-prompt-body p.is-error {
   color: #ffb3ac;
 }
-.bba-page-enter-active,
-.bba-page-leave-active {
-  transition: opacity 0.16s ease;
+.bba-hint-enter-active,
+.bba-hint-leave-active {
+  transition: opacity 0.25s ease;
 }
-.bba-page-enter-from,
-.bba-page-leave-to {
+.bba-hint-enter-from,
+.bba-hint-leave-to {
   opacity: 0;
 }
 .bba-prompt-enter-active,
@@ -443,9 +686,6 @@ onBeforeUnmount(() => {
 @media (max-width: 760px) {
   .bba-reader-nav {
     display: none;
-  }
-  .bba-reader-page {
-    max-height: 100%;
   }
 }
 </style>
