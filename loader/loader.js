@@ -94,6 +94,12 @@
     });
   }
 
+  function delay(ms) {
+    return new Promise(function (resolve) {
+      setTimeout(resolve, ms);
+    });
+  }
+
   function compareVersion(a, b) {
     var pa = String(a || '0').split('.').map(function (part) {
       return parseInt(part, 10) || 0;
@@ -266,7 +272,7 @@
 
   /**
    * 并行读多个 ref 的 version.json，每个 ref 又同时问多家镜像。
-   * 关键：不是“谁先回信用谁”，而是全部回来后按版本号选最高。
+   * 关键：不是“谁先回信用谁”，而是收集窗口内回来的，按版本号选最高。
    */
   async function fetchBestManifest(refs) {
     var entries = [];
@@ -275,64 +281,23 @@
         entries.push({ url: url, ref: ref });
       });
     });
-    var results = await Promise.all(
-      entries.map(function (entry) {
-        return fetchText(entry.url, 6000)
-          .then(function (text) {
-            var manifest = parseManifest(text);
-            manifest._ref = entry.ref;
-            manifest._url = entry.url;
-            return manifest;
-          })
-          .catch(function () {
-            return null;
-          });
-      }),
-    );
+    var results = [];
+    var jobs = entries.map(function (entry) {
+      return fetchText(entry.url, 5000)
+        .then(function (text) {
+          var manifest = parseManifest(text);
+          manifest._ref = entry.ref;
+          manifest._url = entry.url;
+          results.push(manifest);
+          return manifest;
+        })
+        .catch(function () {
+          return null;
+        });
+    });
+    // 不无限等最慢的镜像：给 3.5 秒收集窗口，窗口内回来的按版本号选最高。
+    await Promise.race([Promise.all(jobs), delay(3500)]);
     return pickBest(results);
-  }
-
-  async function resolveSha() {
-    var jobs = [
-      fetchText('https://api.github.com/repos/' + OWNER + '/' + REPO + '/commits/' + BRANCH, 5000)
-        .then(function (text) {
-          var data = JSON.parse(text);
-          if (!data || typeof data.sha !== 'string' || data.sha.length < 7) throw new Error('bad sha');
-          return data.sha;
-        })
-        .catch(function () {
-          return null;
-        }),
-      fetchText('https://ungh.cc/repos/' + OWNER + '/' + REPO + '/files/' + BRANCH, 5000)
-        .then(function (text) {
-          var data = JSON.parse(text);
-          var sha = data && data.meta && data.meta.sha;
-          if (typeof sha !== 'string' || sha.length < 7) throw new Error('bad sha');
-          return sha;
-        })
-        .catch(function () {
-          return null;
-        }),
-      fetchText(
-        'https://gh-proxy.com/https://api.github.com/repos/' +
-          OWNER +
-          '/' +
-          REPO +
-          '/commits/' +
-          BRANCH,
-        6000,
-      )
-        .then(function (text) {
-          var data = JSON.parse(text);
-          if (!data || typeof data.sha !== 'string' || data.sha.length < 7) throw new Error('bad sha');
-          return data.sha;
-        })
-        .catch(function () {
-          return null;
-        }),
-    ];
-    var results = await Promise.all(jobs);
-    return results.find(Boolean) || null;
   }
 
   function bundleUrls(refs) {
@@ -403,17 +368,9 @@
     var localVersion = currentVersion();
     var localHash = currentHash();
     try {
-      var shaPromise = resolveSha().catch(function () {
-        return null;
-      });
-      var mainManifestPromise = fetchBestManifest([BOOTSTRAP_SHA, BRANCH]);
-      var sha = await shaPromise;
-      var best = await mainManifestPromise;
-      if (sha) {
-        var shaManifest = await fetchBestManifest([sha]);
-        best = pickBest([best, shaManifest]);
-      }
-
+      // main 上已经有 raw / ghfast / gh-proxy 这些不会缓存 12 小时的源，
+      // 不需要再等 GitHub API 的 commit SHA，避免检查被限流拖到十几秒。
+      var best = await fetchBestManifest([BOOTSTRAP_SHA, BRANCH]);
       if (!best) throw new Error('所有更新源都没拿到 version.json');
       var remoteVersion = String(best.version || '');
       var remoteHash = String(best.buildHash || '').toLowerCase();
@@ -438,7 +395,7 @@
         });
       }
 
-      var refs = [best._ref, sha, BRANCH];
+      var refs = [best._ref, BRANCH];
       if (remoteVersion === BOOTSTRAP_VERSION) refs.push(BOOTSTRAP_SHA);
       var code = await fetchBundle(refs, remoteHash);
       run(code, remoteHash);
