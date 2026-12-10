@@ -611,9 +611,13 @@ onBeforeUnmount(() => {
   height: 1px;
   background: linear-gradient(to right, rgba(var(--bba-ink-rgb), 0.08), transparent);
 }
+.bba-scroll-view img {
+  display: block;
+}
 .bba-work-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  align-items: start;
   gap: 12px;
 }
 .bba-work-card {
@@ -698,6 +702,7 @@ onBeforeUnmount(() => {
 .bba-pixiv-feed {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  align-items: start;
   gap: 18px 14px;
   padding: 8px 2px 20px;
 }
@@ -801,6 +806,7 @@ onBeforeUnmount(() => {
 .bba-pixiv-chapter-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  align-items: start;
   gap: 18px 14px;
 }
 .bba-pixiv-chapter-card {
@@ -1044,6 +1050,7 @@ onBeforeUnmount(() => {
 }
 .bba-page-strip {
   display: flex;
+  align-items: flex-start;
   gap: 6px;
   margin-top: 8px;
   overflow-x: auto;
