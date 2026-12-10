@@ -13,6 +13,11 @@ const icons: Record<string, string[]> = {
   grid: ['M4 4h6v6H4z', 'M14 4h6v6h-6z', 'M4 14h6v6H4z', 'M14 14h6v6h-6z'],
   masonry: ['M4 4h6v9H4z', 'M14 4h6v5h-6z', 'M4 17h6v3H4z', 'M14 13h6v7h-6z'],
   image: ['M4 5h16v14H4z', 'M8.5 11a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z', 'M4 16l5-4 4 3 3-2 4 4'],
+  photos: [
+    'M8 4h9a2 2 0 0 1 2 2v9',
+    'M6 8h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Z',
+    'M7.5 17l2.6-2.6 2 2 1.9-1.9 2.5 2.5',
+  ],
   sparkles: ['M12 3l1.6 4.8L18 9.4l-4.4 1.6L12 16l-1.6-5L6 9.4l4.4-1.6L12 3Z', 'M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z'],
   chevronLeft: ['M15 6l-6 6 6 6'],
   chevronRight: ['M9 6l6 6-6 6'],

@@ -73,11 +73,20 @@ function toggleMode(): void {
   settings.appearance = resolvedMode.value === 'dark' ? 'light' : 'dark';
 }
 
-/* —— 顶部轮播：先按角色轮，轮到某角色时从该角色里随机抽一张 —— */
+/* —— 顶部轮播：角色洗牌，一轮内不重复；角色内部随机抽一张 —— */
 const heroGroups = ref<Array<{ name: string; items: AlbumItem[] }>>([]);
-const heroIdx = ref(0);
 const heroItem = ref<AlbumItem | null>(null);
 let heroTimer: ReturnType<typeof setInterval> | null = null;
+let heroDeck: number[] = [];
+let heroLastGroup = -1;
+
+function shuffle<T>(list: T[]): T[] {
+  for (let i = list.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [list[i], list[j]] = [list[j], list[i]];
+  }
+  return list;
+}
 
 function buildHeroGroups(): Array<{ name: string; items: AlbumItem[] }> {
   const map = new Map<string, AlbumItem[]>();
@@ -92,8 +101,17 @@ function buildHeroGroups(): Array<{ name: string; items: AlbumItem[] }> {
     .sort((a, b) => (rank.get(a.name) ?? 999) - (rank.get(b.name) ?? 999));
 }
 
-function pickHero(): void {
-  const group = heroGroups.value[heroIdx.value % Math.max(1, heroGroups.value.length)];
+function refillHeroDeck(): void {
+  const deck = heroGroups.value.map((_, i) => i);
+  shuffle(deck);
+  // 新一轮的第一个不要和上一轮最后一个相同，避免“刚看完又出现”
+  if (deck.length > 1 && deck[0] === heroLastGroup) {
+    [deck[0], deck[1]] = [deck[1], deck[0]];
+  }
+  heroDeck = deck;
+}
+
+function pickFromGroup(group: { name: string; items: AlbumItem[] } | undefined): void {
   if (!group || !group.items.length) {
     heroItem.value = null;
     return;
@@ -104,33 +122,26 @@ function pickHero(): void {
     item = list[(list.indexOf(item) + 1) % list.length];
   }
   heroItem.value = item;
-  // 时间/提示词来自原 sidecar，轮播到它时按需读一次
   void ensureItemMeta(item);
-}
-
-function resetHero(): void {
-  heroGroups.value = buildHeroGroups();
-  heroIdx.value = 0;
-  pickHero();
 }
 
 function nextHero(): void {
   if (!heroGroups.value.length) return;
-  heroIdx.value = (heroIdx.value + 1) % heroGroups.value.length;
-  pickHero();
+  if (!heroDeck.length) refillHeroDeck();
+  const groupIndex = heroDeck.shift() ?? 0;
+  heroLastGroup = groupIndex;
+  pickFromGroup(heroGroups.value[groupIndex]);
 }
 
-function prevHero(): void {
-  if (!heroGroups.value.length) return;
-  heroIdx.value = (heroIdx.value - 1 + heroGroups.value.length) % heroGroups.value.length;
-  pickHero();
-  startHero();
-}
-
-function jumpHero(index: number): void {
-  heroIdx.value = index;
-  pickHero();
-  startHero();
+function resetHero(): void {
+  heroGroups.value = buildHeroGroups();
+  heroDeck = [];
+  heroLastGroup = -1;
+  if (!heroGroups.value.length) {
+    heroItem.value = null;
+    return;
+  }
+  nextHero();
 }
 
 function stopHero(): void {
@@ -151,6 +162,8 @@ function openHero(): void {
 }
 
 const totalChars = computed(() => characters.value.length);
+/** “全部”头像用最新四张图拼成 2×2 */
+const allCovers = computed(() => characters.value.slice(0, 4));
 
 /** 一次最多渲染这么多张；大相册靠「加载更多」递增，避免上千个节点拖垮滚动。 */
 const PAGE = 240;
@@ -429,7 +442,7 @@ onBeforeUnmount(() => {
 
         <header class="bba-head">
           <div class="bba-brand">
-            <span class="bba-logo"><Icon name="image" :size="17" /></span>
+            <span class="bba-logo"><Icon name="photos" :size="20" /></span>
             <div class="bba-brand-text">
               <strong>相册</strong>
               <small>{{ album.items.length }} 张 · {{ totalChars }} 个角色</small>
@@ -470,7 +483,6 @@ onBeforeUnmount(() => {
             </Transition>
             <div class="bba-hero-veil" />
             <div class="bba-hero-body">
-              <span class="bba-hero-eyebrow">角色轮播 · {{ heroIdx + 1 }} / {{ Math.max(1, heroGroups.length) }}</span>
               <h1 class="bba-hero-title">{{ heroItem.character }}</h1>
               <p v-if="heroItem.createdAt" class="bba-hero-sub">{{ formatDate(heroItem.createdAt) }} · {{ formatClock(heroItem.createdAt) }}</p>
               <div class="bba-hero-actions">
@@ -481,23 +493,6 @@ onBeforeUnmount(() => {
                   只看这个角色
                 </button>
               </div>
-            </div>
-            <button v-if="heroGroups.length > 1" class="bba-hero-arrow is-prev" type="button" aria-label="上一个角色" @click.stop="prevHero">
-              <Icon name="chevronLeft" :size="18" />
-            </button>
-            <button v-if="heroGroups.length > 1" class="bba-hero-arrow is-next" type="button" aria-label="下一个角色" @click.stop="nextHero">
-              <Icon name="chevronRight" :size="18" />
-            </button>
-            <div v-if="heroGroups.length > 1" class="bba-hero-dots">
-              <button
-                v-for="(group, i) in heroGroups"
-                :key="group.name"
-                type="button"
-                :class="{ 'is-on': i === heroIdx }"
-                :title="group.name"
-                :aria-label="`切换到 ${group.name}`"
-                @click.stop="jumpHero(i)"
-              />
             </div>
           </div>
 
@@ -510,7 +505,12 @@ onBeforeUnmount(() => {
               :class="{ 'is-active': album.character === '__all__' }"
               @click="album.character = '__all__'"
             >
-              <span class="bba-char-avatar is-all"><Icon name="sparkles" :size="20" /></span>
+              <span class="bba-char-avatar is-all">
+                <span class="bba-collage">
+                  <img v-for="c in allCovers" :key="c.name" :src="c.cover.src" alt="" loading="lazy" />
+                  <i v-for="n in Math.max(0, 4 - allCovers.length)" :key="`e${n}`" />
+                </span>
+              </span>
               <span class="bba-char-name">全部</span>
               <span class="bba-char-count">{{ album.items.length }}</span>
             </button>
@@ -728,15 +728,14 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 .bba-logo {
-  width: 34px;
-  height: 34px;
+  width: 26px;
+  height: 32px;
   flex: none;
   display: grid;
   place-items: center;
-  border-radius: 11px;
-  color: #2a170f;
-  background: linear-gradient(140deg, #ffd1a8, #ff9d7a 55%, #ff7f9a);
-  box-shadow: 0 6px 18px -6px rgba(255, 130, 110, 0.6);
+  color: var(--bba-accent);
+  background: none;
+  box-shadow: none;
 }
 .bba-brand-text {
   display: flex;
@@ -835,19 +834,6 @@ onBeforeUnmount(() => {
   bottom: 18px;
   color: #fff;
 }
-.bba-hero-eyebrow {
-  display: inline-flex;
-  align-items: center;
-  height: 20px;
-  padding: 0 8px;
-  margin-bottom: 7px;
-  border-radius: 6px;
-  font-size: 9.5px;
-  letter-spacing: 0.16em;
-  color: rgba(255, 255, 255, 0.86);
-  background: rgba(255, 255, 255, 0.13);
-  backdrop-filter: blur(8px);
-}
 .bba-hero-title {
   margin: 0;
   font-family: var(--bba-serif);
@@ -878,58 +864,6 @@ onBeforeUnmount(() => {
 }
 .bba-hero-swap-leave-to {
   opacity: 0;
-}
-.bba-hero-arrow {
-  position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 34px;
-  height: 34px;
-  display: grid;
-  place-items: center;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 50%;
-  color: #fff;
-  background: rgba(12, 12, 16, 0.28);
-  backdrop-filter: blur(10px);
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.25s ease, background 0.2s ease;
-  z-index: 3;
-}
-.bba-hero-arrow.is-prev {
-  left: 14px;
-}
-.bba-hero-arrow.is-next {
-  right: 14px;
-}
-.bba-hero:hover .bba-hero-arrow {
-  opacity: 1;
-}
-.bba-hero-arrow:hover {
-  background: rgba(12, 12, 16, 0.5);
-}
-.bba-hero-dots {
-  position: absolute;
-  right: 20px;
-  bottom: 18px;
-  display: flex;
-  gap: 5px;
-  z-index: 3;
-}
-.bba-hero-dots button {
-  width: 13px;
-  height: 3px;
-  padding: 0;
-  border: 0;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.34);
-  cursor: pointer;
-  transition: width 0.3s var(--bba-ease), background 0.2s ease;
-}
-.bba-hero-dots button.is-on {
-  width: 24px;
-  background: #fff;
 }
 /* Hero 永远压在照片上，按钮/文字要保持「照片上的白色」，不跟随明暗反转 */
 .bba-hero .bba-cta {
@@ -1025,7 +959,26 @@ onBeforeUnmount(() => {
 }
 .bba-char-avatar.is-all {
   color: rgba(var(--bba-ink-rgb), 0.72);
-  background: linear-gradient(140deg, rgba(255, 157, 122, 0.35), rgba(126, 140, 255, 0.28));
+  background: linear-gradient(140deg, rgba(var(--bba-accent-rgb), 0.3), rgba(126, 140, 255, 0.2));
+  padding: 0;
+}
+.bba-collage {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-auto-rows: 1fr;
+  gap: 1px;
+}
+.bba-collage img,
+.bba-collage i {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.bba-collage i {
+  background: rgba(var(--bba-ink-rgb), 0.1);
 }
 .bba-char:hover .bba-char-avatar {
   transform: translateY(-1px);

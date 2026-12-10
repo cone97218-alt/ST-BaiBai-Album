@@ -54,6 +54,26 @@ export function buildChat(stripTimes = false): any[] {
 }
 
 export function installFetch(target: Window): void {
+  (target as any).STBaiBaiImage = {
+    apiVersion: 1,
+    listGallery: async () =>
+      Object.entries(FOLDERS).map(([name, files]) => ({
+        name,
+        images: files.map((file) => ({
+          file,
+          path: `/user/images/${name}/${file}`,
+          src: `/mock/${file}`,
+        })),
+      })),
+    getImageMeta: async () => ({
+      prompt: PROMPT,
+      seed: 42,
+      createdAt: NOW - 3600000,
+      meta: { backend: 'nai', model: 'nai-diffusion-4-5-full', width: 1216, height: 832 },
+    }),
+    deleteImage: async () => true,
+  };
+
   const originalFetch = target.fetch.bind(target);
   target.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;

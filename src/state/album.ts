@@ -4,11 +4,9 @@ import { currentChatId, currentCharacterName, getSTContext } from '../core/env';
 import {
   ARTIST_FOLDER,
   FOLDER_PREFIX,
-  deleteUserImage,
-  fetchSidecar,
-  imageUrl,
-  listUserImageFolders,
-  listUserImages,
+  deleteImage,
+  getImageMeta,
+  listGallery,
 } from '../core/images';
 import { parsePrompt } from '../core/prompt';
 
@@ -171,34 +169,25 @@ async function doRefresh(_force: boolean): Promise<void> {
   const seeds = seedFromCurrentChat();
 
   try {
-    const folders = (await listUserImageFolders()).filter(
-      (f) => f.startsWith(FOLDER_PREFIX) && f !== ARTIST_FOLDER,
-    );
-    const settled = await Promise.allSettled(
-      folders.map(async (folder) => ({ folder, files: await listUserImages(folder) })),
+    const folders = (await listGallery()).filter(
+      (f) => f.name.startsWith(FOLDER_PREFIX) && f.name !== ARTIST_FOLDER,
     );
 
-    let failed = 0;
     const next: AlbumItem[] = [];
     const existingById = new Map(album.items.map((item) => [item.id, item]));
     let order = 0;
-    for (const result of settled) {
-      if (result.status !== 'fulfilled') {
-        failed++;
-        continue;
-      }
-      const { folder, files } = result.value;
-      const character = folder.slice(FOLDER_PREFIX.length) || '未命名角色';
-      for (const file of files) {
-        const id = `user/images/${folder}/${file}`;
+    for (const folder of folders) {
+      const character = folder.name.slice(FOLDER_PREFIX.length) || '未命名角色';
+      for (const image of folder.images) {
+        const id = normalizePath(image.path);
         const existing = existingById.get(id);
         if (existing) {
           // 原地更新：不因为一次刷新让整页图片重新挂载。
-          existing.folder = folder;
+          existing.folder = folder.name;
           existing.character = character;
-          existing.file = file;
-          existing.src = imageUrl(folder, file);
-          existing.download = downloadName(character, file);
+          existing.file = image.file;
+          existing.src = image.src;
+          existing.download = downloadName(character, image.file);
           existing.order = order++;
           applySeed(existing, seeds.get(id));
           next.push(existing);
@@ -206,11 +195,11 @@ async function doRefresh(_force: boolean): Promise<void> {
         }
         const item: AlbumItem = {
           id,
-          folder,
+          folder: folder.name,
           character,
-          file,
-          src: imageUrl(folder, file),
-          download: downloadName(character, file),
+          file: image.file,
+          src: image.src,
+          download: downloadName(character, image.file),
           order: order++,
         };
         applySeed(item, seeds.get(id));
@@ -218,7 +207,9 @@ async function doRefresh(_force: boolean): Promise<void> {
       }
     }
 
-    if (!next.length && failed) throw new Error('图片目录读取失败，请稍后重试');
+    if (!next.length && !folders.length) {
+      album.error = '';
+    }
     let changed = next.length !== album.items.length;
     if (!changed) {
       for (let i = 0; i < next.length; i++) {
@@ -230,7 +221,6 @@ async function doRefresh(_force: boolean): Promise<void> {
     }
     if (changed) album.items = next;
     album.refreshedAt = Date.now();
-    if (failed) album.error = `${failed} 个角色目录读取失败`;
   } catch (e) {
     album.error = e instanceof Error ? e.message : String(e);
     if (!album.items.length) album.items = [];
@@ -264,9 +254,9 @@ export function ensureItemMeta(item: AlbumItem): Promise<void> {
   const task = new Promise<void>((resolve) => {
     metaQueue.push(async () => {
       try {
-        const data = await fetchSidecar(item.file);
-        if (data && typeof data === 'object') {
-          if (typeof data.prompt === 'string' && data.prompt) item.prompt = data.prompt;
+        const data = await getImageMeta(`/${item.id}`);
+        if (data) {
+          if (data.prompt) item.prompt = data.prompt;
           if (typeof data.seed === 'number') item.seed = data.seed;
           if (typeof data.createdAt === 'number') item.createdAt = data.createdAt;
           if (data.meta && typeof data.meta === 'object') item.meta = data.meta;
@@ -328,7 +318,7 @@ export const filteredItems = computed<AlbumItem[]>(() => {
 
 export async function removeItem(item: AlbumItem): Promise<boolean> {
   try {
-    await deleteUserImage(`/${item.id}`);
+    await deleteImage(`/${item.id}`);
   } catch (e) {
     album.error = e instanceof Error ? e.message : String(e);
     return false;

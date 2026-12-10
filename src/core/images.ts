@@ -1,81 +1,62 @@
-import { requestHeaders } from './env';
+import { hostWindow } from './env';
 
-/** 柏宝绘的图片目录前缀；「画师串」目录不是角色相册，排除。 */
+/**
+ * 数据全部走柏宝绘的公开接口。
+ * 相册不再自己拼 /api/images 的路径、不再自己猜 sidecar 文件名——
+ * 这两件事柏宝绘最清楚，改存储时也只改它一处。
+ */
+
 export const FOLDER_PREFIX = '柏宝绘_';
-export const ARTIST_FOLDER = '柏宝绘_画师串';
+export const ARTIST_FOLDER = '画师串预览';
 
-export class ImageStoreError extends Error {
-  constructor(message: string, readonly status?: number) {
-    super(message);
-    this.name = 'ImageStoreError';
+export interface GalleryImage {
+  file: string;
+  path: string;
+  src: string;
+}
+
+export interface GalleryFolder {
+  name: string;
+  images: GalleryImage[];
+}
+
+export interface ImageMeta {
+  prompt: string | null;
+  seed: number | null;
+  createdAt: number | null;
+  meta: any | null;
+}
+
+interface BbiPublicApi {
+  listGallery?: () => Promise<GalleryFolder[]>;
+  getImageMeta?: (path: string) => Promise<ImageMeta | null>;
+  deleteImage?: (path: string) => Promise<boolean>;
+}
+
+function api(): BbiPublicApi {
+  const found = (hostWindow as any).STBaiBaiImage as BbiPublicApi | undefined;
+  if (!found?.listGallery) {
+    throw new Error('请先把柏宝绘更新到带图库接口的版本');
   }
+  return found;
 }
 
-async function postJson(endpoint: string, body: Record<string, unknown>): Promise<{ ok: boolean; status: number; text: string }> {
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: requestHeaders(),
-    body: JSON.stringify(body),
-  });
-  return { ok: response.ok, status: response.status, text: await response.text().catch(() => '') };
+export async function listGallery(): Promise<GalleryFolder[]> {
+  return api().listGallery!();
 }
 
-function parseArray(text: string): string[] {
+export async function getImageMeta(path: string): Promise<ImageMeta | null> {
+  const fn = api().getImageMeta;
+  if (!fn) return null;
   try {
-    const parsed = JSON.parse(text);
-    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
-  } catch {
-    return [];
-  }
-}
-
-/** 列出 user/images 下的一级目录（不能猜目录名：/list 会给不存在的目录 mkdir）。 */
-export async function listUserImageFolders(): Promise<string[]> {
-  const { ok, status, text } = await postJson('/api/images/folders', {});
-  if (!ok) throw new ImageStoreError(`读取图片目录失败 (${status})`, status);
-  return parseArray(text);
-}
-
-/** 列出目录内的文件名，服务端按日期倒序返回。 */
-export async function listUserImages(folder: string): Promise<string[]> {
-  const { ok, status, text } = await postJson('/api/images/list', {
-    folder,
-    sortField: 'date',
-    sortOrder: 'desc',
-  });
-  if (!ok) throw new ImageStoreError(`读取「${folder}」失败 (${status})`, status);
-  return parseArray(text);
-}
-
-export function imageUrl(folder: string, file: string): string {
-  return `/user/images/${encodeURIComponent(folder)}/${encodeURIComponent(file)}`;
-}
-
-export function sidecarPathFor(file: string): string {
-  if (!/^bbi_[a-zA-Z0-9_]+-[a-zA-Z0-9]+\.[a-z0-9]+$/i.test(file)) return '';
-  return `/user/files/${file.replace(/\.[^./]*$/, '')}.json`;
-}
-
-export async function deleteUserImage(path: string): Promise<boolean> {
-  const { ok, status } = await postJson('/api/images/delete', { path });
-  if (ok) return true;
-  if (status === 404) return false;
-  throw new ImageStoreError(`删除失败 (${status})`, status);
-}
-
-/** 侧写 JSON（提示词/种子/时间/配方），老图可能没有。 */
-export async function fetchSidecar(file: string, timeoutMs = 6000): Promise<any | null> {
-  const url = sidecarPathFor(file);
-  if (!url) return null;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(url, { signal: controller.signal });
-    if (!response.ok) return null;
-    return await response.json();
+    return await fn(path);
   } catch {
     return null;
-  } finally {
-    clearTimeout(timer);
   }
+}
+
+export async function deleteImage(path: string): Promise<boolean> {
+  const fn = api().deleteImage;
+  if (!fn) throw new Error('当前柏宝绘版本不支持删除接口');
+  return fn(path);
 }

@@ -1,5 +1,7 @@
 /** 解析柏宝绘的 `<bbi_image>…</bbi_image>` 提示词壳，拆成可读的正文与中文描述。 */
 
+import { hostWindow } from './env';
+
 export interface ParsedPrompt {
   /** 英文/自然语言主体，已去掉控制标签 */
   main: string;
@@ -13,9 +15,30 @@ export interface ParsedPrompt {
 
 const TAG_RE = /<(bbi_image|\/bbi_image|nl|\/nl|size|\/size)>/gi;
 
+/**
+ * 优先用柏宝绘的解析（与楼层卡片一字不差）；旧版没有接口时才退回本地。
+ * 本地只做展示兜底，不参与生成/写回。
+ */
 export function parsePrompt(raw: string | null | undefined): ParsedPrompt {
   const text = String(raw ?? '').trim();
   if (!text) return { main: '', nl: '', size: '', plain: '' };
+
+  const api = (hostWindow as any).STBaiBaiImage as
+    | { parsePrompt?: (raw: string) => { tag: string; nl: string; size: string; text: string } }
+    | undefined;
+  if (api?.parsePrompt) {
+    try {
+      const parsed = api.parsePrompt(text);
+      return {
+        main: parsed.tag,
+        nl: parsed.nl,
+        size: parsed.size,
+        plain: parsed.text || [parsed.tag, parsed.nl].filter(Boolean).join('\n'),
+      };
+    } catch {
+      /* 退回本地 */
+    }
+  }
 
   const nl = /<nl>([\s\S]*?)<\/nl>/i.exec(text)?.[1]?.trim() ?? '';
   const size = /<size>([\s\S]*?)<\/size>/i.exec(text)?.[1]?.trim() ?? '';
@@ -28,7 +51,6 @@ export function parsePrompt(raw: string | null | undefined): ParsedPrompt {
     .replace(/\r\n/g, '\n')
     .trim();
 
-  // 老数据可能整段都是自然语言，没有壳；此时 main 就是原文。
   main = main.replace(/\n{3,}/g, '\n\n').trim();
   const plain = [main, nl].filter(Boolean).join('\n');
   return { main, nl, size, plain };

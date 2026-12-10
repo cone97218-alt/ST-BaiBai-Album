@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { copyText, hostDocument, hostWindow, notify } from '@/core/env';
 import { parsePrompt, promptForCopy } from '@/core/prompt';
 import { settings } from '@/core/settings';
@@ -21,11 +21,9 @@ const emit = defineEmits<{ (e: 'close'): void }>();
 
 const mode = computed(() => settings.lightboxMeta);
 const index = ref(props.startIndex);
-const direction = ref(1);
 const infoOpen = ref(mode.value === 'panel');
 const chromeVisible = ref(true);
 const zoomed = ref(false);
-const loaded = ref(false);
 const expanded = ref(false);
 const confirming = ref(false);
 const regenerating = ref(false);
@@ -33,16 +31,27 @@ const regenError = ref('');
 const metaLoading = ref(false);
 const dragging = ref(false);
 const dragX = ref(0);
-/** 已解码/显示过的图：切回时直接显示，不再出现小圆圈 */
-const decoded = new Set<string>();
-const shownSrc = ref('');
-const ghostSrc = ref('');
+const settling = ref(false);
+const noTransition = ref(false);
+const stageEl = ref<HTMLElement>();
+let stageWidth = 0;
 
 const current = computed<AlbumItem | undefined>(() => props.items[index.value]);
 const parsed = computed(() => parsePrompt(current.value?.prompt));
 const counter = computed(() => `${index.value + 1} / ${props.items.length}`);
 
-const transitionName = computed(() => (direction.value >= 0 ? 'bba-next' : 'bba-prev'));
+/** 前 / 当前 / 后三张并排，像 iOS 相册一样整页滑动 */
+const slides = computed(() =>
+  [-1, 0, 1].map((offset) => {
+    const item = props.items[index.value + offset];
+    return { key: item ? item.id : `empty-${offset}`, item };
+  }),
+);
+
+const trackStyle = computed(() => ({
+  transform: `translate3d(calc(-33.3333% + ${dragX.value}px), 0, 0)`,
+  transition: dragging.value || noTransition.value ? 'none' : undefined,
+}));
 
 watch(
   () => props.startIndex,
@@ -55,12 +64,6 @@ watch(
   () => current.value?.id,
   () => {
     const item = current.value;
-    ghostSrc.value = shownSrc.value;
-    loaded.value = Boolean(item && decoded.has(item.id));
-    if (item && loaded.value) {
-      shownSrc.value = item.src;
-      ghostSrc.value = '';
-    }
     zoomed.value = false;
     expanded.value = false;
     confirming.value = false;
@@ -115,21 +118,12 @@ const ext = computed(() => {
 });
 
 function warmImage(item: AlbumItem | undefined): void {
-  if (!item || decoded.has(item.id)) return;
+  if (!item) return;
   try {
     const img = new hostWindow.Image();
     img.decoding = 'async';
     img.src = item.src;
-    const done = () => {
-      decoded.add(item.id);
-      if (current.value?.id === item.id) {
-        loaded.value = true;
-        shownSrc.value = item.src;
-        ghostSrc.value = '';
-      }
-    };
-    if (typeof img.decode === 'function') img.decode().then(done).catch(() => {});
-    else img.onload = done;
+    if (typeof img.decode === 'function') img.decode().catch(() => {});
   } catch {
     /* ignore */
   }
@@ -137,26 +131,50 @@ function warmImage(item: AlbumItem | undefined): void {
 
 function preloadNeighbors(): void {
   const list = props.items;
-  for (const offset of [1, -1]) {
+  for (const offset of [1, -1, 2, -2]) {
     warmImage(list[index.value + offset]);
   }
 }
 
-function onImageLoad(): void {
-  const item = current.value;
-  if (!item) return;
-  decoded.add(item.id);
-  loaded.value = true;
-  shownSrc.value = item.src;
-  ghostSrc.value = '';
+const TRACK_MS = 380;
+
+function snapBack(): void {
+  settling.value = true;
+  dragX.value = 0;
+  window.setTimeout(() => {
+    settling.value = false;
+  }, TRACK_MS);
+}
+
+function page(delta: number): void {
+  if (settling.value) return;
+  const next = index.value + delta;
+  if (next < 0 || next >= props.items.length) {
+    snapBack();
+    return;
+  }
+  if (!stageWidth) stageWidth = stageEl.value?.clientWidth || 320;
+  settling.value = true;
+  dragX.value = -delta * stageWidth;
+  window.setTimeout(() => {
+    // 先把轨道无动画地复位，再换索引，避免回弹
+    noTransition.value = true;
+    dragX.value = 0;
+    index.value = next;
+    nextTick(() => {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          noTransition.value = false;
+          settling.value = false;
+        });
+      });
+    });
+  }, TRACK_MS);
+  if (mode.value === 'hidden') armChromeTimer();
 }
 
 function go(delta: number): void {
-  const next = index.value + delta;
-  if (next < 0 || next >= props.items.length) return;
-  direction.value = delta;
-  index.value = next;
-  if (mode.value === 'hidden') armChromeTimer();
+  page(delta);
 }
 
 function download(): void {
@@ -295,12 +313,19 @@ let startX = 0;
 let startY = 0;
 let pointerId = -1;
 let captureEl: HTMLElement | null = null;
+let lastX = 0;
+let lastTime = 0;
+let velocity = 0;
 
 function onPointerDown(e: PointerEvent): void {
-  if (zoomed.value) return;
+  if (zoomed.value || settling.value) return;
   if ((e.target as HTMLElement).closest('button, .bba-lb-drawer, .bba-lb-bar, .bba-lb-dock')) return;
+  stageWidth = stageEl.value?.clientWidth || 320;
   startX = e.clientX;
   startY = e.clientY;
+  lastX = e.clientX;
+  lastTime = performance.now();
+  velocity = 0;
   pointerId = e.pointerId;
   captureEl = e.currentTarget as HTMLElement;
   dragging.value = true;
@@ -316,13 +341,22 @@ function onPointerMove(e: PointerEvent): void {
   if (!dragging.value) return;
   const dx = e.clientX - startX;
   const dy = e.clientY - startY;
-  if (!dragging.value) return;
   if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 24) {
     dragging.value = false;
-    dragX.value = 0;
+    snapBack();
     return;
   }
-  dragX.value = dx;
+  const now = performance.now();
+  const dt = now - lastTime;
+  if (dt > 0) velocity = (e.clientX - lastX) / dt;
+  lastX = e.clientX;
+  lastTime = now;
+
+  const atStart = index.value === 0;
+  const atEnd = index.value === props.items.length - 1;
+  let offset = dx;
+  if ((offset > 0 && atStart) || (offset < 0 && atEnd)) offset *= 0.26;
+  dragX.value = offset;
   if (!chromeVisible.value) showChrome();
 }
 
@@ -330,7 +364,6 @@ function onPointerUp(): void {
   if (!dragging.value) return;
   dragging.value = false;
   const dx = dragX.value;
-  dragX.value = 0;
   if (pointerId >= 0) {
     try {
       captureEl?.releasePointerCapture?.(pointerId);
@@ -340,12 +373,16 @@ function onPointerUp(): void {
     captureEl = null;
     pointerId = -1;
   }
-  if (Math.abs(dx) > 60) {
+  const threshold = Math.min(90, stageWidth * 0.18);
+  const flick = Math.abs(velocity) > 0.38;
+  if (Math.abs(dx) > threshold || flick) {
     suppressClick = true;
     setTimeout(() => {
       suppressClick = false;
     }, 360);
-    go(dx < 0 ? 1 : -1);
+    page(dx < 0 ? 1 : -1);
+  } else {
+    snapBack();
   }
 }
 
@@ -403,6 +440,7 @@ onBeforeUnmount(() => {
     </header>
 
     <div
+      ref="stageEl"
       class="bba-lb-stage"
       @click="onStageClick"
       @pointerdown="onPointerDown"
@@ -414,20 +452,17 @@ onBeforeUnmount(() => {
         <Icon name="chevronLeft" :size="22" />
       </button>
 
-      <div class="bba-lb-frame" :style="{ transform: `translateX(${dragX}px)` }">
-        <img v-if="ghostSrc" class="bba-lb-ghost" :src="ghostSrc" alt="" aria-hidden="true" />
-        <Transition :name="transitionName">
+      <div class="bba-lb-track" :class="{ 'is-dragging': dragging }" :style="trackStyle">
+        <div v-for="slide in slides" :key="slide.key" class="bba-lb-slide">
           <img
-            :key="current.id"
+            v-if="slide.item"
             class="bba-lb-img"
-            :class="{ 'is-loaded': loaded }"
-            :src="current.src"
-            :alt="current.character"
+            :src="slide.item.src"
+            :alt="slide.item.character"
             decoding="async"
             draggable="false"
-            @load="onImageLoad"
           />
-        </Transition>
+        </div>
       </div>
 
       <button v-if="index < items.length - 1" class="bba-lb-arrow is-right" type="button" aria-label="下一张" @click.stop="go(1)">
@@ -643,46 +678,36 @@ onBeforeUnmount(() => {
 .bba-lb.is-compact .bba-lb-stage {
   padding-bottom: 96px;
 }
-.bba-lb-frame {
-  position: relative;
-  width: 100%;
+.bba-lb-track {
+  flex: 0 0 300%;
+  width: 300%;
+  height: 100%;
+  display: flex;
+  align-items: stretch;
+  transition: transform 0.38s cubic-bezier(0.32, 0.72, 0, 1);
+  will-change: transform;
+}
+.bba-lb-track.is-dragging {
+  transition: none;
+}
+.bba-lb-slide {
+  flex: 0 0 33.3333%;
   height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: transform 0.26s var(--bba-ease, cubic-bezier(0.22, 1, 0.36, 1));
-}
-.is-dragging .bba-lb-frame {
-  transition: none;
-}
-.bba-lb-ghost {
-  position: absolute;
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
-  filter: blur(16px) saturate(0.9);
-  opacity: 0.4;
-  border-radius: 8px;
-  pointer-events: none;
+  padding: 0 2px;
 }
 .bba-lb-img {
-  position: relative;
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
   border-radius: calc(var(--bba-radius-card) - 2px);
-  opacity: 0;
-  transition: opacity 0.28s ease, transform 0.4s var(--bba-ease, cubic-bezier(0.22, 1, 0.36, 1));
   box-shadow: 0 30px 80px -24px rgba(0, 0, 0, 0.75);
   -webkit-user-drag: none;
   user-select: none;
-}
-.bba-lb-img.is-loaded {
-  opacity: 1;
-}
-.bba-next-enter-active,
-.bba-prev-enter-active {
-  z-index: 2;
+  transform-origin: center center;
+  transition: transform 0.3s var(--bba-ease, cubic-bezier(0.22, 1, 0.36, 1));
 }
 .is-zoomed .bba-lb-img {
   transform: scale(1.9);
@@ -1040,37 +1065,6 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-/* —— 换图过渡：进入/离开同时发生，交叉淡入 + 轻微位移 —— */
-.bba-next-enter-active,
-.bba-prev-enter-active {
-  transition: opacity 0.3s ease, transform 0.34s var(--bba-ease);
-}
-.bba-next-leave-active,
-.bba-prev-leave-active {
-  transition: opacity 0.2s ease, transform 0.24s ease;
-  position: absolute;
-  inset: 0;
-  margin: auto;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-.bba-next-enter-from {
-  opacity: 0;
-  transform: translateX(26px) scale(0.985);
-}
-.bba-next-leave-to {
-  opacity: 0;
-  transform: translateX(-18px) scale(0.99);
-}
-.bba-prev-enter-from {
-  opacity: 0;
-  transform: translateX(-26px) scale(0.985);
-}
-.bba-prev-leave-to {
-  opacity: 0;
-  transform: translateX(18px) scale(0.99);
-}
 .bba-drawer-enter-active,
 .bba-drawer-leave-active {
   transition: opacity 0.24s ease, transform 0.34s var(--bba-ease);
