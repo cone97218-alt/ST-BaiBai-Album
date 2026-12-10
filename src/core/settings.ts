@@ -57,6 +57,15 @@ export interface AlbumSettings {
   voiceLinesOpen: boolean;
   /** 留声：玻璃雨滴效果。 */
   voiceGlassRain: boolean;
+  /** 留声：果冻动效。off = 不动；auto = 到点自己摇。 */
+  voiceJelly: 'off' | 'auto';
+  /** 留声：果冻力度（0.6 轻 / 1 中 / 1.5 重）。 */
+  voiceJellyStrength: number;
+  /** 留声：自动摇的间隔（秒）；0 = 不自动。 */
+  voiceJellyInterval: number;
+  /** 留声：摇动中心（0~1 的舞台坐标）。 */
+  voiceJellyX: number;
+  voiceJellyY: number;
   /** 留声：整篇播完后暂停，或回到开头重播。 */
   voiceEndAction: 'pause' | 'replay';
   /** 留声：文稿生成后自动出背景（会消耗额度）。 */
@@ -88,6 +97,11 @@ export const DEFAULT_SETTINGS: AlbumSettings = {
   voiceSubtitleOn: false,
   voiceLinesOpen: false,
   voiceGlassRain: true,
+  voiceJelly: 'auto',
+  voiceJellyStrength: 1,
+  voiceJellyInterval: 9,
+  voiceJellyX: 0.5,
+  voiceJellyY: 0.62,
   voiceEndAction: 'pause',
   voiceAutoBackground: true,
   voiceAutoTts: true,
@@ -157,6 +171,19 @@ export async function loadSettings(): Promise<void> {
     settings.voiceSubtitleOn = settings.voiceSubtitleOn === true;
     settings.voiceLinesOpen = settings.voiceLinesOpen === true;
     settings.voiceGlassRain = settings.voiceGlassRain !== false;
+    settings.voiceJelly = settings.voiceJelly === 'off' ? 'off' : 'auto';
+    const strength = Number(settings.voiceJellyStrength);
+    settings.voiceJellyStrength = Number.isFinite(strength)
+      ? Math.min(2, Math.max(0.4, strength))
+      : DEFAULT_SETTINGS.voiceJellyStrength;
+    const jellySec = Number(settings.voiceJellyInterval);
+    settings.voiceJellyInterval = Number.isFinite(jellySec)
+      ? Math.min(60, Math.max(0, Math.round(jellySec)))
+      : DEFAULT_SETTINGS.voiceJellyInterval;
+    const jx = Number(settings.voiceJellyX);
+    const jy = Number(settings.voiceJellyY);
+    settings.voiceJellyX = Number.isFinite(jx) ? Math.min(1, Math.max(0, jx)) : DEFAULT_SETTINGS.voiceJellyX;
+    settings.voiceJellyY = Number.isFinite(jy) ? Math.min(1, Math.max(0, jy)) : DEFAULT_SETTINGS.voiceJellyY;
     settings.voiceEndAction = settings.voiceEndAction === 'replay' ? 'replay' : 'pause';
     settings.voiceAutoBackground = settings.voiceAutoBackground !== false;
     settings.voiceAutoTts = settings.voiceAutoTts !== false;

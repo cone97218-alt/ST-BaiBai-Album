@@ -40,6 +40,7 @@ import Icon from './Icon.vue';
 import SelectMenu from './SelectMenu.vue';
 import TextPresetEditor from './TextPresetEditor.vue';
 import VoiceStage from './VoiceStage.vue';
+import VoiceWobble from './VoiceWobble.vue';
 import { closeAlbum, showToast, ui } from './uiState';
 
 const mode = ref<'create' | 'library'>('create');
@@ -79,6 +80,40 @@ const endActionOptions = [
   { value: 'pause', label: '放完后暂停' },
   { value: 'replay', label: '放完后重播' },
 ];
+const jellyOptions = [
+  { value: 'off', label: '不动' },
+  { value: 'auto', label: '果冻 · 自己摇' },
+];
+const jellyStrengthOptions = [
+  { value: '0.6', label: '轻' },
+  { value: '1', label: '中' },
+  { value: '1.5', label: '重' },
+];
+const jellyIntervalOptions = [
+  { value: '6', label: '每 6 秒' },
+  { value: '9', label: '每 9 秒' },
+  { value: '14', label: '每 14 秒' },
+  { value: '22', label: '每 22 秒' },
+  { value: '0', label: '只点才摇' },
+];
+const anchorCells = [
+  { key: 'nw', label: '左上', x: 0.28, y: 0.28 },
+  { key: 'n', label: '上中', x: 0.5, y: 0.28 },
+  { key: 'ne', label: '右上', x: 0.72, y: 0.28 },
+  { key: 'w', label: '左中', x: 0.28, y: 0.5 },
+  { key: 'c', label: '正中', x: 0.5, y: 0.5 },
+  { key: 'e', label: '右中', x: 0.72, y: 0.5 },
+  { key: 'sw', label: '左下', x: 0.28, y: 0.72 },
+  { key: 's', label: '下中', x: 0.5, y: 0.72 },
+  { key: 'se', label: '右下', x: 0.72, y: 0.72 },
+];
+function setJellyAnchor(cell: { x: number; y: number }): void {
+  settings.voiceJellyX = cell.x;
+  settings.voiceJellyY = cell.y;
+}
+function isJellyAnchor(cell: { x: number; y: number }): boolean {
+  return Math.abs(settings.voiceJellyX - cell.x) < 0.02 && Math.abs(settings.voiceJellyY - cell.y) < 0.02;
+}
 const SIZE_OPTIONS = [
   { value: '1344x768', label: '16:9 · 1344×768', width: 1344, height: 768 },
   { value: '1216x832', label: '3:2 · 1216×832', width: 1216, height: 832 },
@@ -158,6 +193,7 @@ function refreshImageOptions(): void {
 const imageProgress = ref('');
 const bgIndex = ref(0);
 const stageRef = ref<InstanceType<typeof VoiceStage>>();
+const wobbleRef = ref<InstanceType<typeof VoiceWobble>>();
 const linesEl = ref<HTMLElement>();
 const bgConfirm = ref(false);
 const editorOpen = ref(false);
@@ -191,6 +227,12 @@ const bgSrc = computed(() => {
   const bg = backgrounds.value[bgIndex.value] || backgrounds.value[0];
   return bg?.path ? imageSrc(bg.path) : '';
 });
+
+/** 轻点玻璃：擦一小块的同时弹一下，不用去设置里找按钮。 */
+function onStageTap(): void {
+  if (settings.voiceJelly === 'off') return;
+  wobbleRef.value?.press(0.9);
+}
 const selectedTemplate = computed(() => templates.value.find(item => item.id === selectedPresetId.value) ?? null);
 const canGenerate = computed(() => textGenReady() && Boolean(selectedPresetId.value) && voice.busy !== 'text');
 const busyStatus = computed(() => {
@@ -727,6 +769,55 @@ onBeforeUnmount(() => {
           </div>
         </section>
 
+        <section class="bba-voice-panel">
+          <div class="bba-voice-panel-head">
+            <span>04 · 动效</span>
+            <small>选好，进去就是这个手感</small>
+          </div>
+          <div class="bba-voice-bg-grid">
+            <label class="bba-voice-field bba-voice-field-select">
+              <span>果冻</span>
+              <SelectMenu v-model="settings.voiceJelly" :options="jellyOptions" size="sm" />
+            </label>
+            <label class="bba-voice-field bba-voice-field-select">
+              <span>力度</span>
+              <SelectMenu
+                :model-value="String(settings.voiceJellyStrength)"
+                :options="jellyStrengthOptions"
+                size="sm"
+                @update:model-value="settings.voiceJellyStrength = Number($event)"
+              />
+            </label>
+            <label class="bba-voice-field bba-voice-field-select">
+              <span>自动间隔</span>
+              <SelectMenu
+                :model-value="String(settings.voiceJellyInterval)"
+                :options="jellyIntervalOptions"
+                size="sm"
+                @update:model-value="settings.voiceJellyInterval = Number($event)"
+              />
+            </label>
+          </div>
+          <div class="bba-voice-anchor">
+            <span>摇动中心</span>
+            <div class="bba-voice-anchor-grid" role="group" aria-label="摇动中心">
+              <button
+                v-for="cell in anchorCells"
+                :key="cell.key"
+                type="button"
+                class="bba-voice-anchor-dot"
+                :class="{ 'is-on': isJellyAnchor(cell) }"
+                :aria-label="cell.label"
+                :title="cell.label"
+                @click="setJellyAnchor(cell)"
+              />
+            </div>
+          </div>
+          <p class="bba-voice-hint">
+            打开后整幅背景会像果冻一样自己晃，字幕和按钮不动；点一下画面也会 Q 一下。摇动中心是它「被捏住」的位置，其他地方绕着它弹。
+          </p>
+        </section>
+
         <footer class="bba-voice-submit">
           <div class="bba-voice-submit-info">
             <strong>{{ selectedTemplate?.name || '未选择模板' }}</strong>
@@ -781,7 +872,21 @@ onBeforeUnmount(() => {
     <!-- 作品页：默认沉浸式，只留一个播放键和右上角「⋯」 -->
     <div v-else class="bba-voice-reader">
       <div class="bba-voice-stage-wrap">
-        <VoiceStage ref="stageRef" :src="bgSrc" :rain="settings.voiceGlassRain" />
+        <VoiceWobble
+          ref="wobbleRef"
+          :enabled="settings.voiceJelly !== 'off'"
+          :strength="settings.voiceJellyStrength"
+          :interval="settings.voiceJellyInterval"
+          :anchor-x="settings.voiceJellyX"
+          :anchor-y="settings.voiceJellyY"
+        >
+          <VoiceStage
+            ref="stageRef"
+            :src="bgSrc"
+            :rain="settings.voiceGlassRain"
+            @tap="onStageTap"
+          />
+        </VoiceWobble>
 
         <div v-if="busyStatus" class="bba-voice-status">{{ busyStatus }}</div>
 
@@ -942,6 +1047,14 @@ onBeforeUnmount(() => {
           @click="settings.voiceGlassRain = !settings.voiceGlassRain"
         >
           雨滴
+        </button>
+        <button
+          type="button"
+          class="bba-voice-pill"
+          :class="{ 'is-on': settings.voiceJelly !== 'off' }"
+          @click="settings.voiceJelly = settings.voiceJelly === 'off' ? 'auto' : 'off'"
+        >
+          动效
         </button>
         <button
           type="button"
@@ -1121,6 +1234,50 @@ onBeforeUnmount(() => {
 }
 .bba-voice-custom-size-create {
   margin-top: 9px;
+}
+.bba-voice-anchor {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--bba-dim);
+}
+.bba-voice-anchor > span {
+  flex: none;
+}
+.bba-voice-anchor-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 22px);
+  grid-template-rows: repeat(3, 22px);
+  gap: 4px;
+}
+.bba-voice-anchor-dot {
+  all: unset;
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid var(--bba-panel-border);
+  background: rgba(var(--bba-ink-rgb), 0.04);
+  cursor: pointer;
+  position: relative;
+}
+.bba-voice-anchor-dot::after {
+  content: '';
+  position: absolute;
+  inset: 7px;
+  border-radius: 50%;
+  background: var(--bba-dim);
+  opacity: 0.45;
+}
+.bba-voice-anchor-dot.is-on {
+  border-color: var(--bba-accent);
+  background: rgba(var(--bba-accent-rgb, 120, 120, 255), 0.16);
+}
+.bba-voice-anchor-dot.is-on::after {
+  background: var(--bba-accent);
+  opacity: 1;
 }
 .bba-voice-panel-head-right {
   display: flex;
