@@ -9,17 +9,8 @@ public/mock/
 .DS_Store
 Thumbs.db
 .tools/
+
+# 不把任何相册截图/测试图放进仓库
+shots/
 shots2/
 shots3/
-
-# 只保留 README / SKINS 用到的截图，其余本地截图不入库
-shots/*
-!shots/gallery.png
-!shots/magazine.png
-!shots/sheet.png
-!shots/gallery-light.png
-!shots/magazine-light.png
-!shots/lightbox-compact.png
-!shots/settings.png
-!shots/mobile.png
-!shots/mobile-settings.png
