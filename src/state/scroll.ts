@@ -5,9 +5,12 @@ import { kvGet, kvGetStrict, kvSet, kvSetStrict } from '../core/db';
 import { currentCharacterName, currentChatId } from '../core/env';
 import { FOLDER_PREFIX, deleteImage, getImageMeta, listGallery } from '../core/images';
 import {
+  COMIC_PAGE_HEIGHT,
+  COMIC_PAGE_WIDTH,
   generateFromRecipe,
   recipeReady,
   regeneratePage,
+  type RecipePage,
   type RecipeProgress,
 } from '../core/recipe';
 import { showToast } from '../ui/uiState';
@@ -25,6 +28,9 @@ export interface ScrollRecipe {
   artistId: string;
   artistName: string;
   size: ScrollSize;
+  /** 画卷专用像素尺寸；旧数据没有时按 704×1408 兜底。 */
+  width?: number;
+  height?: number;
   minPages: number;
   maxPages: number;
   /** 0 = 跟随柏宝绘设置。 */
@@ -139,6 +145,26 @@ let persistQueue: Promise<boolean> = Promise.resolve(true);
 
 function uid(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+}
+
+/** 画卷固定画幅：旧作品没有记录时也统一按 704×1408 出图。 */
+export function workPageSize(recipe: ScrollRecipe): { width: number; height: number } {
+  return {
+    width: recipe.width && recipe.width > 0 ? recipe.width : COMIC_PAGE_WIDTH,
+    height: recipe.height && recipe.height > 0 ? recipe.height : COMIC_PAGE_HEIGHT,
+  };
+}
+
+/** 百宝绘还没更新到支持自定义尺寸时，结果会是别的尺寸；明确提示，不要静默。 */
+function checkPageSize(pages: RecipePage[], width: number, height: number): void {
+  const first = pages.find((page) => page.width > 0 && page.height > 0);
+  if (!first) return;
+  if (first.width === width && first.height === height) return;
+  showToast(
+    `柏宝绘没有按 ${width}×${height} 出图（实际 ${first.width}×${first.height}）。请把柏宝绘更新到 0.4.2+，再重画这一话。`,
+    'warning',
+    10000,
+  );
 }
 
 /**
@@ -531,12 +557,18 @@ function normalizeRecipe(raw: any, fallback?: ScrollRecipe): ScrollRecipe {
     minPages,
     Math.min(200, Math.round(asNumber(raw?.maxPages, fallback?.maxPages ?? Math.max(2, minPages)))),
   );
+  const width = Math.round(asNumber(raw?.width, fallback?.width ?? COMIC_PAGE_WIDTH));
+  const height = Math.round(asNumber(raw?.height, fallback?.height ?? COMIC_PAGE_HEIGHT));
+  const safeWidth = width >= 256 && width <= 2048 ? width : COMIC_PAGE_WIDTH;
+  const safeHeight = height >= 256 && height <= 2048 ? height : COMIC_PAGE_HEIGHT;
   return {
     presetId: asString(raw?.presetId, fallback?.presetId ?? ''),
     presetName: asString(raw?.presetName, fallback?.presetName ?? '未命名预设'),
     artistId: asString(raw?.artistId, fallback?.artistId ?? ''),
     artistName: asString(raw?.artistName, fallback?.artistName ?? ''),
     size: size === 'auto' || size === 'portrait' || size === 'landscape' ? size : (fallback?.size ?? 'portrait'),
+    width: safeWidth,
+    height: safeHeight,
     minPages,
     maxPages,
     contextMessages: Math.max(0, Math.round(asNumber(raw?.contextMessages, fallback?.contextMessages ?? 0))),
@@ -1210,6 +1242,8 @@ export async function generateArtistVariant(
 
   try {
     const pages: ScrollPage[] = [];
+    const outputs: RecipePage[] = [];
+    const px = workPageSize(work.recipe);
     for (let index = 0; index < source.length; index += 1) {
       scrollGen.phase = `正在换画师重画 ${index + 1}/${source.length} 页…`;
       scrollGen.page = index + 1;
@@ -1218,12 +1252,16 @@ export async function generateArtistVariant(
           path: source[index].path,
           artistId,
           seed: seed ? seed + index : undefined,
+          width: px.width,
+          height: px.height,
         },
         { signal: controller.signal },
       );
+      outputs.push(result);
       if (result.path) pages.push({ path: result.path, texts: extractPageTexts(result.prompt) });
     }
     if (!pages.length) throw new Error('重画没有产出可用的图片');
+    checkPageSize(outputs, px.width, px.height);
     // 生成期间画卷可能被重新读取/切换，必须挂回当前数组里的同一本、同一话。
     const liveWork = scroll.works.find((item) => item.id === work.id);
     const liveChapter = liveWork?.chapters.find((item) => item.id === chapter.id);
@@ -1280,12 +1318,15 @@ export async function generateChapterRewrite(
   scrollGen.workId = work.id;
 
   try {
+    const px = workPageSize(work.recipe);
     const result = await generateFromRecipe(
       {
         floors: [...chapter.floors],
         presetId: work.recipe.presetId,
         artistId,
         size: work.recipe.size === 'auto' ? undefined : work.recipe.size,
+        width: px.width,
+        height: px.height,
         minPages: work.recipe.minPages,
         maxPages: work.recipe.maxPages,
         contextMessages: work.recipe.contextMessages || undefined,
@@ -1302,6 +1343,7 @@ export async function generateChapterRewrite(
         },
       },
     );
+    checkPageSize(result.pages, px.width, px.height);
 
     const pages: ScrollPage[] = result.pages
       .filter((page) => Boolean(page.path))
@@ -1367,6 +1409,7 @@ export async function generateScrollChapter(
   scrollGen.workId = work.id;
 
   try {
+    const px = workPageSize(work.recipe);
     const result = await generateFromRecipe(
       {
         floors,
@@ -1374,6 +1417,8 @@ export async function generateScrollChapter(
         // 空串是“明确不用画师串”；undefined 会退回百宝汇当前画师串，那不是画卷要的。
         artistId: work.recipe.artistId,
         size: work.recipe.size === 'auto' ? undefined : work.recipe.size,
+        width: px.width,
+        height: px.height,
         minPages: work.recipe.minPages,
         maxPages: work.recipe.maxPages,
         contextMessages: work.recipe.contextMessages || undefined,
@@ -1390,6 +1435,7 @@ export async function generateScrollChapter(
         },
       },
     );
+    checkPageSize(result.pages, px.width, px.height);
 
     const now = Date.now();
     const pages: ScrollPage[] = result.pages

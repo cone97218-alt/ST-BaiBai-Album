@@ -3,6 +3,8 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { uploadScrollCover } from '@/core/cover';
 import { currentCharacterName } from '@/core/env';
 import {
+  COMIC_PAGE_HEIGHT,
+  COMIC_PAGE_WIDTH,
   getRecipeBackendStatus,
   listRecipeArtists,
   listRecipePresets,
@@ -15,7 +17,6 @@ import {
   createWork,
   updateWork,
   type ScrollRecipe,
-  type ScrollSize,
   type ScrollWork,
 } from '@/state/scroll';
 import Icon from './Icon.vue';
@@ -41,7 +42,6 @@ const draft = reactive({
   note: props.work?.note ?? '',
   presetId: props.work?.recipe.presetId ?? '',
   artistId: props.work?.recipe.artistId ?? '',
-  size: (props.work?.recipe.size ?? 'portrait') as ScrollSize,
   minPages: props.work?.recipe.minPages ?? 2,
   maxPages: props.work?.recipe.maxPages ?? 4,
   contextMessages: props.work?.recipe.contextMessages ?? 0,
@@ -60,11 +60,7 @@ const coverCandidates = computed(() => {
   );
 });
 
-const sizeOptions: Array<{ value: ScrollSize; label: string }> = [
-  { value: 'auto', label: '自动（按画面）' },
-  { value: 'portrait', label: '竖屏' },
-  { value: 'landscape', label: '横屏' },
-];
+const comicSizeLabel = `${COMIC_PAGE_WIDTH} × ${COMIC_PAGE_HEIGHT}`;
 const presetOptions = computed(() =>
   presets.value.map((preset) => ({
     value: preset.id,
@@ -126,10 +122,6 @@ function choosePreset(id: string): void {
   if (preset.backend !== 'nai') draft.artistId = '';
 }
 
-function chooseSize(value: string): void {
-  draft.size = value as ScrollSize;
-}
-
 function pickCover(src: string): void {
   draft.cover = src;
   pickingCover.value = false;
@@ -186,7 +178,9 @@ function save(): void {
     presetName: preset.name,
     artistId: preset.backend === 'nai' ? (artist?.id ?? '') : '',
     artistName: preset.backend === 'nai' ? (artist?.name ?? '不使用画师串') : '不使用画师串',
-    size: draft.size,
+    size: 'portrait',
+    width: COMIC_PAGE_WIDTH,
+    height: COMIC_PAGE_HEIGHT,
     minPages,
     maxPages,
     contextMessages: Math.max(0, Math.round(Number(draft.contextMessages) || 0)),
@@ -281,7 +275,8 @@ function save(): void {
         <div class="bba-field-row">
           <label class="bba-field">
             <span>画幅</span>
-            <SelectMenu :model-value="draft.size" :options="sizeOptions" @update:model-value="chooseSize" />
+            <input :value="comicSizeLabel" type="text" readonly />
+            <small>画卷专用，覆盖柏宝绘里的横竖尺寸</small>
           </label>
           <label class="bba-field">
             <span>携带最近 AI 楼数</span>

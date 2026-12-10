@@ -29,11 +29,21 @@ export interface RecipePage {
   charactersApplied: boolean;
 }
 
+/**
+ * 画卷专用画幅：不再沿用百宝绘渠道里的横竖尺寸。
+ * 704×1408（1:2）在手机上接近满屏，且是 NAI 允许的 64 倍数。
+ */
+export const COMIC_PAGE_WIDTH = 704;
+export const COMIC_PAGE_HEIGHT = 1408;
+
 export interface RecipeRequest {
   floors: number[];
   presetId: string;
   artistId?: string;
   size?: 'portrait' | 'landscape';
+  /** 画卷专用固定尺寸；百宝绘 0.4.2+ 支持，旧版会忽略。 */
+  width?: number;
+  height?: number;
   minPages?: number;
   maxPages?: number;
   contextMessages?: number;
@@ -63,6 +73,9 @@ export interface RegenerateRequest {
   artistId?: string;
   seed?: number;
   size?: 'portrait' | 'landscape';
+  /** 和 generateFromRecipe 一致：画卷重画也固定用同一组尺寸。 */
+  width?: number;
+  height?: number;
 }
 
 export interface RecipeBackendStatus {

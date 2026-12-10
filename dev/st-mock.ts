@@ -151,7 +151,7 @@ check('新建画卷编辑器打开', Boolean(await waitFor('.bba-editor-panel'))
 check(
   '编辑器下拉使用脚本自绘',
   document.querySelectorAll('.bba-editor-panel select').length === 0 &&
-    document.querySelectorAll('.bba-editor-panel .bba-select-trigger').length >= 3,
+    document.querySelectorAll('.bba-editor-panel .bba-select-trigger').length >= 2,
 );
 (document.querySelector<HTMLButtonElement>('.bba-cover-pick'))?.click();
 await waitFor('.bba-cover-sheet');
@@ -173,6 +173,12 @@ check('楼层画卷确认面板', Boolean(await waitFor('.bba-floor-card')));
 check(
   '生成后详情有话',
   Boolean(await waitFor('.bba-chapter', 8000)),
+);
+const recipeRequest = (window as any).__lastRecipeRequest;
+check(
+  '画卷请求固定 704×1408',
+  recipeRequest?.width === 704 && recipeRequest?.height === 1408,
+  `${recipeRequest?.width}×${recipeRequest?.height}`,
 );
 check('详情页不再出现书柜工具', !document.querySelector('.bba-scroll-tools'));
 [...document.querySelectorAll<HTMLButtonElement>('.bba-chapter-actions button')]
@@ -197,6 +203,12 @@ check('画师选择器使用脚本弹层', Boolean(await waitFor('.bba-redraw .b
 await wait(80);
 check('开始重画后弹窗自动关闭', !document.querySelector('.bba-redraw'));
 const versionTrigger = await waitFor<HTMLButtonElement>('.bba-version-trigger', 9000);
+const regenRequest = (window as any).__lastRegenerateRequest;
+check(
+  '重画沿用 704×1408',
+  regenRequest?.width === 704 && regenRequest?.height === 1408,
+  `${regenRequest?.width}×${regenRequest?.height}`,
+);
 check(
   '换画师后出现版本下拉',
   Boolean(versionTrigger) && versionTrigger!.textContent?.includes('换画师'),

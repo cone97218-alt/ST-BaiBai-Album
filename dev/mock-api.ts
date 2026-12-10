@@ -100,15 +100,18 @@ export function installFetch(target: Window): void {
       { id: 'mock_artist', name: '模拟画师串', prompt: 'artist:test' },
     ],
     generateFromRecipe: async (request: any, options: any = {}) => {
+      (target as any).__lastRecipeRequest = request;
       const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
       options.onProgress?.({ phase: 'tagging' });
       await wait(500);
+      const width = Number(request.width) || 832;
+      const height = Number(request.height) || 1216;
       const pages = ['01.jpg', '02.jpg'].map((file, index) => ({
         path: `/mock/${file}`,
         prompt: PROMPT,
         seed: 100 + index,
-        width: 832,
-        height: 1216,
+        width,
+        height,
         charactersApplied: true,
       }));
       for (let index = 0; index < pages.length; index += 1) {
@@ -125,14 +128,15 @@ export function installFetch(target: Window): void {
       };
     },
     regeneratePage: async (request: any, options: any = {}) => {
+      (target as any).__lastRegenerateRequest = request;
       options.onProgress?.({ phase: 'generating', page: 1, pages: 1 });
       await new Promise((resolve) => setTimeout(resolve, 300));
       return {
         path: '/mock/03.jpg',
         prompt: PROMPT,
         seed: request.seed ?? 303,
-        width: 832,
-        height: 1216,
+        width: Number(request.width) || 832,
+        height: Number(request.height) || 1216,
         charactersApplied: true,
       };
     },
