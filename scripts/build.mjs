@@ -30,7 +30,7 @@ const cssPath = cssName ? path.join(dist, cssName) : '';
 let js = await readFile(jsPath, 'utf8');
 const css = cssPath && existsSync(cssPath) ? await readFile(cssPath, 'utf8') : '';
 
-const hash = createHash('sha256').update(js + css).digest('hex').slice(0, 16);
+const hash = createHash('sha256').update(js + css + pkg.version).digest('hex').slice(0, 16);
 const iso = new Date().toISOString();
 
 if (js.includes('__ALBUM_BUILD_HASH__') || js.includes('__ALBUM_VERSION__')) {
