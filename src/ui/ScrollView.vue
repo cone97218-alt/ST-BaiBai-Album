@@ -76,6 +76,7 @@ interface DialogRequest {
   danger?: boolean;
 }
 const dialog = ref<DialogRequest | null>(null);
+const pageRedrawing = ref(false);
 let dialogResolve: ((value: string | null) => void) | null = null;
 
 function askDialog(request: DialogRequest): Promise<string | null> {
@@ -322,7 +323,13 @@ async function redrawCurrentPage(pageIndex: number): Promise<void> {
     confirmText: '重画',
   });
   if (!ok) return;
-  await generateSinglePageRedraw(work, chapter, pageIndex);
+  if (pageRedrawing.value) return;
+  pageRedrawing.value = true;
+  try {
+    await generateSinglePageRedraw(work, chapter, pageIndex);
+  } finally {
+    pageRedrawing.value = false;
+  }
 }
 
 
@@ -576,6 +583,7 @@ onMounted(() => {
       :title="readerWork.title"
       :chapter-title="readerChapterTitle"
       :texts="readerPageTexts"
+      :redrawing="pageRedrawing"
       @progress="onReaderProgress"
       @redraw-page="redrawCurrentPage"
       @close="reader = null"

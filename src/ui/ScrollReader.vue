@@ -18,6 +18,7 @@ const props = defineProps<{
   title: string;
   chapterTitle: string;
   texts: string[];
+  redrawing?: boolean;
 }>();
 const emit = defineEmits<{
   (e: 'close'): void;
@@ -446,6 +447,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div v-if="src && waiting && !ready" class="bba-reader-wait"><i /></div>
+      <div v-if="redrawing" class="bba-reader-redraw"><i /><span>正在重画这一页…</span></div>
       <p v-if="letteringBusy" class="bba-reader-lettering">正在自动嵌字…</p>
       <p v-else-if="letteringFailed" class="bba-reader-lettering is-error">嵌字失败，先显示原图</p>
       <p v-if="failed" class="bba-reader-error">这一页图片没加载出来，检查柏宝绘图库里的文件是否还在。</p>
@@ -484,7 +486,7 @@ onBeforeUnmount(() => {
         <small>{{ chapterTitle }} · {{ index + 1 }} / {{ pages.length }}</small>
       </div>
       <div class="bba-reader-actions">
-        <button class="bba-reader-btn" type="button" aria-label="重画这一页" title="重画这一页" @click="emit('redraw-page', index)">
+        <button class="bba-reader-btn" type="button" aria-label="重画这一页" title="重画这一页" :disabled="redrawing" @click="emit('redraw-page', index)">
           <Icon name="refresh" :size="17" />
         </button>
         <button class="bba-reader-btn" type="button" aria-label="保存这一页" title="保存这一页" @click="downloadPage">
@@ -614,6 +616,33 @@ onBeforeUnmount(() => {
   border-top-color: rgba(255, 255, 255, 0.7);
   animation: bba-reader-spin 0.8s linear infinite, bba-reader-wait-in 0.2s ease both;
   pointer-events: none;
+}
+.bba-reader-redraw {
+  position: absolute;
+  left: 50%;
+  top: calc(max(12px, env(safe-area-inset-top)) + 54px);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  transform: translateX(-50%);
+  border-radius: 20px;
+  background: rgba(0, 0, 0, 0.64);
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  pointer-events: none;
+  backdrop-filter: blur(8px);
+}
+.bba-reader-redraw i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  border-top-color: rgba(255, 255, 255, 0.85);
+  animation: bba-reader-spin 0.8s linear infinite;
 }
 @keyframes bba-reader-spin {
   to { transform: rotate(360deg); }
