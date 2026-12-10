@@ -58,8 +58,8 @@ const draft = reactive({
   sizeMode: sizeModeOf(props.work?.recipe) as SizeMode,
   customWidth: props.work?.recipe.width ?? COMIC_PAGE_WIDTH,
   customHeight: props.work?.recipe.height ?? COMIC_PAGE_HEIGHT,
-  minPages: props.work?.recipe.minPages ?? 2,
-  maxPages: props.work?.recipe.maxPages ?? 4,
+  minPages: props.work?.recipe.minPages ?? 8,
+  maxPages: props.work?.recipe.maxPages ?? 12,
   contextMessages: props.work?.recipe.contextMessages ?? 0,
 });
 
@@ -144,8 +144,8 @@ function choosePreset(id: string): void {
     draft.minPages = 1;
     draft.maxPages = 1;
   } else if (draft.minPages === 1 && draft.maxPages === 1) {
-    draft.minPages = 2;
-    draft.maxPages = 4;
+    draft.minPages = 8;
+    draft.maxPages = 12;
   }
   if (preset.backend !== 'nai') draft.artistId = '';
 }

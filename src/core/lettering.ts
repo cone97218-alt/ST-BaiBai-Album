@@ -1,5 +1,6 @@
 import { reactive } from 'vue';
 import { kvDel, kvGetStrict, kvSetStrict } from './db';
+import { hostDocument, hostWindow } from './env';
 
 /**
  * 画卷自动嵌字用的本地文字检测模型（TextSeg，约 12.8 MB）。
@@ -88,7 +89,9 @@ export async function refreshLetteringState(): Promise<void> {
   }
 }
 
-export async function downloadLetteringModel(): Promise<boolean> {
+export async function downloadLetteringModel(
+  source = LETTERING_MODEL_URL,
+): Promise<boolean> {
   if (lettering.state === 'downloading') return false;
   const support = letteringSupported();
   if (!support.ok) {
@@ -101,7 +104,7 @@ export async function downloadLetteringModel(): Promise<boolean> {
   lettering.received = 0;
   lettering.error = '';
   try {
-    const response = await fetch(LETTERING_MODEL_URL, { cache: 'no-store' });
+    const response = await fetch(source, { cache: 'no-store' });
     if (!response.ok) throw new Error(`下载失败 (${response.status})`);
     const buffer = await readProgress(response, (received) => {
       lettering.received = received;
@@ -126,7 +129,19 @@ export async function downloadLetteringModel(): Promise<boolean> {
   }
 }
 
+let memoryModel: ArrayBuffer | null = null;
+
+/** 自检/开发用：直接把模型放内存，绕过 IndexedDB。 */
+export function primeLetteringModel(buffer: ArrayBuffer): void {
+  if (buffer.byteLength === LETTERING_MODEL_BYTES) {
+    memoryModel = buffer;
+    lettering.state = 'ready';
+    lettering.progress = 100;
+  }
+}
+
 export async function getLetteringModel(): Promise<ArrayBuffer | null> {
+  if (memoryModel) return memoryModel;
   const stored = await kvGetStrict<ArrayBuffer>(MODEL_KEY);
   if (!stored.ok || !stored.value) return null;
   return stored.value.byteLength === LETTERING_MODEL_BYTES ? stored.value : null;
@@ -138,4 +153,56 @@ export async function deleteLetteringModel(): Promise<void> {
   lettering.progress = 0;
   lettering.received = 0;
   lettering.error = '';
+}
+
+/* ───────────── onnxruntime-web：运行时从 CDN 取，不塞进脚本包 ───────────── */
+
+const ORT_VERSION = '1.29.0';
+const ORT_JS = [
+  `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/ort.min.js`,
+  `https://unpkg.com/onnxruntime-web@${ORT_VERSION}/dist/ort.min.js`,
+];
+const ORT_WASM_BASE = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`;
+
+let ortPromise: Promise<any> | null = null;
+
+function loadScript(src: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const script = hostDocument.createElement('script');
+    script.src = src;
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error(`运行时加载失败：${src}`));
+    (hostDocument.head || hostDocument.documentElement).appendChild(script);
+  });
+}
+
+/** 加载 onnxruntime-web（WASM，单线程；安卓 WebView 也能跑）。 */
+export function loadOrt(): Promise<any> {
+  const existing = (hostWindow as any).ort;
+  if (existing?.InferenceSession) return Promise.resolve(existing);
+  if (ortPromise) return ortPromise;
+  ortPromise = (async () => {
+    let lastError: unknown = null;
+    for (const src of ORT_JS) {
+      try {
+        await loadScript(src);
+        const ort = (hostWindow as any).ort;
+        if (!ort?.InferenceSession) throw new Error('运行时没有初始化');
+        // 不依赖 COOP/COEP，单线程最稳；wasm 文件同样从 CDN 取。
+        try {
+          ort.env.wasm.wasmPaths = ORT_WASM_BASE;
+          ort.env.wasm.numThreads = 1;
+          ort.env.wasm.proxy = false;
+        } catch {
+          /* 不同版本字段可能不同 */
+        }
+        return ort;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error('onnxruntime 加载失败');
+  })();
+  return ortPromise;
 }

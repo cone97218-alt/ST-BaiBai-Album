@@ -128,7 +128,7 @@ const metaRows = computed(() => {
   if (sampling.length) rows.push({ label: '采样', value: sampling.join(' · ') });
   if (meta?.negative) rows.push({ label: '负面', value: String(meta.negative) });
   if (item.seed != null) rows.push({ label: '种子', value: String(item.seed) });
-  if (item.floor != null && item.chatId) rows.push({ label: '楼层', value: `第 ${item.floor + 1} 楼` });
+  if (item.floor != null && item.chatId) rows.push({ label: '楼层', value: `#${item.floor}` });
   return rows;
 });
 

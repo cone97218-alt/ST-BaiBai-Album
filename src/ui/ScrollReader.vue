@@ -2,6 +2,9 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { imageSrc } from '@/core/cover';
 import { copyText, hostDocument, hostWindow } from '@/core/env';
+import { lettering, refreshLetteringState } from '@/core/lettering';
+import { renderLetteredImage } from '@/core/lettering-render';
+import { detectTextRegions } from '@/core/textseg';
 import { getImageMeta } from '@/core/images';
 import { settings } from '@/core/settings';
 import { parsePrompt } from '@/core/prompt';
@@ -14,10 +17,12 @@ const props = defineProps<{
   startIndex: number;
   title: string;
   chapterTitle: string;
+  texts: string[];
 }>();
 const emit = defineEmits<{
   (e: 'close'): void;
   (e: 'progress', index: number): void;
+  (e: 'redraw-page', index: number): void;
 }>();
 
 const HINT_KEY = 'bba:reader-tap-hint';
@@ -33,6 +38,9 @@ const ready = ref(false);
 const waiting = ref(false);
 const failed = ref(false);
 const prevSrc = ref('');
+const letteredSrc = ref('');
+const letteringBusy = ref(false);
+const letteringFailed = ref(false);
 const dragX = ref(0);
 const dragging = ref(false);
 const stageEl = ref<HTMLElement>();
@@ -40,6 +48,8 @@ let hintTimer: ReturnType<typeof setTimeout> | null = null;
 let waitTimer: ReturnType<typeof setTimeout> | null = null;
 /** 已经解码完成的图片地址：切回同一张时直接显示，不再闪转圈。 */
 const loadedSrc = new Set<string>();
+/** 嵌字结果按「图 + 这一页台词」缓存，翻回来不重跑模型。 */
+const letteredCache = new Map<string, string>();
 
 const page = computed(() => props.pages[index.value] ?? null);
 const src = computed(() => (page.value ? imageSrc(page.value.path) : ''));
@@ -95,12 +105,48 @@ function warm(url: string, decode = false): void {
   }
 }
 
+/** 自动嵌字：检测文字框 → 盖掉原字 → 画中文字体。失败就保留原图。 */
+async function applyLettering(): Promise<void> {
+  if (!settings.lettering || !props.texts.length) return;
+  if (lettering.state === 'unknown') await refreshLetteringState();
+  if (lettering.state !== 'ready') return;
+  const image = stageEl.value?.querySelector<HTMLImageElement>('.bba-reader-page.is-top');
+  if (!image || !image.complete || !image.naturalWidth) return;
+  const target = src.value;
+  const key = `${image.src}|${props.texts.join('\u0001')}`;
+  const cached = letteredCache.get(key);
+  if (cached) {
+    letteredSrc.value = cached;
+    return;
+  }
+  letteringBusy.value = true;
+  letteringFailed.value = false;
+  try {
+    const boxes = await detectTextRegions(image);
+    if (target !== src.value) return;
+    if (!boxes.length) return;
+    const data = renderLetteredImage(image, boxes, props.texts);
+    if (target !== src.value) return;
+    if (letteredCache.size > 30) letteredCache.clear();
+    letteredCache.set(key, data);
+    letteredSrc.value = data;
+  } catch (error) {
+    if (target === src.value) {
+      letteringFailed.value = true;
+      console.warn('[柏宝绘相册] 自动嵌字失败', error);
+    }
+  } finally {
+    letteringBusy.value = false;
+  }
+}
+
 function onImageLoad(): void {
   ready.value = true;
   waiting.value = false;
   failed.value = false;
   if (src.value) loadedSrc.add(src.value);
   clearWaitTimer();
+  void applyLettering();
 }
 
 function onImageError(): void {
@@ -119,6 +165,9 @@ watch(
   src,
   (value, previous) => {
     if (previous && previous !== value) prevSrc.value = previous;
+    letteredSrc.value = '';
+    letteringBusy.value = false;
+    letteringFailed.value = false;
     // 预加载过的图直接当作已就绪，避免切页时先闪一下转圈。
     ready.value = Boolean(value && loadedSrc.has(value));
     failed.value = false;
@@ -153,6 +202,19 @@ watch(index, (value) => {
   emit('progress', value);
   preloadAround();
 });
+
+// 设置开关、模型就绪、这一页台词回填：任一变化都重新尝试嵌字。
+watch(
+  [() => props.texts, () => settings.lettering, () => lettering.state],
+  () => {
+    if (!settings.lettering) {
+      letteredSrc.value = '';
+      return;
+    }
+    if (ready.value) void applyLettering();
+  },
+  { deep: true },
+);
 
 watch(
   () => props.startIndex,
@@ -319,6 +381,7 @@ function markHintSeen(): void {
 onMounted(() => {
   index.value = clamp(props.startIndex || 0);
   preloadAround();
+  void refreshLetteringState();
   // 第一次进阅读器才提示“点左右两侧翻页”，之后不再打扰。
   try {
     if (!hostWindow.localStorage.getItem(HINT_KEY) && props.pages.length > 1) {
@@ -373,9 +436,18 @@ onBeforeUnmount(() => {
           @load="onImageLoad"
           @error="onImageError"
         />
+        <img
+          v-if="letteredSrc"
+          class="bba-reader-page bba-reader-lettered"
+          :src="letteredSrc"
+          alt=""
+          draggable="false"
+        />
       </div>
 
       <div v-if="src && waiting && !ready" class="bba-reader-wait"><i /></div>
+      <p v-if="letteringBusy" class="bba-reader-lettering">正在自动嵌字…</p>
+      <p v-else-if="letteringFailed" class="bba-reader-lettering is-error">嵌字失败，先显示原图</p>
       <p v-if="failed" class="bba-reader-error">这一页图片没加载出来，检查柏宝绘图库里的文件是否还在。</p>
 
       <button
@@ -412,6 +484,9 @@ onBeforeUnmount(() => {
         <small>{{ chapterTitle }} · {{ index + 1 }} / {{ pages.length }}</small>
       </div>
       <div class="bba-reader-actions">
+        <button class="bba-reader-btn" type="button" aria-label="重画这一页" title="重画这一页" @click="emit('redraw-page', index)">
+          <Icon name="refresh" :size="17" />
+        </button>
         <button class="bba-reader-btn" type="button" aria-label="保存这一页" title="保存这一页" @click="downloadPage">
           <Icon name="download" :size="17" />
         </button>
@@ -501,6 +576,31 @@ onBeforeUnmount(() => {
 }
 .bba-reader-page.is-top.is-ready {
   opacity: 1;
+}
+.bba-reader-lettered {
+  z-index: 1;
+  pointer-events: none;
+  opacity: 1;
+}
+.bba-reader-lettering {
+  position: absolute;
+  left: 50%;
+  top: calc(max(12px, env(safe-area-inset-top)) + 54px);
+  z-index: 4;
+  margin: 0;
+  padding: 5px 11px;
+  transform: translateX(-50%);
+  border-radius: 20px;
+  background: rgba(0, 0, 0, 0.58);
+  color: rgba(255, 255, 255, 0.86);
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  pointer-events: none;
+  backdrop-filter: blur(8px);
+}
+.bba-reader-lettering.is-error {
+  color: #ffb3ac;
 }
 .bba-reader-wait {
   position: absolute;

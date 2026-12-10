@@ -5,6 +5,7 @@ import { listRecipeArtists } from '@/core/recipe';
 import { settings } from '@/core/settings';
 import { jumpToFloor } from '@/state/album';
 import {
+  backfillPageTexts,
   cancelScrollGeneration,
   chapterActiveArtistName,
   chapterActiveCreatedAt,
@@ -19,10 +20,12 @@ import {
   deleteWork,
   generateArtistVariant,
   generateChapterRewrite,
+  generateSinglePageRedraw,
   lastReadChapter,
   loadScrolls,
   markWorkSeen,
   pageCount,
+  persistScrollCatalog,
   recoverScrollImages,
   rememberReading,
   resumeChapter,
@@ -100,6 +103,9 @@ const readerChapter = computed<ScrollChapter | null>(
   () => readerWork.value?.chapters.find((chapter) => chapter.id === reader.value?.chapterId) ?? null,
 );
 const readerPages = computed(() => (readerChapter.value ? chapterPages(readerChapter.value) : []));
+const readerPageTexts = computed(
+  () => readerPages.value[reader.value?.page ?? 0]?.texts ?? [],
+);
 
 // 覆盖导入/删除作品后，之前选中的作品可能已经不存在：自动退回书架，避免空白详情页。
 watch(selectedWork, (work) => {
@@ -150,6 +156,11 @@ function openReader(work: ScrollWork, chapter: ScrollChapter, page?: number): vo
   reader.value = { workId: work.id, chapterId: chapter.id, page: start };
   // 打开就算“读过这一话”，并记住位置；翻页时会持续更新。
   rememberReading(work.id, chapter.id, start);
+  // 旧画卷没有存每页 Text:：打开时按需从侧写补，供自动嵌字用。
+  const pages = chapterPages(chapter);
+  void backfillPageTexts(pages).then((changed) => {
+    if (changed) persistScrollCatalog();
+  });
 }
 
 function onReaderProgress(pageIndex: number): void {
@@ -297,8 +308,21 @@ async function renameChapter(work: ScrollWork, chapter: ScrollChapter): Promise<
 
 function floorText(floors: number[]): string {
   if (!floors.length) return '未记录来源';
-  if (floors.length === 1) return `第 ${floors[0] + 1} 楼`;
-  return `第 ${floors[0] + 1}-${floors[floors.length - 1] + 1} 楼`;
+  if (floors.length === 1) return `#${floors[0]}`;
+  return `#${floors[0]}-#${floors[floors.length - 1]}`;
+}
+
+async function redrawCurrentPage(pageIndex: number): Promise<void> {
+  const work = readerWork.value;
+  const chapter = readerChapter.value;
+  if (!work || !chapter) return;
+  const ok = await askConfirm({
+    title: '重画这一页',
+    text: '会用当前画师串重画这一页，并替换当前版本里的这一页。原图仍留在柏宝绘。',
+    confirmText: '重画',
+  });
+  if (!ok) return;
+  await generateSinglePageRedraw(work, chapter, pageIndex);
 }
 
 
@@ -551,7 +575,9 @@ onMounted(() => {
       :start-index="reader.page"
       :title="readerWork.title"
       :chapter-title="readerChapterTitle"
+      :texts="readerPageTexts"
       @progress="onReaderProgress"
+      @redraw-page="redrawCurrentPage"
       @close="reader = null"
     />
   </div>
@@ -1057,9 +1083,14 @@ onMounted(() => {
 }
 .bba-chapter-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
+  flex-shrink: 0;
 }
 .bba-chapter-actions button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  writing-mode: horizontal-tb;
   border: 0;
   padding: 3px 7px;
   border-radius: 6px;

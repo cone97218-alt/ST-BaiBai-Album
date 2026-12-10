@@ -979,6 +979,11 @@ function repairDeletedCover(work: ScrollWork, deleted: string[]): void {
 
 const pageTextTried = new Set<string>();
 
+/** 嵌字回填 `texts` 后，安静地保存一次；不弹「重新保存」。 */
+export function persistScrollCatalog(): void {
+  void persist();
+}
+
 /**
  * 旧画卷的页没有存 texts：打开阅读器时按需读侧写，把 Text: 补出来。
  * 每页只试一次；补到后由调用方 persist。
@@ -1337,6 +1342,79 @@ export async function generateArtistVariant(
     scrollGen.error = message;
     showToast(message, 'error');
     return null;
+  } finally {
+    scrollGen.running = false;
+    scrollGen.phase = '';
+    scrollGen.page = 0;
+    scrollGen.pages = 0;
+    controller = null;
+  }
+}
+
+/** 只重画某一页：保留同一话、同一版本，只替换当前页。 */
+export async function generateSinglePageRedraw(
+  work: ScrollWork,
+  chapter: ScrollChapter,
+  pageIndex: number,
+): Promise<boolean> {
+  if (generationBlocked(work)) return false;
+  const source = chapterPages(chapter);
+  const target = source[pageIndex];
+  if (!target) {
+    showToast('这一页不存在，可能刚被删除或切换了版本', 'warning');
+    return false;
+  }
+
+  const variant = chapterActiveVariant(chapter);
+  const artistId = variant?.artistId ?? chapter.recipe.artistId;
+  const px = workPageSize(work.recipe);
+
+  controller = new AbortController();
+  scrollGen.running = true;
+  scrollGen.phase = `正在重画第 ${pageIndex + 1} 页…`;
+  scrollGen.page = 1;
+  scrollGen.pages = 1;
+  scrollGen.error = '';
+  scrollGen.workId = work.id;
+
+  try {
+    const result = await regeneratePage(
+      {
+        path: target.path,
+        artistId,
+        width: px?.width,
+        height: px?.height,
+      },
+      { signal: controller.signal },
+    );
+    if (!result.path) throw new Error('重画没有产出可用的图片');
+
+    const liveWork = scroll.works.find((item) => item.id === work.id);
+    const liveChapter = liveWork?.chapters.find((item) => item.id === chapter.id);
+    if (!liveWork || !liveChapter) {
+      throw new Error('这一话在生成期间被删除或重新读取了；图片还在柏宝绘，未写入画卷');
+    }
+    const livePages = chapterPages(liveChapter);
+    if (!livePages[pageIndex]) {
+      throw new Error('这一页在生成期间被删除或版本被切换了；图片还在柏宝绘，未写入画卷');
+    }
+    livePages[pageIndex] = {
+      path: result.path,
+      texts: extractPageTexts(result.prompt || ''),
+    };
+
+    const saved = await persist();
+    showToast(
+      saved ? '这一页已重画并替换' : '图画好了，但画卷目录没保存。先别关页面，点顶部「重新保存」。',
+      saved ? 'success' : 'error',
+      6000,
+    );
+    return saved;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    scrollGen.error = message;
+    showToast(message, 'error');
+    return false;
   } finally {
     scrollGen.running = false;
     scrollGen.phase = '';

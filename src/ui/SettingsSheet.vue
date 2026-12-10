@@ -25,7 +25,7 @@ const support = computed(() => letteringSupported());
 const downloading = computed(() => lettering.state === 'downloading');
 const letteringStatus = computed(() => {
   if (!support.value.ok) return support.value.reason;
-  if (lettering.state === 'ready') return '模型已就绪（嵌字引擎接入中）';
+  if (lettering.state === 'ready') return '模型已就绪';
   if (lettering.state === 'downloading') return `正在下载 ${lettering.progress}%`;
   if (lettering.state === 'error') return lettering.error || '模型状态异常';
   if (lettering.state === 'missing') return '还没下载模型';
@@ -183,7 +183,7 @@ function toggleLettering(): void {
             <div class="bba-set-row is-column">
               <div class="bba-set-text">
                 <span>自动嵌字（实验）</span>
-                <small>在画卷阅读器里找出画面上的字，擦掉后换成中文字体。首次要下载 {{ modelSizeLabel() }} 的检测模型；只在本机运行，不上传图片。下载入口先放这里，引擎接入后开关即可用。</small>
+                <small>在画卷阅读器里找出画面上的字，擦掉后换成中文字体。首次要下载 {{ modelSizeLabel() }} 的检测模型；只在本机运行，不上传图片。</small>
               </div>
               <div class="bba-lettering">
                 <div class="bba-lettering-head">
@@ -191,8 +191,7 @@ function toggleLettering(): void {
                     class="bba-switch"
                     :class="{ 'is-on': settings.lettering }"
                     type="button"
-                    disabled
-                    title="检测与排版引擎正在接入；本版先完成模型下载"
+                    :disabled="lettering.state !== 'ready'"
                     @click="toggleLettering"
                   >
                     <span />
@@ -215,7 +214,7 @@ function toggleLettering(): void {
                   </button>
                   <button v-else class="bba-btn" type="button" @click="removeModel">删除本地模型</button>
                 </div>
-                <small class="bba-lettering-hint">安卓手机也能用；检测走 WebAssembly，建议 Wi-Fi 下载。本版先完成模型下载，检测/擦字/排版在下一步接入。</small>
+                <small class="bba-lettering-hint">安卓手机也能用；检测走 WebAssembly，建议 Wi-Fi 下载。第一次检测会慢几秒，之后按页缓存。</small>
               </div>
             </div>
           </section>

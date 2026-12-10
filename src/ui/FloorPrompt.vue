@@ -100,7 +100,7 @@ function cancel(): void {
         <span class="bba-floor-seal"><SealIcon :size="20" /></span>
         <div>
           <h2>画这一话</h2>
-          <p>来源：第 {{ floor + 1 }} 楼</p>
+          <p>来源：#{{ floor }}</p>
         </div>
         <button class="bba-floor-x" type="button" aria-label="关闭" @click="close">
           <Icon name="close" :size="16" />
@@ -136,7 +136,7 @@ function cancel(): void {
           <div class="bba-floor-dupe-text">
             <span><Icon name="alert" :size="16" /></span>
             <div>
-              <strong>第 {{ floor + 1 }} 楼已经画过</strong>
+              <strong>#{{ floor }} 已经画过</strong>
               <p>已有：{{ drawnLabel }}。要改这一话，用下面两个入口；不会再新建一话。</p>
             </div>
           </div>

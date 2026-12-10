@@ -166,16 +166,25 @@ export function parseChapterDialogue(floors: number[]): ChapterDialogue {
 }
 
 /**
- * 从一页的画图提示词里提取 Text: 后面的台词。
- * 兼容 “Text: 第一句, Text: 第二句” 和空行分隔两种写法。
+ * 从一页的画图提示词里提取台词。
+ *
+ * 编译器现在写的是 `Text (C1): 原句`、`Thought (C1): 原句`、
+ * `Narration: 原句`、`SFX: 原句` 四种纯文字前缀。
+ * 不能再只认 `Text:`，否则带说话人的 `Text (C1):` 和另外三种都提取不到。
  */
 export function extractPageTexts(prompt: string): string[] {
   const text = String(prompt || '');
   const out: string[] = [];
-  const re = /(?:^|[\s,，])Text\s*[:：]\s*([\s\S]*?)(?=(?:[\s,，]Text\s*[:：])|$)/gi;
+  const prefix = String.raw`(?:Text|Thought|Narration|SFX)(?:\s*\([^)]*\))?`;
+  const re = new RegExp(
+    String.raw`(?:^|[\s,，])${prefix}\s*[:：]\s*([\s\S]*?)(?=(?:[\s,，]${prefix}\s*[:：])|\npanel\s+\d+\s*:|$)`,
+    'gi',
+  );
   let match: RegExpExecArray | null;
   while ((match = re.exec(text))) {
     let block = match[1];
+    // 多条台词之间用 `; ` 分隔，注意不要把这颗分号留在上一句末尾。
+    block = block.replace(/[;；]\s*$/, '');
     // 截掉后面的字段名（Negative:、Composition: 等），避免把视觉提示词吃进来。
     block = block.split(/\n\s*(?:[A-Z][A-Za-z ]{1,20})\s*[:：]/)[0];
     for (const rawLine of block.split(/\n\s*\n|\n/)) {
@@ -185,7 +194,7 @@ export function extractPageTexts(prompt: string): string[] {
         .replace(/[”」"]+$/, '')
         .trim();
       if (!line) continue;
-      if (/^(?:Text)?\s*[:：]?$/.test(line)) continue;
+      if (/^(?:Text|Thought|Narration|SFX)?\s*[:：]?$/.test(line)) continue;
       out.push(line);
     }
   }
