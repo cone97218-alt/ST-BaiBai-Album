@@ -81,8 +81,8 @@ function drawBase(): void {
     tint.addColorStop(1, 'rgba(32, 26, 48, 0.11)');
     ctx.fillStyle = tint;
     ctx.fillRect(0, 0, w, h);
-    // 一层很薄的雾，让底图从「模糊照片」变成「玻璃」。
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+    // 一层白色薄雾：参考里的雾面是明显的乳白层，不是单纯把照片调糊。
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.26)';
     ctx.fillRect(0, 0, w, h);
     ctx.restore();
     el.style.filter = 'none';
@@ -101,25 +101,79 @@ function drawBase(): void {
   ready.value = true;
 }
 
+let condensation: HTMLCanvasElement | null = null;
+
+function condensationSprite(): HTMLCanvasElement {
+  if (condensation) return condensation;
+  const size = 64;
+  const cv = document.createElement('canvas');
+  cv.width = size;
+  cv.height = size;
+  const g = cv.getContext('2d');
+  if (!g) return cv;
+  const c = size / 2;
+  const r = size / 2 - 2;
+  const lg = g.createLinearGradient(0, c - r, 0, c + r);
+  lg.addColorStop(0, 'rgba(0,0,0,.46)');
+  lg.addColorStop(0.45, 'rgba(0,0,0,.26)');
+  lg.addColorStop(0.78, 'rgba(0,0,0,.05)');
+  lg.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = lg;
+  g.beginPath();
+  g.arc(c, c, r, 0, Math.PI * 2);
+  g.fill();
+  let rg = g.createRadialGradient(c, c + r * 0.45, 0, c, c + r * 0.45, r * 0.75);
+  rg.addColorStop(0, 'rgba(255,255,255,.32)');
+  rg.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = rg;
+  g.beginPath();
+  g.arc(c, c, r, 0, Math.PI * 2);
+  g.fill();
+  g.globalCompositeOperation = 'destination-in';
+  const mg = g.createRadialGradient(c, c + r * 0.2, r * 0.8, c, c + r * 0.2, r * 1.2);
+  mg.addColorStop(0, 'rgba(0,0,0,1)');
+  mg.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = mg;
+  g.fillRect(0, 0, size, size);
+  g.globalCompositeOperation = 'source-over';
+  const cg = g.createLinearGradient(c - r, 0, c + r, 0);
+  cg.addColorStop(0, 'rgba(255,255,255,0)');
+  cg.addColorStop(0.5, 'rgba(255,255,255,.9)');
+  cg.addColorStop(1, 'rgba(255,255,255,0)');
+  g.strokeStyle = cg;
+  g.lineWidth = r * 0.15;
+  g.lineCap = 'round';
+  g.beginPath();
+  g.arc(c, c, r * 0.82, Math.PI * 0.14, Math.PI * 0.86);
+  g.stroke();
+  rg = g.createRadialGradient(c - r * 0.3, c - r * 0.36, 0, c - r * 0.3, c - r * 0.36, r * 0.22);
+  rg.addColorStop(0, 'rgba(255,255,255,.65)');
+  rg.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = rg;
+  g.fillRect(0, 0, size, size);
+  condensation = cv;
+  return cv;
+}
+
 function drawCondensation(w: number, h: number): void {
   const el = canvas.value;
   const ctx = el?.getContext('2d');
   if (!ctx) return;
-  const count = Math.min(900, Math.max(120, Math.round((w * h) / 2800)));
+  const count = Math.min(1800, Math.max(180, Math.round((w * h) / 52)));
+  const sprite = condensationSprite();
   ctx.save();
   for (let i = 0; i < count; i += 1) {
     const x = Math.random() * w;
     const y = Math.random() * h;
-    const r = Math.random() < 0.82 ? 0.4 + Math.random() * 1.1 : 1.4 + Math.random() * 1.9;
-    ctx.fillStyle = `rgba(255,255,255,${(0.08 + Math.random() * 0.16).toFixed(3)})`;
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
-    if (r > 1.3) {
-      ctx.fillStyle = 'rgba(18, 28, 42, 0.08)';
+    const r = Math.random() < 0.78 ? 0.45 + Math.random() * 1.15 : 1.4 + Math.random() * 2.1;
+    if (r < 1.05) {
+      ctx.fillStyle = `rgba(255,255,255,${(0.12 + Math.random() * 0.2).toFixed(3)})`;
       ctx.beginPath();
-      ctx.arc(x + r * 0.2, y + r * 0.3, r * 0.75, 0, Math.PI * 2);
+      ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fill();
+    } else {
+      ctx.globalAlpha = 0.28 + Math.random() * 0.34;
+      ctx.drawImage(sprite, x - r, y - r, r * 2, r * 2.1);
     }
   }
   ctx.restore();
@@ -299,7 +353,6 @@ defineExpose({ reset });
       @pointercancel="onPointerUp"
       @pointerleave="onPointerUp"
     />
-    <div v-if="src && !failed" class="bba-voice-stage-glass" aria-hidden="true" />
     <GlassRain v-if="src && !failed && rain !== false" />
     <div v-if="!src" class="bba-voice-stage-empty">
       <span>还没有背景图</span>
@@ -328,51 +381,6 @@ defineExpose({ reset });
   box-shadow:
     inset 0 0 90px rgba(0, 0, 0, 0.34),
     inset 0 1px 0 rgba(255, 255, 255, 0.08);
-}
-/* 毛玻璃的质感层：细颗粒 + 斜向高光 + 非常慢的扫光；不参与擦拭，只做表面质感。 */
-.bba-voice-stage-glass {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  pointer-events: none;
-  background-image:
-    radial-gradient(120% 90% at 16% 0%, rgba(255, 255, 255, 0.08), transparent 48%),
-    linear-gradient(135deg, rgba(255, 255, 255, 0.04), transparent 34%, rgba(255, 255, 255, 0.015) 62%, transparent),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.86' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='.62'/%3E%3C/svg%3E");
-  background-size: auto, auto, 180px 180px;
-  mix-blend-mode: soft-light;
-  opacity: 0.42;
-}
-.bba-voice-stage-glass::after {
-  content: '';
-  position: absolute;
-  inset: -30% -45%;
-  background: linear-gradient(
-    112deg,
-    transparent 36%,
-    rgba(255, 255, 255, 0.1) 47%,
-    rgba(255, 255, 255, 0.035) 53%,
-    transparent 64%
-  );
-  mix-blend-mode: screen;
-  opacity: 0.55;
-  transform: translateX(-32%);
-  animation: bba-glass-sheen 11s ease-in-out infinite;
-}
-@keyframes bba-glass-sheen {
-  0%,
-  100% {
-    transform: translateX(-32%);
-  }
-  50% {
-    transform: translateX(32%);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .bba-voice-stage-glass::after {
-    animation: none;
-    opacity: 0.25;
-  }
 }
 .bba-voice-stage-img {
   position: absolute;
