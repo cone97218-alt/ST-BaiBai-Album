@@ -4,8 +4,8 @@
  *
  * 设计：
  * 1. 先用 IndexedDB 里的上一份好 bundle 秒开，掉线/被墙也能用；
- * 2. 后台用 GitHub Commits API 拿最新 SHA，再按 SHA 从多 CDN 拉 version.json 与 bundle，
- *    彻底绕开 jsDelivr 边缘缓存；
+ * 2. 后台解析最新 commit SHA（GitHub API，失败则用 ungh 镜像），按 SHA 从多 CDN
+ *    拉 version.json 与 bundle，彻底绕开 jsDelivr 分支地址 12 小时的边缘缓存；
  * 3. 校验 bundle 首行 buildHash 与 version.json 完全一致，不一致拒绝执行；
  * 4. 新 bundle 成功运行后才写缓存，失败不覆盖上一份好代码。
  */

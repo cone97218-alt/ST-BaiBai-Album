@@ -74,8 +74,9 @@ window.STBaiBaiAlbum.checkUpdate();     // 手动热更新
 `loader/loader.js` 只做四件事：
 
 1. 从 IndexedDB 取上一份好 bundle，`new Function` 立即执行（0ms 启动、离线可用）；
-2. 用 GitHub Commits API 拿最新 SHA，再按 SHA 从 fastly/gcore/testingcf/jsDelivr/raw 多镜像竞速拉
-   `dist/version.json` 与 `dist/st-baibai-album.js`，绕开 CDN 边缘缓存；
+2. 解析最新 commit SHA：先 GitHub API，被限流时自动退到 ungh 镜像；再按 SHA 从
+   fastly/gcore/testingcf/jsDelivr/raw 多镜像竞速拉 `dist/version.json` 与 `dist/st-baibai-album.js`。
+   **必须用 SHA 固定地址**——实测 jsDelivr 的 `@main` 分支地址会缓存 12 小时、raw 也会滞后数分钟；
 3. 校验 bundle 首行 `// ST-BaiBai-Album Bundle | build <hash>` 与 version.json 的 `buildHash` **完全一致**，
    不一致直接拒绝执行；
 4. 新 bundle 成功运行后才写缓存；旧实例由新 bundle 自己 dispose，面板开着也会自动恢复。
