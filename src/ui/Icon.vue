@@ -24,6 +24,7 @@ const icons: Record<string, string[]> = {
   chevronDown: ['M6 9l6 6 6-6'],
   chevronUp: ['M6 15l6-6 6 6'],
   info: ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z', 'M12 11v6', 'M12 8h.01'],
+  alert: ['M12 3 2.8 20h18.4L12 3Z', 'M12 9v5', 'M12 17h.01'],
   check: ['M5 12l5 5L20 7'],
   more: ['M6 12h.01', 'M12 12h.01', 'M18 12h.01'],
   jump: ['M14 4h6v6', 'M20 4l-9 9', 'M19 14v5H5V5h5'],

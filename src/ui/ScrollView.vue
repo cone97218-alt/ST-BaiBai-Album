@@ -20,11 +20,13 @@ import {
   generateChapterRewrite,
   loadScrolls,
   pageCount,
+  retryPersist,
   scroll,
   scrollGen,
   scrollSeries,
   setActiveWork,
   setChapterVariant,
+  takeScrollFocus,
   visibleWorks,
   updateChapter,
   type ScrollChapter,
@@ -77,6 +79,7 @@ async function askConfirm(request: Omit<DialogRequest, 'input'>): Promise<boolea
 
 const isPixiv = computed(() => settings.scrollSkin === 'pixiv');
 const selectedWork = computed(() => scroll.works.find((work) => work.id === selectedId.value) ?? null);
+const hiddenByChat = computed(() => Math.max(0, scroll.works.length - visibleWorks.value.length));
 
 interface PixivCard {
   work: ScrollWork;
@@ -189,7 +192,7 @@ function continueReading(work: ScrollWork): void {
 async function removeWork(work: ScrollWork): Promise<void> {
   const ok = await askConfirm({
     title: '删除这本画卷？',
-    text: `只删除画卷目录，图片仍然留在柏宝汇图库里（目录：柏宝绘_画卷_${work.title}）。`,
+    text: `共 ${work.chapters.length} 话、${pageCount(work)} 页。只删除画卷目录，图片仍然留在柏宝汇图库里（目录：柏宝绘_画卷_${work.title}）。`,
     confirmText: '删除画卷',
     danger: true,
   });
@@ -202,7 +205,7 @@ async function removeWork(work: ScrollWork): Promise<void> {
 async function removeChapter(work: ScrollWork, chapter: ScrollChapter): Promise<void> {
   const ok = await askConfirm({
     title: `删除「${chapterDisplayTitle(work, chapter)}」？`,
-    text: '只删除画卷里的这一话，图片仍留在柏宝汇。',
+    text: `这一话有 ${chapterPageCount(chapter)} 页。只删除画卷里的这一话，图片仍留在柏宝汇；已经做过的其它版本也会一起从目录移走。`,
     confirmText: '删除这一话',
     danger: true,
   });
@@ -254,6 +257,22 @@ function applyCss(): void {
 
 watch(() => settings.scrollCss, applyCss);
 
+/** 从楼层“已画过”提示跳进来时，直接定位作品/话，必要时打开重画弹窗。 */
+function applyFocus(): void {
+  if (!scroll.loaded || !scroll.focus) return;
+  const focus = takeScrollFocus();
+  if (!focus) return;
+  const work = scroll.works.find((item) => item.id === focus.workId);
+  const chapter = work?.chapters.find((item) => item.id === focus.chapterId);
+  if (!work || !chapter) return;
+  selectedId.value = work.id;
+  setActiveWork(work.id);
+  mode.value = 'detail';
+  if (focus.openRedraw) redraw.value = { work, chapter };
+}
+
+watch([() => scroll.focus, () => scroll.loaded], applyFocus, { immediate: true });
+
 onMounted(() => {
   void loadScrolls();
   applyCss();
@@ -289,6 +308,11 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
+    <div v-if="scroll.saveError" class="bba-save-banner">
+      <span><Icon name="alert" :size="16" /> {{ scroll.saveError }}</span>
+      <button type="button" @click="retryPersist">重新保存</button>
+    </div>
+
     <div class="bba-scroll-body">
       <div v-if="scrollGen.running" class="bba-gen-banner">
         <div class="bba-gen-top">
@@ -310,16 +334,24 @@ onBeforeUnmount(() => {
 
         <div v-else-if="isPixiv && !pixivFeed.length && !pixivPendingWorks.length" class="bba-scroll-empty">
           <span class="bba-scroll-empty-seal"><SealIcon :size="30" /></span>
-          <h2>画集还是空的</h2>
-          <p>新建一本，回正文点楼层上的「画卷」画第一话；这里会把每一话当成一张作品铺开。</p>
-          <button class="bba-scroll-primary is-large" type="button" @click="newWork">新建第一本</button>
+          <h2>{{ hiddenByChat ? '本聊天还没有画卷' : '画集还是空的' }}</h2>
+          <p v-if="hiddenByChat">其他聊天还有 {{ hiddenByChat }} 本。当前只筛「本聊天」，可能你要找的在别的聊天里。</p>
+          <p v-else>新建一本，回正文点楼层上的「画卷」画第一话；这里会把每一话当成一张作品铺开。</p>
+          <div class="bba-scroll-empty-actions">
+            <button v-if="hiddenByChat" class="bba-scroll-chip" type="button" @click="scroll.showAll = true">查看全部聊天</button>
+            <button class="bba-scroll-primary" type="button" @click="newWork">新建第一本</button>
+          </div>
         </div>
 
         <div v-else-if="!isPixiv && !scrollSeries.length" class="bba-scroll-empty">
           <span class="bba-scroll-empty-seal"><SealIcon :size="30" /></span>
-          <h2>还没有画卷</h2>
-          <p>新建一本，回正文翻到喜欢的一楼，点楼层上的「画卷」，就能把那一楼画成第一话。</p>
-          <button class="bba-scroll-primary is-large" type="button" @click="newWork">新建第一本画卷</button>
+          <h2>{{ hiddenByChat ? '本聊天还没有画卷' : '还没有画卷' }}</h2>
+          <p v-if="hiddenByChat">其他聊天还有 {{ hiddenByChat }} 本。当前只筛「本聊天」，可能你要找的在别的聊天里。</p>
+          <p v-else>新建一本，回正文翻到喜欢的一楼，点楼层上的「画卷」，就能把那一楼画成第一话。</p>
+          <div class="bba-scroll-empty-actions">
+            <button v-if="hiddenByChat" class="bba-scroll-chip" type="button" @click="scroll.showAll = true">查看全部聊天</button>
+            <button class="bba-scroll-primary" type="button" @click="newWork">新建第一本画卷</button>
+          </div>
         </div>
 
         <!-- Pixiv 式：按「话」铺开的作品流，不先经过书架 -->
@@ -669,6 +701,48 @@ onBeforeUnmount(() => {
   max-width: 360px;
   margin: 0 auto;
   line-height: 1.8;
+}
+.bba-scroll-empty-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 15px;
+}
+.bba-scroll-empty-actions .bba-scroll-primary {
+  margin-top: 0;
+}
+.bba-save-banner {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 20px 8px;
+  padding: 8px 11px;
+  border: 1px solid rgba(255, 120, 110, 0.3);
+  border-radius: 10px;
+  background: rgba(255, 120, 110, 0.09);
+  color: #ffb0a8;
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+.bba-save-banner span {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.bba-save-banner button {
+  flex: none;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 120, 110, 0.3);
+  border-radius: 7px;
+  background: transparent;
+  color: #ffb0a8;
+  font-size: 9.5px;
+  cursor: pointer;
 }
 .bba-series {
   margin-bottom: 14px;
@@ -1275,6 +1349,9 @@ onBeforeUnmount(() => {
   }
   .bba-scroll-body {
     padding: 0 14px 22px;
+  }
+  .bba-save-banner {
+    margin: 0 14px 8px;
   }
   .bba-scroll-brand h1 {
     font-size: 17px;

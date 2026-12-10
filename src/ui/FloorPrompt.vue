@@ -1,16 +1,19 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { currentChatId } from '@/core/env';
 import {
   activeWork,
   cancelScrollGeneration,
+  chapterDisplayTitle,
   chapterInsertionNumber,
+  focusScrollChapter,
   generateScrollChapter,
   loadScrolls,
   scroll,
   scrollGen,
   setActiveWork,
 } from '@/state/scroll';
+import AppDialog from './AppDialog.vue';
 import Icon from './Icon.vue';
 import SealIcon from './SealIcon.vue';
 import { openScroll, ui } from './uiState';
@@ -20,6 +23,18 @@ const props = defineProps<{ floor: number }>();
 const work = computed(() => activeWork.value);
 const nextNumber = computed(() =>
   work.value ? chapterInsertionNumber(work.value, [props.floor]) : 0,
+);
+const drawnChapters = computed(() =>
+  work.value
+    ? work.value.chapters
+        .filter((chapter) => chapter.floors.includes(props.floor))
+        .sort((left, right) => right.createdAt - left.createdAt)
+    : [],
+);
+const drawnLabel = computed(() =>
+  work.value
+    ? drawnChapters.value.map((chapter) => chapterDisplayTitle(work.value!, chapter)).join('、')
+    : '',
 );
 const availableWorks = computed(() => {
   const chatId = currentChatId();
@@ -51,12 +66,31 @@ function openScrollPanel(): void {
   openScroll();
 }
 
-async function start(): Promise<void> {
+function openExistingRedraw(): void {
+  const chapter = drawnChapters.value[0];
+  if (!work.value || !chapter) return;
+  focusScrollChapter(work.value.id, chapter.id, true);
+  ui.floorPrompt = null;
+  openScroll();
+}
+
+const duplicateDialog = ref(false);
+
+async function start(force = false): Promise<void> {
   if (!work.value || scrollGen.running) return;
+  if (drawnChapters.value.length && !force) {
+    duplicateDialog.value = true;
+    return;
+  }
   const chapter = await generateScrollChapter(work.value, [props.floor]);
   if (chapter) {
     ui.floorPrompt = null;
   }
+}
+
+function confirmDuplicate(): void {
+  duplicateDialog.value = false;
+  void start(true);
 }
 
 function cancel(): void {
@@ -104,6 +138,17 @@ function cancel(): void {
 
         <p v-if="work.note" class="bba-floor-note">{{ work.note }}</p>
 
+        <div v-if="drawnChapters.length" class="bba-floor-dupe">
+          <div class="bba-floor-dupe-text">
+            <span><Icon name="alert" :size="16" /></span>
+            <div>
+              <strong>第 {{ floor + 1 }} 楼已经画过</strong>
+              <p>已有：{{ drawnLabel }}。再画会新增一话，旧图和旧话不会被覆盖。</p>
+            </div>
+          </div>
+          <button type="button" @click="openExistingRedraw">去重画 / 换版本</button>
+        </div>
+
         <div v-if="scrollGen.running" class="bba-floor-progress">
           <div class="bba-floor-progress-top">
             <span><i />{{ scrollGen.phase || '正在生成…' }}</span>
@@ -112,14 +157,27 @@ function cancel(): void {
           <div class="bba-floor-bar"><i :style="{ width: `${progress}%` }" /></div>
         </div>
 
+        <p class="bba-floor-tip">
+          画完的图会进「画卷」，不会出现在相册的图片网格里。
+        </p>
+
         <div class="bba-floor-actions">
           <button class="bba-floor-quiet" type="button" @click="openScrollPanel">换作品 / 设置</button>
-          <button class="bba-floor-primary" type="button" :disabled="scrollGen.running" @click="start">
-            {{ scrollGen.running ? '正在画…' : '开始画这一话' }}
+          <button class="bba-floor-primary" type="button" :disabled="scrollGen.running" @click="start()">
+            {{ scrollGen.running ? '正在画…' : drawnChapters.length ? '仍然再画一话' : '开始画这一话' }}
           </button>
         </div>
       </template>
     </section>
+
+    <AppDialog
+      v-if="duplicateDialog"
+      title="这一楼已经画过"
+      :text="`已有：${drawnLabel}。再画会新增一话，旧图和旧话不会覆盖。`"
+      confirm-text="仍然再画一话"
+      @confirm="confirmDuplicate"
+      @cancel="duplicateDialog = false"
+    />
   </div>
 </template>
 
@@ -254,6 +312,58 @@ function cancel(): void {
   font-size: 10px;
   line-height: 1.6;
   white-space: pre-wrap;
+}
+.bba-floor-dupe {
+  margin-top: 12px;
+  padding: 10px;
+  border: 1px solid rgba(255, 190, 110, 0.3);
+  border-radius: 10px;
+  background: rgba(255, 190, 110, 0.07);
+}
+.bba-floor-dupe-text {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.bba-floor-dupe-text > span {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: rgba(255, 190, 110, 0.12);
+  color: #ffc47e;
+}
+.bba-floor-dupe-text strong {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--bba-text);
+}
+.bba-floor-dupe-text p {
+  margin: 2px 0 0;
+  color: var(--bba-dim);
+  font-size: 10px;
+  line-height: 1.55;
+}
+.bba-floor-dupe > button {
+  margin-top: 8px;
+  height: 27px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 190, 110, 0.28);
+  border-radius: 7px;
+  background: transparent;
+  color: #ffc47e;
+  font-size: 9.5px;
+  cursor: pointer;
+}
+.bba-floor-tip {
+  margin: 11px 0 0;
+  color: var(--bba-dim);
+  font-size: 9.5px;
+  line-height: 1.5;
+  text-align: center;
 }
 .bba-floor-progress {
   margin-top: 14px;

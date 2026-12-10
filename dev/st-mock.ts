@@ -106,7 +106,7 @@ if (stage === 'load') {
   check('画卷数据持久化', Boolean(await waitFor('.bba-work-card')));
 } else {
 // 新建 → 保存 → 楼层按钮 → 生成 → 阅读
-(await waitFor<HTMLButtonElement>('.bba-scroll-primary.is-large'))?.click();
+(await waitFor<HTMLButtonElement>('.bba-scroll-empty-actions .bba-scroll-primary, .bba-scroll-primary.is-large'))?.click();
 check('新建画卷编辑器打开', Boolean(await waitFor('.bba-editor-panel')));
 (document.querySelector<HTMLButtonElement>('.bba-cover-pick'))?.click();
 await waitFor('.bba-cover-sheet');
@@ -186,7 +186,18 @@ check(
   '楼层确认框不打开全屏',
   Boolean(await waitFor('.bba-floor-card')) && !document.querySelector('.bba-panel:not(.bba-panel-leave-active)'),
 );
-(document.querySelector<HTMLButtonElement>('.bba-floor-x'))?.click();
+check('已画楼层出现重复提示', Boolean(document.querySelector('.bba-floor-dupe')));
+const duplicatePrimary = document.querySelector<HTMLButtonElement>('.bba-floor-actions .bba-floor-primary');
+check('重复楼层主按钮改为再画一话', duplicatePrimary?.textContent?.includes('仍然再画一话') || false);
+duplicatePrimary?.click();
+check('再画一话前有二次确认', Boolean(await waitFor('.bba-dialog')));
+(document.querySelector<HTMLButtonElement>('.bba-dialog .is-quiet'))?.click();
+await wait(120);
+(document.querySelector<HTMLButtonElement>('.bba-floor-dupe > button'))?.click();
+check(
+  '重复提示可跳到重画',
+  Boolean(await waitFor('.bba-panel')) && Boolean(await waitFor('.bba-redraw')),
+);
 
 (window as any).__TEST__ = { api, tiles: tiles.length, checks };
 console.log('[st-mock]', checks.join(' | '));

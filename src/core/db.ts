@@ -73,6 +73,26 @@ export async function kvSet<T>(key: string, value: T): Promise<void> {
   await tx('readwrite', (s) => s.put(value as any, key) as IDBRequest<any>);
 }
 
+/**
+ * 严格要求写入成功：画卷目录不能用普通 kvSet 的“失败也当没事”，
+ * 否则画完 20 页、刷新后目录却没了，用户只看到一句“画完了”。
+ */
+export async function kvSetStrict<T>(key: string, value: T): Promise<void> {
+  const db = await openDb();
+  if (!db) throw new Error('浏览器数据库打不开');
+  await new Promise<void>((resolve, reject) => {
+    try {
+      const t = db.transaction(STORE_KV, 'readwrite');
+      t.objectStore(STORE_KV).put(value as any, key);
+      t.oncomplete = () => resolve();
+      t.onerror = () => reject(t.error || new Error('写入失败'));
+      t.onabort = () => reject(t.error || new Error('写入被中止'));
+    } catch (error) {
+      reject(error);
+    }
+  });
+}
+
 export async function kvDel(key: string): Promise<void> {
   await tx('readwrite', (s) => s.delete(key) as unknown as IDBRequest<any>);
 }

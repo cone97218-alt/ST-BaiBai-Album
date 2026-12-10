@@ -1,6 +1,6 @@
 import { computed, reactive } from 'vue';
 import { imageSrc } from '../core/cover';
-import { kvGetStrict, kvSet } from '../core/db';
+import { kvGetStrict, kvSet, kvSetStrict } from '../core/db';
 import { currentCharacterName, currentChatId } from '../core/env';
 import {
   generateFromRecipe,
@@ -84,13 +84,21 @@ export interface ScrollWork {
 const WORKS_KEY = 'scroll:works:v1';
 const ACTIVE_KEY = 'scroll:active:v1';
 
+export interface ScrollFocus {
+  workId: string;
+  chapterId: string;
+  openRedraw?: boolean;
+}
+
 export const scroll = reactive({
   works: [] as ScrollWork[],
   loaded: false,
   loading: false,
   loadError: '',
+  saveError: '',
   activeId: '',
   showAll: false,
+  focus: null as ScrollFocus | null,
 });
 
 export const scrollGen = reactive({
@@ -108,19 +116,34 @@ function uid(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 }
 
-function persist(): void {
+async function persist(): Promise<boolean> {
   // 必须转成普通 JSON：Vue 的 reactive Proxy 不能被 IndexedDB structuredClone，
   // 直接 put 会抛 DataCloneError，被 kvSet 静默吞掉——表现就是“画完刷新全没了”。
-  const snapshot = JSON.parse(JSON.stringify(scroll.works)) as ScrollWork[];
-  void kvSet(WORKS_KEY, snapshot).catch((error) => {
+  try {
+    const snapshot = JSON.parse(JSON.stringify(scroll.works)) as ScrollWork[];
+    await kvSetStrict(WORKS_KEY, snapshot);
+    scroll.saveError = '';
+    return true;
+  } catch (error) {
+    scroll.saveError = '画卷目录没保存进浏览器。图片还在，但先别关页面，点「重新保存」。';
     console.warn('[柏宝绘相册] 画卷目录保存失败', error);
-  });
+    return false;
+  }
+}
+
+/** 保存失败时由界面上的「重新保存」调用。 */
+export async function retryPersist(): Promise<void> {
+  const saved = await persist();
+  showToast(saved ? '画卷目录已保存' : scroll.saveError, saved ? 'success' : 'error', 6000);
 }
 
 export async function loadScrolls(): Promise<void> {
   if (scroll.loading) return;
+  // 上一次没保存成功时，内存里的目录才是最新的；重新读盘会把它覆盖掉。
+  if (scroll.loaded && scroll.saveError) return;
   scroll.loading = true;
   scroll.loadError = '';
+  scroll.saveError = '';
   try {
     // 读失败 ≠ 没有数据。不能用超时/失败回落成空数组，否则下一次保存会把旧目录覆盖掉。
     const stored = await kvGetStrict<ScrollWork[]>(WORKS_KEY);
@@ -165,6 +188,17 @@ export async function loadScrolls(): Promise<void> {
 export function setActiveWork(id: string): void {
   scroll.activeId = id;
   void kvSet(ACTIVE_KEY, id);
+}
+
+/** 从楼层弹窗跳进画卷：定位作品/话，必要时直接打开重画弹窗。 */
+export function focusScrollChapter(workId: string, chapterId: string, openRedraw = false): void {
+  scroll.focus = { workId, chapterId, openRedraw };
+}
+
+export function takeScrollFocus(): ScrollFocus | null {
+  const focus = scroll.focus;
+  scroll.focus = null;
+  return focus;
 }
 
 export const activeWork = computed<ScrollWork | null>(
@@ -423,7 +457,6 @@ export function addChapterVariant(
   chapter.variants.push(variant);
   chapter.activeVariantId = variant.id;
   work.updatedAt = Date.now();
-  persist();
   return variant;
 }
 
@@ -529,9 +562,12 @@ export async function generateArtistVariant(
     }
     if (!pages.length) throw new Error('重画没有产出可用的图片');
     const variant = addChapterVariant(work, chapter, 'artist', pages, artistId, artistName);
+    const saved = await persist();
     showToast(
-      `已加入「${variant.label}」，在话标题旁的下拉框切换`,
-      'success',
+      saved
+        ? `已加入「${variant.label}」，在话标题旁的下拉框切换`
+        : '图画完了，但画卷目录没保存。先别关页面，点顶部「重新保存」。',
+      saved ? 'success' : 'error',
       6000,
     );
     return variant;
@@ -603,9 +639,12 @@ export async function generateChapterRewrite(
       .map((page) => ({ path: page.path! }));
     if (!pages.length) throw new Error('重写后没有产出可用的图片');
     const variant = addChapterVariant(work, chapter, 'rewrite', pages, artistId, artistName);
+    const saved = await persist();
     showToast(
-      `已重写并加入「${variant.label}」，在话标题旁的下拉框切换`,
-      'success',
+      saved
+        ? `已重写并加入「${variant.label}」，在话标题旁的下拉框切换`
+        : '重写画完了，但画卷目录没保存。先别关页面，点顶部「重新保存」。',
+      saved ? 'success' : 'error',
       6000,
     );
     return variant;
@@ -696,8 +735,14 @@ export async function generateScrollChapter(
     sortChapters(work);
     work.updatedAt = now;
     if (!work.cover) work.cover = imageSrc(pages[0].path);
-    persist();
-    showToast(`画完了：已加入《${work.title}》${chapterDisplayTitle(work, chapter)}`, 'success', 6000);
+    const saved = await persist();
+    showToast(
+      saved
+        ? `画完了：已加入「画卷」《${work.title}》${chapterDisplayTitle(work, chapter)}`
+        : `图画完了，但画卷目录没保存。图片在「柏宝绘_画卷_${safeFolder(work.title)}」，先别关页面，点顶部「重新保存」。`,
+      saved ? 'success' : 'error',
+      saved ? 6000 : 12000,
+    );
     return chapter;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

@@ -1297,7 +1297,8 @@ onBeforeUnmount(() => {
   bottom: 34px;
   transform: translateX(-50%);
   z-index: 100010;
-  max-width: min(92vw, 620px);
+  width: max-content;
+  max-width: min(94vw, 860px);
   padding: 12px 20px;
   border-radius: 13px;
   background: var(--bba-toast-bg);
@@ -1307,6 +1308,7 @@ onBeforeUnmount(() => {
   font-size: 12.5px;
   line-height: 1.65;
   text-align: center;
+  text-wrap: balance;
   overflow-wrap: anywhere;
   backdrop-filter: blur(16px);
 }
@@ -1437,8 +1439,9 @@ onBeforeUnmount(() => {
   }
   .bba-toast {
     bottom: max(24px, env(safe-area-inset-bottom));
-    max-width: calc(100vw - 32px);
+    max-width: calc(100vw - 28px);
     padding: 11px 16px;
+    text-wrap: balance;
   }
 }
 @media (prefers-reduced-motion: reduce) {
