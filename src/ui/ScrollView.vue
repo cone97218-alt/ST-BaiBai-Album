@@ -35,6 +35,8 @@ import {
   scrollSeries,
   setActiveWork,
   setChapterVariant,
+  chapterHasNews,
+  latestChapterActivity,
   takeScrollFocus,
   unseenChapters,
   visibleWorks,
@@ -164,6 +166,19 @@ function openReader(work: ScrollWork, chapter: ScrollChapter, page?: number): vo
 function onReaderProgress(pageIndex: number): void {
   if (!readerWork.value || !readerChapter.value) return;
   rememberReading(readerWork.value.id, readerChapter.value.id, pageIndex);
+}
+
+/** 「读最新」：跳到全作品最近一次产出的那一话·那一页（重画出来的话顺带切到新版本）。 */
+const latestActivity = computed(() => (selectedWork.value ? latestChapterActivity(selectedWork.value) : null));
+
+function readLatest(): void {
+  const work = selectedWork.value;
+  const latest = latestActivity.value;
+  if (!work || !latest) return;
+  if (latest.variantId && latest.chapter.activeVariantId !== latest.variantId) {
+    setChapterVariant(work.id, latest.chapter.id, latest.variantId);
+  }
+  openReader(work, latest.chapter, latest.page);
 }
 
 function openRedraw(work: ScrollWork, chapter: ScrollChapter): void {
@@ -466,6 +481,15 @@ onMounted(() => {
               <button v-if="selectedWork.chapters.length" class="bba-scroll-primary" type="button" @click="continueReading(selectedWork)">
                 <Icon name="play" :size="12" /> 继续阅读
               </button>
+              <button
+                v-if="latestActivity"
+                class="bba-scroll-chip is-fresh"
+                type="button"
+                :title="`最近生成：${chapterDisplayTitle(selectedWork, latestActivity.chapter)} · 第 ${latestActivity.page + 1} 页`"
+                @click="readLatest"
+              >
+                <Icon name="sparkles" :size="12" /> 读最新
+              </button>
               <button class="bba-scroll-chip" type="button" @click="editWork(selectedWork)">设置</button>
               <button class="bba-scroll-chip" type="button" :disabled="scrollGen.running" @click="recoverImages(selectedWork)">找回图片</button>
               <button class="bba-scroll-chip is-danger" type="button" @click="removeWork(selectedWork)">删除</button>
@@ -492,6 +516,11 @@ onMounted(() => {
               <div>
                 <div class="bba-chapter-title-row">
                   <h3>{{ chapterDisplayTitle(selectedWork, chapter) }}</h3>
+                  <span
+                    v-if="chapterHasNews(chapter)"
+                    class="bba-chapter-new"
+                    title="上次打开这一话之后又画了新内容"
+                  >新</span>
                   <VersionSelect
                     v-if="chapterHasVariants(chapter)"
                     :chapter="chapter"
@@ -523,6 +552,11 @@ onMounted(() => {
               >
                 <img :src="imageSrc(pageItem.path)" alt="" loading="lazy" />
                 <span>{{ pageIndex + 1 }}</span>
+                <i
+                  v-if="chapterHasNews(chapter) && pageIndex >= (chapter.lastReadPage ?? 0)"
+                  class="bba-page-new"
+                  title="新的一页"
+                />
               </button>
               <button class="bba-page-more" type="button" @click="openReader(selectedWork, chapter)">
                 阅读本话
@@ -1045,6 +1079,12 @@ onMounted(() => {
 .bba-detail-empty .bba-scroll-chip {
   margin-top: 10px;
 }
+/* 「读最新」：比普通 chip 更显眼一点，但不抢主按钮 */
+.bba-scroll-chip.is-fresh {
+  border-color: var(--bba-accent-line);
+  background: var(--bba-accent-soft);
+  color: var(--bba-accent);
+}
 .bba-chapters {
   padding-bottom: 10px;
 }
@@ -1064,6 +1104,31 @@ onMounted(() => {
   flex-wrap: wrap;
   gap: 7px;
   min-width: 0;
+}
+/* 「这一话自上次打开后有新内容」的角标：小而实，不抢标题 */
+.bba-chapter-new {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bba-accent-soft);
+  border: 1px solid var(--bba-accent-line);
+  color: var(--bba-accent);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 1.5;
+}
+/* 缩略图右上角的小红点 = 这一页是新增的（打开这一话后消失） */
+.bba-page-new {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--bba-accent);
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.28);
+  pointer-events: none;
 }
 .bba-chapter-head h3 {
   margin: 0;

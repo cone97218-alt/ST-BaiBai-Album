@@ -79,6 +79,14 @@ export interface ScrollChapter {
   activeVariantId?: string;
   /** 阅读记忆：当前版本读到第几页（0 基），关掉再进接着看。 */
   lastReadPage?: number;
+  /** 最后一次「有新内容」的时间：新页落地 / 整话新版 / 单页重画都会刷新它。 */
+  lastActivityAt?: number;
+  /** 最近产出的那一页（0 基）；整话新版时是 0。 */
+  lastActivityPage?: number;
+  /** 若最近一次是通过「重画」产出的，记下新版本 id，「读最新」会直接切过去。 */
+  lastActivityVariantId?: string;
+  /** 最后一次打开这一话的时间；新内容角标以它为准。 */
+  lastSeenAt?: number;
   /** 逐页生成状态：drawing 画到一半、partial 失败/取消、done 完成。旧数据按 done 处理。 */
   status?: 'drawing' | 'partial' | 'done';
   /** 还没画完时保存的计划；画完即清掉，避免长期占空间。 */
@@ -532,6 +540,8 @@ export function rememberReading(workId: string, chapterId: string, page: number)
   if (!work || !chapter) return;
   const total = chapterPageCount(chapter);
   chapter.lastReadPage = total ? Math.max(0, Math.min(total - 1, Math.round(page))) : 0;
+  // 打开过这一话 = 这里的「新内容」已看过；角标据此熄灭
+  chapter.lastSeenAt = Date.now();
   work.lastChapterId = chapterId;
   if (progressTimer) clearTimeout(progressTimer);
   progressTimer = setTimeout(() => {
@@ -539,6 +549,52 @@ export function rememberReading(workId: string, chapterId: string, page: number)
     persist();
   }, 700);
 }
+
+/**
+ * 记一笔「这一话刚产出了新东西」。
+ *
+ * 退出重进后角标还在，所以必须落库（由调用方的 persist 带走）。三个写入点：
+ * 逐页生成（appendChapterPage）、整话新版（addChapterVariant）、单页重画。
+ */
+export function touchChapterActivity(
+  chapter: ScrollChapter,
+  page?: number,
+  variantId?: string,
+): void {
+  chapter.lastActivityAt = Date.now();
+  if (typeof page === 'number' && Number.isFinite(page)) {
+    chapter.lastActivityPage = Math.max(0, Math.round(page));
+  }
+  if (variantId) chapter.lastActivityVariantId = variantId;
+}
+
+/** 这一话自上次打开后有没有新内容（新页 / 新版本 / 单页重画）。 */
+export function chapterHasNews(chapter: ScrollChapter): boolean {
+  const at = chapter.lastActivityAt ?? 0;
+  if (!at) return false;
+  return at > (chapter.lastSeenAt ?? 0);
+}
+
+/** 「读最新」用：全作品里最近一次产出的那一话 + 那一页（含该切到哪个版本）。 */
+export function latestChapterActivity(
+  work: ScrollWork,
+): { chapter: ScrollChapter; page: number; variantId?: string } | null {
+  let best: ScrollChapter | null = null;
+  for (const chapter of work.chapters) {
+    if (!chapter.pages.length && !chapter.variants?.length) continue;
+    if (!chapter.lastActivityAt) continue;
+    if (!best || (chapter.lastActivityAt ?? 0) > (best.lastActivityAt ?? 0)) best = chapter;
+  }
+  if (!best) return null;
+  const total = chapterPageCount(best);
+  const page = Math.max(0, Math.min(Math.max(0, total - 1), best.lastActivityPage ?? 0));
+  const variantId =
+    best.lastActivityVariantId && best.variants?.some(v => v.id === best!.lastActivityVariantId)
+      ? best.lastActivityVariantId
+      : undefined;
+  return { chapter: best, page, variantId };
+}
+
 
 /** 「继续阅读」用：上次读到的话；没记录过就退到最后一话。 */
 export function lastReadChapter(work: ScrollWork): ScrollChapter | null {
@@ -673,6 +729,12 @@ function normalizeChapter(raw: any, fallbackRecipe: ScrollRecipe): ScrollChapter
     variants: variants.length ? variants : undefined,
     activeVariantId: variants.some((variant) => variant.id === active) ? active : undefined,
     lastReadPage: raw.lastReadPage != null ? Math.max(0, Math.round(asNumber(raw.lastReadPage))) : undefined,
+    lastActivityAt:
+      raw.lastActivityAt != null ? Math.max(0, Math.round(asNumber(raw.lastActivityAt))) : undefined,
+    lastActivityPage:
+      raw.lastActivityPage != null ? Math.max(0, Math.round(asNumber(raw.lastActivityPage))) : undefined,
+    lastActivityVariantId: asString(raw.lastActivityVariantId) || undefined,
+    lastSeenAt: raw.lastSeenAt != null ? Math.max(0, Math.round(asNumber(raw.lastSeenAt))) : undefined,
     status:
       raw.status === 'drawing' || raw.status === 'partial' || raw.status === 'done'
         ? raw.status
@@ -919,6 +981,8 @@ export function addChapterVariant(
   chapter.variants ??= [];
   chapter.variants.push(variant);
   chapter.activeVariantId = variant.id;
+  // 整话重画也是「新内容」：从第一页看起最能看出这版改了什么
+  touchChapterActivity(chapter, 0, variant.id);
   work.updatedAt = Date.now();
   return variant;
 }
@@ -1402,6 +1466,8 @@ export async function generateSinglePageRedraw(
       path: result.path,
       texts: extractPageTexts(result.prompt || ''),
     };
+    // 单页重画：记下是哪一页被换掉了，「读最新」直接跳到这一页
+    touchChapterActivity(liveChapter, pageIndex);
 
     const saved = await persist();
     showToast(
@@ -1523,6 +1589,8 @@ async function appendChapterPage(
   if (liveChapter.pages.some((item) => item.path === page.path)) return false;
   liveChapter.pages.push({ path: page.path, texts: extractPageTexts(page.prompt) });
   liveChapter.status = 'drawing';
+  // 逐页生成：每落地一页就记一次「最新产出」，楼层多了也能一键跳到它
+  touchChapterActivity(liveChapter, liveChapter.pages.length - 1);
   if (!liveWork.cover) liveWork.cover = imageSrc(page.path);
   liveWork.updatedAt = Date.now();
   await persist();
