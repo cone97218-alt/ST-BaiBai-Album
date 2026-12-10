@@ -246,14 +246,16 @@
   }
 
   async function resolveSha() {
-    try {
-      var text = await fetchText(
-        'https://api.github.com/repos/' + OWNER + '/' + REPO + '/commits/' + BRANCH,
-        3500,
-      );
-      var data = JSON.parse(text);
-      if (data && typeof data.sha === 'string' && data.sha.length >= 7) return data.sha;
-    } catch (e) {}
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        var text = await fetchText(
+          'https://api.github.com/repos/' + OWNER + '/' + REPO + '/commits/' + BRANCH,
+          8000,
+        );
+        var data = JSON.parse(text);
+        if (data && typeof data.sha === 'string' && data.sha.length >= 7) return data.sha;
+      } catch (e) {}
+    }
     // GitHub API 在国内常被限流/拦截；ungh.cc 是带 CORS 的只读元数据镜像，
     // 只用来拿一个 commit sha，真正的内容仍然走 jsDelivr/raw 的 immutable 地址。
     // 用 /files/<branch> 的 meta.sha：/branches 那份缓存很旧（实测落后几十个 commit）。
@@ -276,6 +278,16 @@
     return null;
   }
 
+  function compareVersion(a, b) {
+    var pa = String(a || '').split('.').map(function (n) { return parseInt(n, 10) || 0; });
+    var pb = String(b || '').split('.').map(function (n) { return parseInt(n, 10) || 0; });
+    for (var i = 0; i < Math.max(pa.length, pb.length); i++) {
+      var d = (pa[i] || 0) - (pb[i] || 0);
+      if (d !== 0) return d > 0 ? 1 : -1;
+    }
+    return 0;
+  }
+
   async function check(manual) {
     if (inFlight) return { checked: false, updated: false, message: '正在检查…' };
     inFlight = true;
@@ -284,8 +296,15 @@
       var version = await fetchVersionManifest(sha);
       var remoteHash = String(version && version.buildHash ? version.buildHash : '').toLowerCase();
       var localHash = currentHashFromWindow() || String((await dbGet(KEY_HASH)) || '').toLowerCase();
+      var remoteVersion = String((version && version.version) || '');
+      var localVersion = String((host.STBaiBaiAlbum && host.STBaiBaiAlbum.version) || '');
 
       if (!remoteHash) throw new Error('version.json 缺少 buildHash');
+      // 镜像的 commit 可能滞后（ungh/githack 都遇到过）。宁可暂不更新，也不能把用户降级回旧版。
+      if (remoteVersion && localVersion && compareVersion(remoteVersion, localVersion) < 0) {
+        if (manual) notify('info', '远端版本较旧，已忽略');
+        return { checked: true, updated: false, message: '远端版本较旧，已忽略', build: localHash };
+      }
       if (remoteHash === localHash || (host.STBaiBaiAlbum && host.STBaiBaiAlbum.build === remoteHash)) {
         if (manual) notify('info', '已是最新版本');
         return { checked: true, updated: false, message: '已是最新', build: localHash };
