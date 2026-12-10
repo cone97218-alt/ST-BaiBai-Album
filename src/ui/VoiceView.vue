@@ -56,8 +56,12 @@ const channelOptions = [
   { value: 'main', label: '酒馆主 API' },
 ];
 const bgCountOptions = [
+  { value: '1', label: '1 张' },
   { value: '2', label: '2 张' },
   { value: '3', label: '3 张' },
+  { value: '4', label: '4 张' },
+  { value: '5', label: '5 张' },
+  { value: '6', label: '6 张' },
 ];
 const contextOptions = [
   { value: '2', label: '最近 2 楼' },
@@ -134,10 +138,20 @@ function refreshImageOptions(): void {
     item => item.mode === 'single' && (!matchBackend || item.backend === matchBackend),
   );
   artists.value = listVoiceArtists();
-  if (settings.voicePresetId && !imagePresets.value.some(item => item.id === settings.voicePresetId)) {
+  // 柏宝绘还没就绪时列表可能为空：空列表不能当作“用户选的预设没了”，
+  // 否则每次启动都会把保存的预设/画师串清空。
+  if (
+    imagePresets.value.length &&
+    settings.voicePresetId &&
+    !imagePresets.value.some(item => item.id === settings.voicePresetId)
+  ) {
     settings.voicePresetId = '';
   }
-  if (settings.voiceArtistId && !artists.value.some(item => item.id === settings.voiceArtistId)) {
+  if (
+    artists.value.length &&
+    settings.voiceArtistId &&
+    !artists.value.some(item => item.id === settings.voiceArtistId)
+  ) {
     settings.voiceArtistId = '';
   }
 }
@@ -213,6 +227,11 @@ function refreshTemplates(): void {
   if (!templates.value.some(item => item.id === selectedPresetId.value)) {
     selectedPresetId.value = templates.value[0]?.id ?? '';
   }
+}
+
+function handleImageReady(): void {
+  refreshTemplates();
+  refreshImageOptions();
 }
 
 function onPresetSaved(id: string): void {
@@ -525,11 +544,11 @@ onMounted(async () => {
     ui.voiceImmersive = true;
   }
   // 插件加载顺序不固定：柏宝绘晚到时，模板列表要能自己补上。
-  hostWindow.addEventListener('st-baibai-image:ready', refreshTemplates, { once: true });
+  hostWindow.addEventListener('st-baibai-image:ready', handleImageReady, { once: true });
 });
 
 onBeforeUnmount(() => {
-  hostWindow.removeEventListener('st-baibai-image:ready', refreshTemplates);
+  hostWindow.removeEventListener('st-baibai-image:ready', handleImageReady);
   clearChromeTimer();
   stopVoice();
   ui.voiceImmersive = false;

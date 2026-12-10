@@ -133,7 +133,9 @@ export async function loadSettings(): Promise<void> {
     }
     settings.voicePresetId = typeof settings.voicePresetId === 'string' ? settings.voicePresetId : '';
     settings.voiceArtistId = typeof settings.voiceArtistId === 'string' ? settings.voiceArtistId : '';
-    settings.voiceBgCount = settings.voiceBgCount === 2 ? 2 : 3;
+    settings.voiceBgCount = Number.isFinite(Number(settings.voiceBgCount))
+      ? Math.min(6, Math.max(1, Math.round(Number(settings.voiceBgCount))))
+      : DEFAULT_SETTINGS.voiceBgCount;
     const snap = (value: unknown, fallback: number): number => {
       const n = Number(value);
       if (!Number.isFinite(n)) return fallback;

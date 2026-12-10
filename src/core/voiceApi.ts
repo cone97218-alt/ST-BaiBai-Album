@@ -305,14 +305,14 @@ const LAYOUT_NOTE: Record<VoiceLayout, string> = {
   'top-down': '俯视视角，桌面/床面占满画面，人物局部入画；不要文字、不要对白框。',
 };
 
-/** 从文稿出 2–3 张背景图。预设与画师串都由柏宝绘设置决定，这里只给构图备注。 */
+/** 从文稿出 1–6 张背景图。预设与画师串都由柏宝绘设置决定，这里只给构图备注。 */
 export async function generateVoiceBackgrounds(options: {
   text: string;
   title: string;
   layout: VoiceLayout;
   presetId: string;
   artistId?: string;
-  /** 2 或 3；缺省 3。 */
+  /** 张数 1–6；缺省 3。 */
   pages?: number;
   /** 自定义画幅；宽高都必须是 64 的倍数、256–2048。 */
   width?: number;
@@ -323,7 +323,8 @@ export async function generateVoiceBackgrounds(options: {
   const fn = api().generateFromRecipe;
   if (typeof fn !== 'function') throw new Error('柏宝绘还没有“从文字出图”的接口，请先更新到 0.6.7+');
   const group = `留声_${String(options.title || '未命名').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40)}`;
-  const count = options.pages === 2 ? 2 : 3;
+  const rawCount = Number(options.pages);
+  const count = Number.isFinite(rawCount) ? Math.min(6, Math.max(1, Math.round(rawCount))) : 3;
   const result = await fn(
     {
       text: options.text,
