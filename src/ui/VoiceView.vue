@@ -4,6 +4,7 @@ import { imageSrc } from '@/core/cover';
 import { hostWindow } from '@/core/env';
 import { getRecipeBackendStatus } from '@/core/recipe';
 import { settings } from '@/core/settings';
+import { voiceStatus } from '@/core/tts';
 import {
   generateVoiceBackgrounds,
   generateVoiceScript,
@@ -32,12 +33,13 @@ import {
   stopVoice,
   toggleVoice,
 } from '@/state/voicePlayer';
+import { cancelPrepare, prepare, prepareVoices } from '@/state/voicePrepare';
 import { formatShortDate } from './format';
 import Icon from './Icon.vue';
 import SelectMenu from './SelectMenu.vue';
 import TextPresetEditor from './TextPresetEditor.vue';
 import VoiceStage from './VoiceStage.vue';
-import { showToast } from './uiState';
+import { closeAlbum, showToast, ui } from './uiState';
 
 const mode = ref<'create' | 'library'>('create');
 const templates = ref<VoiceTemplate[]>([]);
@@ -56,6 +58,50 @@ const bgCountOptions = [
   { value: '2', label: '2 张' },
   { value: '3', label: '3 张' },
 ];
+const contextOptions = [
+  { value: '2', label: '最近 2 楼' },
+  { value: '3', label: '最近 3 楼' },
+  { value: '5', label: '最近 5 楼' },
+  { value: '8', label: '最近 8 楼' },
+];
+const SIZE_OPTIONS = [
+  { value: '1344x768', label: '16:9 · 1344×768', width: 1344, height: 768 },
+  { value: '1216x832', label: '3:2 · 1216×832', width: 1216, height: 832 },
+  { value: '1152x864', label: '4:3 · 1152×864', width: 1152, height: 864 },
+  { value: '1024x1024', label: '1:1 · 1024×1024', width: 1024, height: 1024 },
+  { value: '864x1152', label: '3:4 · 864×1152', width: 864, height: 1152 },
+  { value: '768x1344', label: '9:16 · 768×1344', width: 768, height: 1344 },
+];
+const sizeOptions = [...SIZE_OPTIONS.map(item => ({ value: item.value, label: item.label })), { value: 'custom', label: '自定义…' }];
+const sizeKey = computed(() => `${settings.voiceBgWidth}x${settings.voiceBgHeight}`);
+const customSizeMode = ref(false);
+const sizeSelectValue = computed(() =>
+  customSizeMode.value || !SIZE_OPTIONS.some(item => item.value === sizeKey.value) ? 'custom' : sizeKey.value,
+);
+const isCustomSize = computed(
+  () => customSizeMode.value || !SIZE_OPTIONS.some(item => item.value === sizeKey.value),
+);
+
+function setBgSize(value: string): void {
+  if (value === 'custom') {
+    customSizeMode.value = true;
+    return;
+  }
+  const found = SIZE_OPTIONS.find(item => item.value === value);
+  if (!found) return;
+  customSizeMode.value = false;
+  settings.voiceBgWidth = found.width;
+  settings.voiceBgHeight = found.height;
+}
+
+function clampBgSize(): void {
+  const snap = (value: number, fallback: number) => {
+    if (!Number.isFinite(value)) return fallback;
+    return Math.min(2048, Math.max(256, Math.round(value / 64) * 64));
+  };
+  settings.voiceBgWidth = snap(Number(settings.voiceBgWidth), 1344);
+  settings.voiceBgHeight = snap(Number(settings.voiceBgHeight), 768);
+}
 const presetOptions = computed(() => [
   { value: '', label: '自动（当前后端第一个单图预设）' },
   ...imagePresets.value.map(item => ({ value: item.id, label: item.name })),
@@ -89,6 +135,10 @@ const stageRef = ref<InstanceType<typeof VoiceStage>>();
 const linesEl = ref<HTMLElement>();
 const bgConfirm = ref(false);
 const editorOpen = ref(false);
+const chromeVisible = ref(false);
+const linesOpen = ref(false);
+const subtitleOn = ref(false);
+let chromeTimer: ReturnType<typeof setTimeout> | null = null;
 let busyController: AbortController | null = null;
 
 const current = computed(() => currentVoiceWork.value);
@@ -101,6 +151,29 @@ const bgSrc = computed(() => {
 });
 const selectedTemplate = computed(() => templates.value.find(item => item.id === selectedPresetId.value) ?? null);
 const canGenerate = computed(() => textGenReady() && Boolean(selectedPresetId.value) && voice.busy !== 'text');
+const busyStatus = computed(() => {
+  if (prepare.running && prepare.workId === current.value?.id) {
+    return `语音生成 ${prepare.done}/${prepare.total}`;
+  }
+  if (voice.busy === 'image') return imageProgress.value || '正在出图…';
+  if (player.phase === 'loading') return '正在生成这一句…';
+  return '';
+});
+const speakerRows = computed(() =>
+  (current.value?.script.speakers ?? []).map(speaker => ({
+    ...speaker,
+    status: voiceStatus(speaker.voiceRole || speaker.name),
+  })),
+);
+
+function openPhone(): void {
+  const phone = (hostWindow as any).stIphonie;
+  if (phone && typeof phone.open === 'function') {
+    phone.open('chat');
+    return;
+  }
+  showToast('没有找到 ST-iPhonie（小手机）', 'warning');
+}
 
 function randomSeed(): number {
   return Math.floor(Math.random() * 1_000_000);
@@ -147,6 +220,7 @@ async function generate(): Promise<void> {
       brief: brief.value.trim(),
       seed: seed.value,
       channel: channel.value,
+      contextMessages: settings.voiceContextMessages,
       signal: busyController.signal,
     });
     const work = createVoiceWork({
@@ -158,6 +232,11 @@ async function generate(): Promise<void> {
     });
     bindVoiceWork(work);
     showToast(`已生成「${work.title}」，共 ${work.script.lines.length} 句`, 'success');
+    if (settings.voiceAutoTts) void prepareVoices(work);
+    // 等 generate 的 finally 把「写稿中」清掉，再切到「出图中」，否则 busy 会被覆盖。
+    if (settings.voiceAutoBackground && imageRecipeReady()) {
+      queueMicrotask(() => void runBackgrounds(work, true));
+    }
   } catch (error) {
     if ((error as { name?: string })?.name !== 'AbortError') {
       voice.error = error instanceof Error ? error.message : String(error);
@@ -168,9 +247,9 @@ async function generate(): Promise<void> {
   }
 }
 
-async function generateBackgrounds(): Promise<void> {
-  const work = current.value;
+async function runBackgrounds(work: VoiceWork, auto = false): Promise<void> {
   if (!work) return;
+  if (voice.busy === 'image') return;
   if (!imageRecipeReady()) {
     showToast('请先把柏宝绘更新到带「从文字出图」接口的版本', 'warning');
     return;
@@ -203,6 +282,8 @@ async function generateBackgrounds(): Promise<void> {
       presetId: preset.id,
       artistId: settings.voiceArtistId || undefined,
       pages: settings.voiceBgCount,
+      width: settings.voiceBgWidth,
+      height: settings.voiceBgHeight,
       signal: busyController.signal,
       onProgress: progress => {
         imageProgress.value =
@@ -227,21 +308,65 @@ async function generateBackgrounds(): Promise<void> {
   }
 }
 
+function generateBackgrounds(): void {
+  const work = current.value;
+  if (work) void runBackgrounds(work);
+}
+
+function clearChromeTimer(): void {
+  if (chromeTimer) {
+    clearTimeout(chromeTimer);
+    chromeTimer = null;
+  }
+}
+
+function hideChrome(): void {
+  clearChromeTimer();
+  chromeVisible.value = false;
+  linesOpen.value = false;
+}
+
+function resetChromeTimer(): void {
+  clearChromeTimer();
+  if (!chromeVisible.value) return;
+  chromeTimer = setTimeout(() => {
+    chromeTimer = null;
+    chromeVisible.value = false;
+    linesOpen.value = false;
+  }, 4500);
+}
+
+function showChrome(): void {
+  chromeVisible.value = true;
+  resetChromeTimer();
+}
+
+function toggleChrome(): void {
+  if (chromeVisible.value) hideChrome();
+  else showChrome();
+}
+
 function openWork(id: string): void {
   const work = voice.works.find(item => item.id === id);
   if (!work) return;
   stopVoice();
+  cancelPrepare();
+  hideChrome();
   bgConfirm.value = false;
   voice.currentId = work.id;
   bgIndex.value = 0;
   bindVoiceWork(work);
+  ui.voiceImmersive = true;
   void nextTick(scrollActiveLine);
 }
 
 function backToLibrary(): void {
   stopVoice();
+  cancelPrepare();
+  hideChrome();
   bgConfirm.value = false;
   voice.currentId = '';
+  ui.voiceImmersive = false;
   mode.value = 'library';
 }
 
@@ -281,6 +406,27 @@ watch(
   },
 );
 
+watch(
+  () => prepare.running,
+  (running, previous) => {
+    if (previous && !running && prepare.workId === current.value?.id) {
+      showToast(
+        prepare.failed
+          ? `语音已生成 ${prepare.done - prepare.failed}/${prepare.total}，${prepare.failed} 条失败`
+          : `语音已生成 ${prepare.done}/${prepare.total}`,
+        prepare.failed ? 'warning' : 'success',
+      );
+    }
+  },
+);
+
+watch(
+  () => prepare.error,
+  error => {
+    if (error) showToast(error, 'warning');
+  },
+);
+
 watch(channel, value => {
   settings.voiceChannel = value;
 });
@@ -299,6 +445,7 @@ watch(bgConfirm, open => {
 watch(
   () => current.value?.id,
   id => {
+    ui.voiceImmersive = Boolean(id);
     if (id) bindVoiceWork(current.value!);
   },
 );
@@ -307,7 +454,10 @@ onMounted(async () => {
   await loadVoiceWorks();
   refreshTemplates();
   refreshImageOptions();
-  if (voice.currentId && current.value) bindVoiceWork(current.value);
+  if (voice.currentId && current.value) {
+    bindVoiceWork(current.value);
+    ui.voiceImmersive = true;
+  }
   // 插件加载顺序不固定：柏宝绘晚到时，模板列表要能自己补上。
   hostWindow.addEventListener('st-baibai-image:ready', refreshTemplates, { once: true });
 });
@@ -315,7 +465,10 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   hostWindow.removeEventListener('st-baibai-image:ready', refreshTemplates);
   busyController?.abort();
+  cancelPrepare();
+  clearChromeTimer();
   stopVoice();
+  ui.voiceImmersive = false;
 });
 </script>
 
@@ -391,11 +544,31 @@ onBeforeUnmount(() => {
                 <span>文稿渠道</span>
                 <SelectMenu v-model="channel" :options="channelOptions" size="sm" />
               </label>
+              <label class="bba-voice-field bba-voice-field-select">
+                <span>参考楼层</span>
+                <SelectMenu
+                  :model-value="String(settings.voiceContextMessages)"
+                  :options="contextOptions"
+                  size="sm"
+                  @update:model-value="settings.voiceContextMessages = Number($event)"
+                />
+              </label>
             </div>
 
             <p class="bba-voice-seed-hint">
               种子只决定「随机挑哪组场景和人物关系」。同一个种子会得到相近的结果，换一个就换一套；它不会写进角色卡，也不影响聊天。
             </p>
+
+            <div class="bba-voice-auto">
+              <label>
+                <input v-model="settings.voiceAutoTts" type="checkbox" />
+                生成后自动预配音
+              </label>
+              <label>
+                <input v-model="settings.voiceAutoBackground" type="checkbox" />
+                生成后自动出背景（消耗额度）
+              </label>
+            </div>
           </section>
         </div>
 
@@ -423,7 +596,7 @@ onBeforeUnmount(() => {
         <p v-if="voice.busy === 'text'" class="bba-voice-hint">正在写稿，通常要十几秒…</p>
         <p v-if="voice.error" class="bba-voice-error">{{ voice.error }}</p>
         <p v-if="!textGenReady()" class="bba-voice-hint">
-          需要柏宝绘 0.6.1+（`generateText`）。更新后这里会自动出现模板。
+          需要柏宝绘 0.6.2+（`generateText`）。更新后这里会自动出现模板。
         </p>
       </section>
 
@@ -443,24 +616,42 @@ onBeforeUnmount(() => {
       </section>
     </div>
 
-    <!-- 作品页 -->
+    <!-- 作品页：默认沉浸式，只留一个播放键和右上角「⋯」 -->
     <div v-else class="bba-voice-reader">
       <div class="bba-voice-stage-wrap">
         <VoiceStage ref="stageRef" :src="bgSrc" />
-        <div class="bba-voice-stage-top">
+
+        <div v-if="busyStatus" class="bba-voice-status">{{ busyStatus }}</div>
+
+        <button
+          v-if="!chromeVisible"
+          type="button"
+          class="bba-voice-fab"
+          aria-label="显示控制"
+          @click="showChrome"
+        >
+          <Icon name="more" :size="17" />
+        </button>
+
+        <div v-if="chromeVisible" class="bba-voice-stage-top" @click="resetChromeTimer">
           <button type="button" class="bba-voice-chip" @click="backToLibrary">
             <Icon name="chevronLeft" :size="14" /> 返回
           </button>
           <strong class="bba-voice-stage-title">{{ current.title }}</strong>
           <button
-            v-if="backgrounds.length < 3"
             type="button"
             class="bba-voice-chip"
             :disabled="voice.busy === 'image'"
             @click="bgConfirm = true"
           >
             <Icon name="imagePlus" :size="14" />
-            {{ voice.busy === 'image' ? '出图中' : '生成背景' }}
+            {{ voice.busy === 'image' ? '出图中' : '背景' }}
+          </button>
+          <button type="button" class="bba-voice-chip" aria-label="收起控制" @click="hideChrome">
+            <Icon name="chevronUp" :size="14" />
+          </button>
+          <button type="button" class="bba-voice-chip" aria-label="关闭相册" @click="closeAlbum">
+            <Icon name="close" :size="14" />
           </button>
         </div>
 
@@ -475,12 +666,25 @@ onBeforeUnmount(() => {
           />
         </div>
 
-        <button v-if="bgSrc" type="button" class="bba-voice-reset" @click="stageRef?.reset()">重擦</button>
+        <button v-if="bgSrc && chromeVisible" type="button" class="bba-voice-reset" @click="stageRef?.reset()">
+          重擦
+        </button>
 
-        <div class="bba-voice-overlay">
+        <div v-if="chromeVisible || subtitleOn" class="bba-voice-overlay">
           <span class="bba-voice-speaker">{{ activeLine?.speaker || '旁白' }}</span>
           <p class="bba-voice-text">{{ activeLine?.text || '点播放，从第一句开始。' }}</p>
         </div>
+
+        <button
+          v-if="!chromeVisible"
+          type="button"
+          class="bba-voice-immersive-play"
+          :class="{ 'is-busy': player.phase === 'loading' }"
+          :aria-label="player.phase === 'playing' ? '暂停' : '播放'"
+          @click="onToggle"
+        >
+          <Icon :name="player.phase === 'playing' ? 'pause' : 'play'" :size="22" />
+        </button>
 
         <div v-if="bgConfirm" class="bba-voice-confirm" @click.self="bgConfirm = false">
           <div class="bba-voice-confirm-card">
@@ -504,6 +708,35 @@ onBeforeUnmount(() => {
                   @update:model-value="settings.voiceBgCount = Number($event)"
                 />
               </label>
+              <label>
+                <span>画幅</span>
+                <SelectMenu
+                  :model-value="sizeSelectValue"
+                  :options="sizeOptions"
+                  size="sm"
+                  @update:model-value="setBgSize"
+                />
+              </label>
+              <div v-if="isCustomSize" class="bba-voice-custom-size">
+                <span>自定义</span>
+                <input
+                  v-model.number="settings.voiceBgWidth"
+                  type="number"
+                  min="256"
+                  max="2048"
+                  step="64"
+                  @change="clampBgSize"
+                />
+                <em>×</em>
+                <input
+                  v-model.number="settings.voiceBgHeight"
+                  type="number"
+                  min="256"
+                  max="2048"
+                  step="64"
+                  @change="clampBgSize"
+                />
+              </div>
             </div>
             <div class="bba-voice-confirm-actions">
               <button type="button" class="bba-voice-ghost" @click="bgConfirm = false">先不</button>
@@ -513,9 +746,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div v-if="voice.busy === 'image'" class="bba-voice-progress">{{ imageProgress || '正在出图…' }}</div>
-
-      <div class="bba-voice-controls">
+      <div v-if="chromeVisible" class="bba-voice-controls" @click="resetChromeTimer">
         <button type="button" class="bba-voice-control" aria-label="上一句" @click="previousVoiceLine">
           <Icon name="skipBack" :size="16" />
         </button>
@@ -529,9 +760,37 @@ onBeforeUnmount(() => {
         <button type="button" class="bba-voice-control" aria-label="停止" @click="stopVoice">
           <Icon name="close" :size="15" />
         </button>
+        <span class="bba-voice-control-spacer" />
+        <button
+          type="button"
+          class="bba-voice-pill"
+          :class="{ 'is-on': linesOpen }"
+          @click="linesOpen = !linesOpen"
+        >
+          台本
+        </button>
+        <button
+          type="button"
+          class="bba-voice-pill"
+          :class="{ 'is-on': subtitleOn }"
+          @click="subtitleOn = !subtitleOn"
+        >
+          字幕
+        </button>
       </div>
 
-      <div ref="linesEl" class="bba-voice-lines">
+      <div v-if="linesOpen && chromeVisible" ref="linesEl" class="bba-voice-lines">
+        <div class="bba-voice-lines-head">
+          <span>台本 · 语种由小手机角色 App 里的设置决定</span>
+          <button type="button" class="bba-voice-mini" @click="linesOpen = false">收起</button>
+        </div>
+        <div class="bba-voice-voices">
+          <span v-for="row in speakerRows" :key="row.name" class="bba-voice-voice-chip" :class="{ 'is-ok': row.status.ready }">
+            {{ row.name }} → {{ row.voiceRole }}
+            <em>{{ row.status.ready ? row.status.engine || '可用' : row.status.missing }}</em>
+          </span>
+          <button type="button" class="bba-voice-mini" @click="openPhone">打开小手机</button>
+        </div>
         <button
           v-for="(line, index) in lines"
           :key="index"
@@ -800,6 +1059,25 @@ onBeforeUnmount(() => {
   line-height: 1.65;
   color: rgba(var(--bba-ink-rgb), 0.42);
 }
+.bba-voice-auto {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px dashed var(--bba-line);
+}
+.bba-voice-auto label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--bba-dim);
+  cursor: pointer;
+}
+.bba-voice-auto input {
+  accent-color: #7d927d;
+}
 
 .bba-voice-submit {
   display: flex;
@@ -946,6 +1224,74 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   z-index: 3;
+}
+.bba-voice-status {
+  position: absolute;
+  left: 14px;
+  bottom: 90px;
+  z-index: 4;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.44);
+  color: rgba(255, 255, 255, 0.86);
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+.bba-voice-fab {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 4;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.36);
+  color: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(10px);
+  cursor: pointer;
+}
+.bba-voice-fab:hover {
+  background: rgba(0, 0, 0, 0.5);
+}
+.bba-voice-immersive-play {
+  position: absolute;
+  left: 50%;
+  bottom: 26px;
+  transform: translateX(-50%);
+  z-index: 4;
+  width: 58px;
+  height: 58px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.42);
+  color: #fff;
+  backdrop-filter: blur(12px);
+  box-shadow: 0 14px 34px -16px rgba(0, 0, 0, 0.8);
+  cursor: pointer;
+  transition: transform 0.16s ease, background 0.16s ease;
+}
+.bba-voice-immersive-play:hover {
+  background: rgba(0, 0, 0, 0.56);
+  transform: translateX(-50%) scale(1.04);
+}
+.bba-voice-immersive-play.is-busy {
+  animation: bba-voice-pulse 1.4s ease-in-out infinite;
+}
+@keyframes bba-voice-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.12);
+  }
+  50% {
+    box-shadow: 0 0 0 10px rgba(255, 255, 255, 0);
+  }
 }
 .bba-voice-stage-title {
   flex: 1;
@@ -1095,6 +1441,33 @@ onBeforeUnmount(() => {
   flex: 1;
   min-width: 0;
 }
+.bba-voice-custom-size {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--bba-dim);
+}
+.bba-voice-custom-size span {
+  flex: none;
+  width: 54px;
+}
+.bba-voice-custom-size input {
+  width: 68px;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 3px 6px;
+  border-radius: 8px;
+  border: 1px solid var(--bba-panel-border);
+  background: var(--bba-panel-solid);
+  color: var(--bba-text);
+  font: inherit;
+  font-size: 11px;
+}
+.bba-voice-custom-size em {
+  font-style: normal;
+  color: var(--bba-dim);
+}
 .bba-voice-confirm-actions {
   display: flex;
   justify-content: flex-end;
@@ -1144,6 +1517,24 @@ onBeforeUnmount(() => {
   color: var(--bba-dim);
   font-variant-numeric: tabular-nums;
 }
+.bba-voice-control-spacer {
+  flex: 0 0 6px;
+}
+.bba-voice-pill {
+  border: 1px solid var(--bba-panel-border);
+  border-radius: 999px;
+  background: rgba(var(--bba-ink-rgb), 0.04);
+  color: var(--bba-dim);
+  font: inherit;
+  font-size: 10.5px;
+  padding: 5px 9px;
+  cursor: pointer;
+}
+.bba-voice-pill.is-on {
+  color: #7d927d;
+  border-color: rgba(125, 146, 125, 0.5);
+  background: rgba(125, 146, 125, 0.12);
+}
 
 .bba-voice-lines {
   flex: 0 0 34%;
@@ -1153,6 +1544,38 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 3px;
+}
+.bba-voice-lines-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 6px;
+  font-size: 10px;
+  color: var(--bba-dim);
+}
+.bba-voice-voices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px 6px;
+}
+.bba-voice-voice-chip {
+  font-size: 9.5px;
+  padding: 3px 6px;
+  border-radius: 999px;
+  background: rgba(var(--bba-ink-rgb), 0.06);
+  color: var(--bba-dim);
+}
+.bba-voice-voice-chip.is-ok {
+  color: #7d927d;
+  background: rgba(125, 146, 125, 0.14);
+}
+.bba-voice-voice-chip em {
+  font-style: normal;
+  opacity: 0.72;
+  margin-left: 3px;
 }
 .bba-voice-line {
   display: flex;
@@ -1221,6 +1644,13 @@ onBeforeUnmount(() => {
   }
   .bba-voice-lines {
     flex-basis: 38%;
+  }
+  .bba-voice-controls {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .bba-voice-status {
+    bottom: 88px;
   }
 }
 </style>

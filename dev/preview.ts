@@ -247,6 +247,11 @@ void Promise.race([
       }
     }, 1200);
   }
+  if (params.get('chrome') === '1') {
+    setTimeout(() => {
+      document.querySelector<HTMLButtonElement>('.bba-voice-fab')?.click();
+    }, 1200);
+  }
   if (params.get('bg') === '1') {
     setTimeout(() => {
       const chips = document.querySelectorAll<HTMLButtonElement>('.bba-voice-chip');

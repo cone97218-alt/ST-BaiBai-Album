@@ -524,7 +524,7 @@ onBeforeUnmount(() => {
       <section v-if="ui.open" class="bba-panel" role="dialog" aria-label="相册">
         <div class="bba-ambient" aria-hidden="true"><i /><i /><i /></div>
 
-        <header class="bba-head">
+        <header v-if="!ui.voiceImmersive" class="bba-head">
           <div class="bba-brand">
             <button
               class="bba-logo"

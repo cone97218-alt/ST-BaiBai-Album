@@ -44,6 +44,15 @@ export interface AlbumSettings {
   voiceArtistId: string;
   /** 留声：背景图张数。 */
   voiceBgCount: number;
+  /** 留声：背景图画幅（宽 × 高，64 的倍数）。 */
+  voiceBgWidth: number;
+  voiceBgHeight: number;
+  /** 留声：文稿携带最近多少楼（含最新一条）。 */
+  voiceContextMessages: number;
+  /** 留声：文稿生成后自动出背景（会消耗额度）。 */
+  voiceAutoBackground: boolean;
+  /** 留声：文稿生成后自动预配音。 */
+  voiceAutoTts: boolean;
 }
 
 export const DEFAULT_SETTINGS: AlbumSettings = {
@@ -62,6 +71,11 @@ export const DEFAULT_SETTINGS: AlbumSettings = {
   voicePresetId: '',
   voiceArtistId: '',
   voiceBgCount: 3,
+  voiceBgWidth: 1344,
+  voiceBgHeight: 768,
+  voiceContextMessages: 3,
+  voiceAutoBackground: true,
+  voiceAutoTts: true,
 };
 
 const KEY = 'album:settings:v2';
@@ -108,6 +122,19 @@ export async function loadSettings(): Promise<void> {
     settings.voicePresetId = typeof settings.voicePresetId === 'string' ? settings.voicePresetId : '';
     settings.voiceArtistId = typeof settings.voiceArtistId === 'string' ? settings.voiceArtistId : '';
     settings.voiceBgCount = settings.voiceBgCount === 2 ? 2 : 3;
+    const snap = (value: unknown, fallback: number): number => {
+      const n = Number(value);
+      if (!Number.isFinite(n)) return fallback;
+      return Math.min(2048, Math.max(256, Math.round(n / 64) * 64));
+    };
+    settings.voiceBgWidth = snap(settings.voiceBgWidth, DEFAULT_SETTINGS.voiceBgWidth);
+    settings.voiceBgHeight = snap(settings.voiceBgHeight, DEFAULT_SETTINGS.voiceBgHeight);
+    const context = Number(settings.voiceContextMessages);
+    settings.voiceContextMessages = Number.isFinite(context)
+      ? Math.min(20, Math.max(1, Math.round(context)))
+      : DEFAULT_SETTINGS.voiceContextMessages;
+    settings.voiceAutoBackground = settings.voiceAutoBackground !== false;
+    settings.voiceAutoTts = settings.voiceAutoTts !== false;
   }
 }
 

@@ -103,6 +103,8 @@ interface TextApi {
       minPages?: number;
       maxPages?: number;
       size?: 'portrait' | 'landscape';
+      width?: number;
+      height?: number;
       group?: string;
       note?: string;
       save?: boolean;
@@ -150,13 +152,13 @@ export function getVoicePreset(id: string): VoicePresetDetail | null {
 
 export function saveVoicePreset(preset: VoicePresetDetail, activate = true): VoicePresetDetail {
   const fn = api().saveTextPreset;
-  if (typeof fn !== 'function') throw new Error('柏宝绘还没有文字预设编辑接口，请先更新到 0.6.1+');
+  if (typeof fn !== 'function') throw new Error('柏宝绘还没有文字预设编辑接口，请先更新到 0.6.2+');
   return fn(preset, { activate });
 }
 
 export function createVoicePreset(name?: string, baseId?: string): VoicePresetDetail {
   const fn = api().createTextPreset;
-  if (typeof fn !== 'function') throw new Error('柏宝绘还没有文字预设编辑接口，请先更新到 0.6.1+');
+  if (typeof fn !== 'function') throw new Error('柏宝绘还没有文字预设编辑接口，请先更新到 0.6.2+');
   return fn(name, baseId);
 }
 
@@ -264,16 +266,19 @@ export async function generateVoiceScript(options: {
   brief: string;
   seed: number;
   channel: 'sub' | 'main';
+  /** 携带最近多少楼（含最新一条）；缺省由柏宝绘决定。 */
+  contextMessages?: number;
   signal?: AbortSignal;
 }): Promise<{ script: VoiceScript; channel: 'sub' | 'main'; model: string }> {
   const fn = api().generateText;
-  if (typeof fn !== 'function') throw new Error('柏宝绘还没有文字生成接口，请先更新到 0.6.1+');
+  if (typeof fn !== 'function') throw new Error('柏宝绘还没有文字生成接口，请先更新到 0.6.2+');
   const result = await fn(
     {
       presetId: options.presetId,
       brief: options.brief,
       seed: options.seed,
       channel: options.channel,
+      ...(options.contextMessages ? { context: { recentFloors: options.contextMessages } } : {}),
     },
     { signal: options.signal },
   );
@@ -300,11 +305,14 @@ export async function generateVoiceBackgrounds(options: {
   artistId?: string;
   /** 2 或 3；缺省 3。 */
   pages?: number;
+  /** 自定义画幅；宽高都必须是 64 的倍数、256–2048。 */
+  width?: number;
+  height?: number;
   signal?: AbortSignal;
   onProgress?: (progress: { phase: string; page?: number; pages?: number }) => void;
 }): Promise<VoiceBackground[]> {
   const fn = api().generateFromRecipe;
-  if (typeof fn !== 'function') throw new Error('柏宝绘还没有“从文字出图”的接口，请先更新到 0.6.1+');
+  if (typeof fn !== 'function') throw new Error('柏宝绘还没有“从文字出图”的接口，请先更新到 0.6.2+');
   const group = `留声_${String(options.title || '未命名').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40)}`;
   const count = options.pages === 2 ? 2 : 3;
   const result = await fn(
@@ -312,6 +320,7 @@ export async function generateVoiceBackgrounds(options: {
       text: options.text,
       presetId: options.presetId,
       ...(options.artistId ? { artistId: options.artistId } : {}),
+      ...(options.width && options.height ? { width: options.width, height: options.height } : {}),
       minPages: count,
       maxPages: count,
       size: 'landscape',

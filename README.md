@@ -61,7 +61,7 @@ SillyTavern 酒馆助手（TavernHelper / JS-Slash-Runner）全局脚本，支�
 - **作品库**：文稿、背景路径、读到的第几句存在 IndexedDB `voice:works:v1`；删作品默认保留背景图（可在柏宝绘图库里删）。
 - **触摸热点 / 弹性涂抹**：后续样式，数据里已经留了 `layout` 与 `backgrounds[].position`，用来把热区绑回台词段落。
 
-> 留声需要柏宝绘 **v0.6.1+**（`listTextPresets` / `generateText` / `generateFromRecipe` 的 `text`），以及 **ST-iPhonie v0.9.76+**（`window.stIphonie` apiVersion 4）。旧版会在页面上明确提示先更新。
+> 留声需要柏宝绘 **v0.6.2+**（`listTextPresets` / `generateText` / `generateFromRecipe` 的 `text`），以及 **ST-iPhonie v0.9.76+**（`window.stIphonie` apiVersion 4）。旧版会在页面上明确提示先更新。
 
 ## 三种版式 + 昼夜配色
 

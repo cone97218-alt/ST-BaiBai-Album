@@ -20,6 +20,8 @@ export const ui = reactive({
   checking: false,
   /** open({character}) 传入的待应用角色筛选 */
   pendingCharacter: '',
+  /** 留声作品页：隐藏相册自己的顶部栏，做全屏沉浸 */
+  voiceImmersive: false,
 });
 
 try {
@@ -84,6 +86,7 @@ export function closeAlbum(): void {
   ui.settingsOpen = false;
   ui.floorPrompt = null;
   ui.viewMenuOpen = false;
+  ui.voiceImmersive = false;
 }
 
 export function toggleAlbum(): void {
