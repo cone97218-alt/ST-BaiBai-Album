@@ -40,14 +40,18 @@ export function setView(view: 'album' | 'scroll'): void {
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
-export function showToast(message: string, kind: 'info' | 'success' | 'warning' | 'error' = 'info'): void {
+export function showToast(
+  message: string,
+  kind: 'info' | 'success' | 'warning' | 'error' = 'info',
+  duration = 3600,
+): void {
   ui.toast = message;
   ui.toastKind = kind;
   if (toastTimer) clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     ui.toast = '';
     toastTimer = null;
-  }, 3600);
+  }, duration);
 }
 
 export function openAlbum(opts?: { character?: string; view?: 'album' | 'scroll' }): void {

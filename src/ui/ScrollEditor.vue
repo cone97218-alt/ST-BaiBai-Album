@@ -151,14 +151,19 @@ function save(): void {
   }
   const artist = artists.value.find((item) => item.id === draft.artistId);
   let minPages = Math.max(1, Math.round(Number(draft.minPages) || 1));
-  let maxPages = Math.max(minPages, Math.round(Number(draft.maxPages) || minPages));
+  let maxPages = Math.max(1, Math.round(Number(draft.maxPages) || 1));
   if (preset.mode === 'single') {
     minPages = 1;
     maxPages = 1;
+  } else {
+    // 去掉原来的 8 张硬限制；只留 200 张防手滑。
+    minPages = Math.min(199, minPages);
+    maxPages = Math.min(200, maxPages);
+    if (maxPages <= minPages) {
+      showToast('最多页数必须大于最少页数', 'warning');
+      return;
+    }
   }
-  // 去掉原来的 8 张硬限制；只留 200 张防手滑。
-  maxPages = Math.min(200, maxPages);
-  minPages = Math.min(minPages, maxPages);
 
   const recipe: ScrollRecipe = {
     presetId: preset.id,
@@ -278,11 +283,17 @@ function save(): void {
         <div v-if="isComic" class="bba-field-row">
           <label class="bba-field">
             <span>最少页数</span>
-            <input v-model.number="draft.minPages" type="number" min="1" max="200" step="1" />
+            <input v-model.number="draft.minPages" type="number" min="1" max="199" step="1" />
           </label>
           <label class="bba-field">
             <span>最多页数</span>
-            <input v-model.number="draft.maxPages" type="number" min="1" max="200" step="1" />
+            <input
+              v-model.number="draft.maxPages"
+              type="number"
+              :min="Math.max(2, Number(draft.minPages || 1) + 1)"
+              max="200"
+              step="1"
+            />
           </label>
         </div>
         <p v-else class="bba-field-hint">单图预设固定 1 张；要画多页，请选漫画预设。</p>

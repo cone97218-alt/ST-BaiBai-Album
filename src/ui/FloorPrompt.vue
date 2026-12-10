@@ -4,6 +4,7 @@ import { currentChatId } from '@/core/env';
 import {
   activeWork,
   cancelScrollGeneration,
+  chapterInsertionNumber,
   generateScrollChapter,
   loadScrolls,
   scroll,
@@ -17,6 +18,9 @@ import { openScroll, ui } from './uiState';
 const props = defineProps<{ floor: number }>();
 
 const work = computed(() => activeWork.value);
+const nextNumber = computed(() =>
+  work.value ? chapterInsertionNumber(work.value, [props.floor]) : 0,
+);
 const availableWorks = computed(() => {
   const chatId = currentChatId();
   return scroll.works
@@ -88,7 +92,7 @@ function cancel(): void {
           </div>
           <div class="bba-floor-meta">
             <h3>{{ work.title }}</h3>
-            <p>{{ work.character }} · 新一话（按来源楼层插入）</p>
+            <p>{{ work.character }} · 第 {{ nextNumber }} 话</p>
             <div class="bba-floor-chips">
               <span>{{ work.recipe.presetName }}</span>
               <span>{{ work.recipe.artistName || '无画师串' }}</span>

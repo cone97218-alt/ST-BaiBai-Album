@@ -1,7 +1,7 @@
 import { watchEffect } from 'vue';
 import { getSTContext, hostDocument, hostWindow } from '@/core/env';
 import { scrollGen } from '@/state/scroll';
-import { promptFloor } from './uiState';
+import { promptFloor, showToast } from './uiState';
 
 /**
  * 楼层「画卷」按钮：
@@ -30,7 +30,10 @@ function createButton(floor: number): HTMLDivElement {
   const activate = (event: Event) => {
     event.preventDefault();
     event.stopPropagation();
-    if (scrollGen.running) return;
+    if (scrollGen.running) {
+      showToast('已有一话正在画，等它完成再点', 'warning');
+      return;
+    }
     promptFloor(floor);
   };
   button.addEventListener('click', activate);

@@ -173,10 +173,6 @@ function continueReading(work: ScrollWork): void {
   if (chapter) openReader(work, chapter, 0);
 }
 
-function heroStyle(work: ScrollWork): Record<string, string> {
-  return work.cover ? { '--bba-cover': `url("${work.cover}")` } : {};
-}
-
 async function removeWork(work: ScrollWork): Promise<void> {
   const ok = await askConfirm({
     title: '删除这本画卷？',
@@ -365,7 +361,7 @@ onBeforeUnmount(() => {
       </template>
 
       <template v-else-if="selectedWork">
-        <div class="bba-detail-hero" :style="heroStyle(selectedWork)">
+        <div class="bba-detail-hero">
           <div class="bba-detail-cover">
             <img v-if="selectedWork.cover" :src="selectedWork.cover" :alt="selectedWork.title" />
             <span v-else><SealIcon :size="28" /></span>
@@ -681,12 +677,10 @@ onBeforeUnmount(() => {
   overflow: hidden;
   border-radius: 12px;
   background: rgba(var(--bba-ink-rgb), 0.055);
-  box-shadow: var(--bba-shadow-card);
-  transition: transform 0.24s var(--bba-ease), box-shadow 0.24s ease;
+  transition: transform 0.24s var(--bba-ease);
 }
 .bba-work-card:hover .bba-work-cover {
   transform: translateY(-3px);
-  box-shadow: 0 20px 40px -18px rgba(0, 0, 0, 0.6);
 }
 .bba-work-cover img {
   width: 100%;
@@ -767,7 +761,6 @@ onBeforeUnmount(() => {
   overflow: hidden;
   border-radius: 5px;
   background: rgba(var(--bba-ink-rgb), 0.055);
-  box-shadow: var(--bba-shadow-card);
 }
 .bba-pixiv-cover img {
   width: 100%;
@@ -873,7 +866,6 @@ onBeforeUnmount(() => {
   border: 0;
   border-radius: 5px;
   background: rgba(var(--bba-ink-rgb), 0.055);
-  box-shadow: var(--bba-shadow-card);
   color: rgba(var(--bba-ink-rgb), 0.28);
   cursor: pointer;
 }
@@ -939,18 +931,6 @@ onBeforeUnmount(() => {
   overflow: hidden;
   border-radius: 0;
 }
-.bba-detail-hero::before {
-  content: '';
-  position: absolute;
-  inset: -24px;
-  z-index: -1;
-  background-image: linear-gradient(110deg, rgba(10, 10, 14, 0.9), rgba(10, 10, 14, 0.45)), var(--bba-cover, none);
-  background-size: cover;
-  background-position: center 30%;
-  filter: blur(24px) saturate(1.15);
-  opacity: 0.28;
-  transform: scale(1.08);
-}
 .bba-detail-cover {
   width: 148px;
   aspect-ratio: 3 / 4;
@@ -958,9 +938,6 @@ onBeforeUnmount(() => {
   overflow: hidden;
   border-radius: 13px;
   background: rgba(var(--bba-ink-rgb), 0.06);
-  box-shadow: 0 18px 36px -16px rgba(0, 0, 0, 0.7);
-  outline: 1px solid rgba(var(--bba-ink-rgb), 0.08);
-  outline-offset: -1px;
 }
 .bba-detail-cover img {
   width: 100%;

@@ -185,6 +185,12 @@ export function sortChapters(work: ScrollWork): void {
 }
 
 /** 自动编号按“排序后的位置”现算；用户改过名或旧自定义名则原样显示。 */
+/** 这一楼插进去之后会是第几话（按楼层排序后的位置）。 */
+export function chapterInsertionNumber(work: ScrollWork, floors: number[]): number {
+  const floor = floors.length ? Math.min(...floors) : Number.MAX_SAFE_INTEGER;
+  return work.chapters.filter((chapter) => chapterFloor(chapter) <= floor).length + 1;
+}
+
 export function chapterDisplayTitle(work: ScrollWork, chapter: ScrollChapter): string {
   if (chapter.titleCustom) return chapter.title;
   if (!/^第\d+话$/.test(chapter.title)) return chapter.title;
@@ -415,7 +421,7 @@ export async function generateScrollChapter(
     work.updatedAt = now;
     if (!work.cover) work.cover = imageSrc(pages[0].path);
     persist();
-    showToast(`已加入《${work.title}》${chapterDisplayTitle(work, chapter)}`, 'success');
+    showToast(`画完了：已加入《${work.title}》${chapterDisplayTitle(work, chapter)}`, 'success', 6000);
     return chapter;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
