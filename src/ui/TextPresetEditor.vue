@@ -45,8 +45,8 @@ const MARKER_LABEL: Record<string, string> = {
   worldInfo: '世界书',
   library: '历史上下文',
   history: '最近正文',
-  target: '本级要求',
-  request: '本级要求（旧）',
+  target: '本集要求',
+  request: '本集要求（旧）',
 };
 
 const MARKER_HINT: Record<string, string> = {
@@ -55,8 +55,8 @@ const MARKER_HINT: Record<string, string> = {
   worldInfo: '动态扫描最近楼层激活的世界书条目。',
   library: '柏宝书的压缩历史摘要（正常记忆注入同一套节点）；不是最近楼层原文。',
   history: '最近 N 楼的正文原文，含当前最新一条；只作剧情衔接和语感参考。',
-  target: '动态插入你在新建页输入的本级要求 + 随机种子；不是最近正文，也不是固定文本。',
-  request: '旧版名字，等同「本级要求」。',
+  target: '动态插入你在新建页输入的本集要求 + 随机种子；不是最近正文，也不是固定文本。',
+  request: '旧版名字，等同「本集要求」。',
 };
 
 const presetOptions = computed(() =>
