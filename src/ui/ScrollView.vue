@@ -513,7 +513,8 @@ onMounted(() => {
           </header>
           <article v-for="chapter in selectedWork.chapters" :key="chapter.id" class="bba-chapter">
             <header class="bba-chapter-head">
-              <div class="bba-chapter-main">
+              <!-- 第一行：话标题（左）+ 「继续画 / 重画 / 改名 / 删除」（右） -->
+              <div class="bba-chapter-top">
                 <div class="bba-chapter-title-row">
                   <h3>{{ chapterDisplayTitle(selectedWork, chapter) }}</h3>
                   <span
@@ -527,21 +528,22 @@ onMounted(() => {
                     @change="setChapterVariant(selectedWork.id, chapter.id, $event)"
                   />
                 </div>
-                <p class="bba-chapter-meta">
-                  <button type="button" @click="jumpToFloor(chapter.floors[0])">{{ floorText(chapter.floors) }}</button>
-                  <span>{{ chapterPageCount(chapter) }}<template v-if="chapter.plan?.pages.length">/{{ chapter.plan.pages.length }}</template> 页</span>
-                  <span v-if="chapterNeedsResume(chapter)">未完成</span>
-                  <span v-if="chapter.lastReadPage">读到第 {{ chapter.lastReadPage + 1 }} 页</span>
-                  <span>{{ chapterActiveArtistName(chapter) || '无画师串' }}</span>
-                  <span class="bba-meta-date">{{ formatDate(chapterActiveCreatedAt(chapter)) }}</span>
-                </p>
+                <div class="bba-chapter-actions">
+                  <button v-if="chapterNeedsResume(chapter)" type="button" class="is-resume" @click="resume(chapter)">继续画</button>
+                  <button type="button" title="换画师或重写提示词" @click="openRedraw(selectedWork, chapter)">重画</button>
+                  <button type="button" title="改名" @click="renameChapter(selectedWork, chapter)">改名</button>
+                  <button type="button" class="is-danger" title="删除这一话" @click="removeChapter(selectedWork, chapter)">删除</button>
+                </div>
               </div>
-              <div class="bba-chapter-actions">
-                <button v-if="chapterNeedsResume(chapter)" type="button" class="is-resume" @click="resume(chapter)">继续画</button>
-                <button type="button" title="换画师或重写提示词" @click="openRedraw(selectedWork, chapter)">重画</button>
-                <button type="button" title="改名" @click="renameChapter(selectedWork, chapter)">改名</button>
-                <button type="button" class="is-danger" title="删除这一话" @click="removeChapter(selectedWork, chapter)">删除</button>
-              </div>
+              <!-- 第二行：楼层 / 页数 / 读到哪里 / 画师串 / 时间，独占整行宽度 -->
+              <p class="bba-chapter-meta">
+                <button type="button" @click="jumpToFloor(chapter.floors[0])">{{ floorText(chapter.floors) }}</button>
+                <span>{{ chapterPageCount(chapter) }}<template v-if="chapter.plan?.pages.length">/{{ chapter.plan.pages.length }}</template> 页</span>
+                <span v-if="chapterNeedsResume(chapter)">未完成</span>
+                <span v-if="chapter.lastReadPage">读到第 {{ chapter.lastReadPage + 1 }} 页</span>
+                <span>{{ chapterActiveArtistName(chapter) || '无画师串' }}</span>
+                <span class="bba-meta-date">{{ formatDate(chapterActiveCreatedAt(chapter)) }}</span>
+              </p>
             </header>
             <div class="bba-page-strip">
               <button
@@ -1094,20 +1096,20 @@ onMounted(() => {
   border-bottom: 1px solid rgba(var(--bba-ink-rgb), 0.055);
 }
 .bba-chapter-head {
+  /* 两行结构：第一行标题+按钮，第二行信息；信息行永远占满整行宽度 */
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+/* 第一行：标题在左、按钮在右；放不下时按钮整块换行，不挤标题 */
+.bba-chapter-top {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
-  /* 允许整行换行：放不下时让右侧按钮**整块掉到下一行**，
-     而不是去挤左边那段信息——两个视觉列本来就该互不干扰 */
   flex-wrap: wrap;
 }
-/* 左列：可收缩，但有个下限，太窄时宁可让按钮换行 */
-.bba-chapter-main {
-  flex: 1 1 240px;
-  min-width: 0;
-}
-/* 右列：不收缩、靠右；自己独占一行时也是右对齐 */
+/* 右列：不收缩、靠右；独占一行时也右对齐 */
 .bba-chapter-actions {
   margin-left: auto;
 }
@@ -1117,6 +1119,8 @@ onMounted(() => {
   flex-wrap: wrap;
   gap: 7px;
   min-width: 0;
+  /* 第一行里占据剩余宽度，按钮靠右；标题过长时省略而不是把按钮挤走 */
+  flex: 1 1 auto;
 }
 /* 「这一话自上次打开后有新内容」的角标：小而实，不抢标题 */
 .bba-chapter-new {
