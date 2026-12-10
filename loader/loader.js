@@ -146,7 +146,7 @@
 
   function assetUrls(path, sha) {
     var ref = sha || BRANCH;
-    var bust = sha ? '' : '?t=' + Date.now();
+    var bust = '?t=' + Date.now();
     return [
       'https://fastly.jsdelivr.net/gh/' + OWNER + '/' + REPO + '@' + ref + '/' + path + bust,
       'https://gcore.jsdelivr.net/gh/' + OWNER + '/' + REPO + '@' + ref + '/' + path + bust,
@@ -154,6 +154,57 @@
       'https://cdn.jsdelivr.net/gh/' + OWNER + '/' + REPO + '@' + ref + '/' + path + bust,
       'https://raw.githubusercontent.com/' + OWNER + '/' + REPO + '/' + ref + '/' + path + bust,
     ];
+  }
+
+  /**
+   * CDN 新鲜度是这里最大的坑：raw.githubusercontent 的 Fastly 边缘会在 push 后几分钟内
+   * 继续吐旧文件，jsDelivr 的 @main 也可能滞后。所以并行取「jsDelivr 组」和 raw，
+   * 按 builtAt 选最新的一份，而不是谁先到用谁。
+   */
+  async function fetchVersionManifest(sha) {
+    if (sha) return JSON.parse(await fetchRemote(VERSION_PATH, sha));
+
+    var jsd = assetUrls(VERSION_PATH, null).slice(0, 4);
+    var raw = assetUrls(VERSION_PATH, null)[4];
+    var settled = await Promise.allSettled([
+      firstFulfilled(
+        jsd.map(function (u) {
+          return fetchText(u, 6000);
+        }),
+      ),
+      fetchText(raw, 6000),
+    ]);
+    var best = null;
+    settled.forEach(function (s) {
+      if (s.status !== 'fulfilled') return;
+      try {
+        var v = JSON.parse(s.value);
+        if (v && typeof v.buildHash === 'string' && (!best || (v.builtAt || 0) > (best.builtAt || 0))) best = v;
+      } catch (e) {}
+    });
+    if (!best) throw new Error('version.json 拉取失败');
+    return best;
+  }
+
+  /** 按 hash 校验着下载 bundle：谁家先给出正确字节就用谁，避免下到 CDN 旧版。 */
+  async function fetchBundle(sha, expectHash) {
+    var urls = assetUrls(BUNDLE_PATH, sha);
+    for (var round = 0; round < 2; round++) {
+      for (var i = 0; i < urls.length; i++) {
+        try {
+          var code = await fetchText(urls[i], 8000);
+          if (code && code.length > 1000 && buildHashOf(code) === expectHash) return code;
+        } catch (e) {}
+      }
+      // 第二轮前催一下 jsDelivr 刷新（同 URL 加新时间戳已经能绕开浏览器缓存）
+      if (round === 0) {
+        try {
+          await fetchText('https://purge.jsdelivr.net/gh/' + OWNER + '/' + REPO + '@' + BRANCH + '/' + BUNDLE_PATH, 3000);
+        } catch (e) {}
+        urls = assetUrls(BUNDLE_PATH, sha);
+      }
+    }
+    throw new Error('远端 bundle 校验失败');
   }
 
   function fetchRemote(path, sha) {
@@ -211,8 +262,7 @@
     inFlight = true;
     try {
       var sha = await resolveSha();
-      var versionRaw = await fetchRemote(VERSION_PATH, sha);
-      var version = JSON.parse(versionRaw);
+      var version = await fetchVersionManifest(sha);
       var remoteHash = String(version && version.buildHash ? version.buildHash : '').toLowerCase();
       var localHash = currentHashFromWindow() || String((await dbGet(KEY_HASH)) || '').toLowerCase();
 
@@ -222,10 +272,7 @@
         return { checked: true, updated: false, message: '已是最新', build: localHash };
       }
 
-      var code = await fetchRemote(BUNDLE_PATH, sha);
-      if (!code || code.length < 1000) throw new Error('远端脚本为空');
-      if (buildHashOf(code) !== remoteHash) throw new Error('远端脚本与版本号不匹配，已拒绝');
-
+      var code = await fetchBundle(sha, remoteHash);
       run(code);
       await dbSet(KEY_CODE, code);
       await dbSet(KEY_HASH, remoteHash);
