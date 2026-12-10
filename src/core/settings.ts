@@ -34,6 +34,8 @@ export interface AlbumSettings {
   scrollSkin: ScrollSkin;
   /** 画卷阅读方式：单页翻页 / 条漫上下滑动。 */
   readerMode: ReaderMode;
+  /** 条漫页间留白（px，0 = 完全接缝）。只对条漫生效。 */
+  stripGap: number;
 }
 
 export const DEFAULT_SETTINGS: AlbumSettings = {
@@ -47,6 +49,7 @@ export const DEFAULT_SETTINGS: AlbumSettings = {
   scrollRtl: false,
   scrollSkin: 'grid',
   readerMode: 'flip',
+  stripGap: 6,
 };
 
 const KEY = 'album:settings:v2';
@@ -84,6 +87,9 @@ export async function loadSettings(): Promise<void> {
     if (settings.readerMode !== 'flip' && settings.readerMode !== 'strip') {
       settings.readerMode = 'flip';
     }
+    // 页间留白：0~24 的偶数，脏值一律回默认 6。
+    const gap = Number(settings.stripGap);
+    settings.stripGap = Number.isFinite(gap) && gap >= 0 && gap <= 24 ? Math.round(gap) : DEFAULT_SETTINGS.stripGap;
   }
 }
 

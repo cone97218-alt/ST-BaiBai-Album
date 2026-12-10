@@ -50,8 +50,12 @@ const stripEl = ref<HTMLElement>();
 const stripProgress = ref(0);
 const stripReady = ref<Set<number>>(new Set());
 const stripFailed = ref<Set<number>>(new Set());
+/** 双击放大的那一页；null = 全部按原宽度显示。 */
+const zoomIndex = ref<number | null>(null);
 let stripRaf = 0;
 let lastStripTop = -1;
+let lastTapAt = 0;
+let lastTapPage = -1;
 
 function stripItems(): HTMLElement[] {
   const el = stripEl.value;
@@ -117,9 +121,42 @@ function onStripScroll(): void {
   });
 }
 
+/**
+ * 单击隐藏/显示工具栏；同一页两次点在 320ms 内 = 双击放大。
+ * 双击先抵消掉两次单击的工具栏切换（净效果不变），再切放大。
+ */
 function onStripClick(event: MouseEvent): void {
   if ((event.target as HTMLElement).closest('button')) return;
+  const host = (event.target as HTMLElement).closest<HTMLElement>('.bba-strip-item');
+  const pageIndex = host ? Number(host.dataset.page) : -1;
+  const now = Date.now();
   chromeVisible.value = !chromeVisible.value;
+  if (pageIndex < 0) return;
+  if (now - lastTapAt <= 320 && lastTapPage === pageIndex) {
+    lastTapAt = 0;
+    lastTapPage = -1;
+    chromeVisible.value = !chromeVisible.value;
+    toggleStripZoom(pageIndex);
+    return;
+  }
+  lastTapAt = now;
+  lastTapPage = pageIndex;
+}
+
+/** 双击放大/还原：只放宽这一页，横向拖动看细节，纵向照常常规滚动。 */
+function toggleStripZoom(target: number): void {
+  if (zoomIndex.value === target) {
+    const item = stripItems()[target];
+    zoomIndex.value = null;
+    if (item) item.scrollLeft = 0;
+    return;
+  }
+  const previous = zoomIndex.value;
+  if (previous !== null) {
+    const old = stripItems()[previous];
+    if (old) old.scrollLeft = 0;
+  }
+  zoomIndex.value = target;
 }
 
 function markStripReady(target: number): void {
@@ -157,6 +194,7 @@ function toggleReaderMode(): void {
 }
 
 watch(strip, (on) => {
+  zoomIndex.value = null;
   if (!on) return;
   // 切进条漫：停在当前读到的那一页，而不是从头开始。
   void nextTick(() => {
@@ -170,6 +208,7 @@ watch(
   () => {
     stripReady.value = new Set();
     stripFailed.value = new Set();
+    zoomIndex.value = null;
     index.value = clamp(index.value);
     if (!strip.value) return;
     void nextTick(() => scrollToIndex(index.value));
@@ -585,6 +624,7 @@ onBeforeUnmount(() => {
       v-else
       ref="stripEl"
       class="bba-reader-strip"
+      :style="{ '--bba-strip-gap': `${settings.stripGap}px` }"
       @scroll.passive="onStripScroll"
       @click="onStripClick"
     >
@@ -592,7 +632,8 @@ onBeforeUnmount(() => {
         v-for="(item, i) in pages"
         :key="`${i}:${item.path}`"
         class="bba-strip-item"
-        :class="{ 'is-ready': stripReady.has(i), 'is-failed': stripFailed.has(i) }"
+        :data-page="i"
+        :class="{ 'is-ready': stripReady.has(i), 'is-failed': stripFailed.has(i), 'is-zoomed': zoomIndex === i }"
       >
         <img
           v-if="!stripFailed.has(i)"
@@ -610,6 +651,7 @@ onBeforeUnmount(() => {
           <small>检查柏宝绘图库里的文件是否还在</small>
         </div>
         <span class="bba-strip-no">{{ i + 1 }}</span>
+        <span v-if="zoomIndex === i" class="bba-strip-zoom-tag">放大中 · 双击还原</span>
       </div>
     </div>
 
@@ -617,7 +659,7 @@ onBeforeUnmount(() => {
 
     <Transition name="bba-hint">
       <p v-if="showHint" class="bba-reader-hint">
-        {{ strip ? '上下滑动阅读 · 单击隐藏工具栏' : '点左右两侧翻页 · 中间隐藏工具栏' }}
+        {{ strip ? '上下滑动阅读 · 双击放大 · 单击隐藏工具栏' : '点左右两侧翻页 · 中间隐藏工具栏' }}
       </p>
     </Transition>
 
@@ -736,7 +778,7 @@ onBeforeUnmount(() => {
   background: #101014;
 }
 .bba-strip-item + .bba-strip-item {
-  margin-top: 6px;
+  margin-top: var(--bba-strip-gap, 6px);
 }
 /* 图片没到位时先按 1:2 占住位置：滚动位置和页码才不会因为图片加载而跳 */
 .bba-strip-item:not(.is-ready) {
@@ -751,6 +793,34 @@ onBeforeUnmount(() => {
   height: auto;
   user-select: none;
   -webkit-user-drag: none;
+}
+/* 双击放大：这一页放到 2 倍宽，自己横向拖，纵向仍然滚整条 */
+.bba-strip-item.is-zoomed {
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x pan-y;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.bba-strip-item.is-zoomed::-webkit-scrollbar {
+  height: 0;
+}
+.bba-strip-item.is-zoomed .bba-strip-page {
+  width: 200%;
+  max-width: none;
+}
+.bba-strip-zoom-tag {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  padding: 1px 7px;
+  border-radius: 8px;
+  background: rgba(255, 157, 122, 0.2);
+  color: #ffb69c;
+  font-size: 9.5px;
+  pointer-events: none;
+  backdrop-filter: blur(6px);
 }
 .bba-strip-no {
   position: absolute;

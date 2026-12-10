@@ -473,6 +473,11 @@ if (stage === 'shelf') {
   );
   const stripBox = document.querySelector<HTMLElement>('.bba-reader-strip');
   if (stripBox) {
+    check(
+      '条漫留白按设置注入',
+      /^\d+px$/.test(stripBox.style.getPropertyValue('--bba-strip-gap')),
+      stripBox.style.getPropertyValue('--bba-strip-gap') || '（空）',
+    );
     stripBox.scrollTop = stripBox.scrollHeight;
     stripBox.dispatchEvent(new Event('scroll'));
     await wait(320);
@@ -482,6 +487,17 @@ if (stage === 'shelf') {
       stripCounter.startsWith(`${stripItems.length} /`),
       stripCounter,
     );
+    const firstPage = document.querySelector<HTMLElement>('.bba-strip-item');
+    const doubleTap = () => {
+      firstPage?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      firstPage?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    };
+    doubleTap();
+    await wait(120);
+    check('双击放大一页', Boolean(document.querySelector('.bba-strip-item.is-zoomed')));
+    doubleTap();
+    await wait(120);
+    check('再双击还原', !document.querySelector('.bba-strip-item.is-zoomed'));
   }
   modeBtn?.click();
   await wait(260);

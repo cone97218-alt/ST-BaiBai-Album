@@ -42,6 +42,12 @@ function chooseSkin(id: string, name: string): void {
   settings.skin = id;
   showToast(`皮肤：${name}`, 'info');
 }
+
+/** 条漫页间留白：滑块只写 0~24 的整数，其它一律按 6 收口。 */
+function onGapInput(event: Event): void {
+  const raw = Number((event.target as HTMLInputElement).value);
+  settings.stripGap = Number.isFinite(raw) ? Math.min(24, Math.max(0, Math.round(raw))) : 6;
+}
 </script>
 
 <template>
@@ -149,6 +155,24 @@ function chooseSkin(id: string, name: string): void {
                   <i class="bba-layout-preview is-strip"><b /><b /><b /></i>
                   <span><strong>条漫</strong><small>上下滑动</small></span>
                 </button>
+              </div>
+            </div>
+            <div class="bba-set-row is-column">
+              <div class="bba-set-text">
+                <span>条漫留白</span>
+                <small>页与页之间的缝，0 = 完全接缝连成一条；只对条漫生效。</small>
+              </div>
+              <div class="bba-gap">
+                <input
+                  type="range"
+                  min="0"
+                  max="24"
+                  step="2"
+                  :value="settings.stripGap"
+                  aria-label="条漫页间留白"
+                  @input="onGapInput"
+                />
+                <span>{{ settings.stripGap }}px</span>
               </div>
             </div>
             <div class="bba-set-row">
@@ -524,6 +548,59 @@ function chooseSkin(id: string, name: string): void {
   font-size: 9px;
   color: var(--bba-dim);
   line-height: 1.4;
+}
+/* 条漫页间留白滑块：跟着明暗走，滑轨用墨色、滑块用强调色 */
+.bba-gap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+.bba-gap input[type='range'] {
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+.bba-gap input[type='range']::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(var(--bba-ink-rgb), 0.16);
+}
+.bba-gap input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5.5px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--bba-accent);
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.28);
+}
+.bba-gap input[type='range']::-moz-range-track {
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(var(--bba-ink-rgb), 0.16);
+}
+.bba-gap input[type='range']::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--bba-accent);
+}
+.bba-gap > span {
+  min-width: 38px;
+  text-align: right;
+  font-size: 10.5px;
+  color: var(--bba-dim);
+  font-variant-numeric: tabular-nums;
 }
 .bba-seg {
   display: inline-flex;
