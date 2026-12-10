@@ -23,6 +23,9 @@ const icons: Record<string, string[]> = {
   chevronRight: ['M9 6l6 6-6 6'],
   chevronDown: ['M6 9l6 6 6-6'],
   chevronUp: ['M6 15l6-6 6 6'],
+  // 阅读方式：单页（翻页）/ 条漫（上下连续长条）
+  page: ['M6 3h12v18H6z', 'M6 9h12', 'M6 15h12'],
+  strip: ['M5 3h14v5H5z', 'M5 10h14v4H5z', 'M5 16h14v5H5z'],
   info: ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z', 'M12 11v6', 'M12 8h.01'],
   alert: ['M12 3 2.8 20h18.4L12 3Z', 'M12 9v5', 'M12 17h.01'],
   check: ['M5 12l5 5L20 7'],

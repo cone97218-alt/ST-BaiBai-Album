@@ -125,8 +125,34 @@ function chooseSkin(id: string, name: string): void {
                 </button>
               </div>
             </div>
+            <div class="bba-set-row is-column">
+              <div class="bba-set-text">
+                <span>阅读方式</span>
+                <small>翻页：一次一页，左右翻；条漫：全部页上下连续滑动，一屏可跨两页。</small>
+              </div>
+              <div class="bba-layouts">
+                <button
+                  class="bba-layout"
+                  type="button"
+                  :class="{ 'is-on': settings.readerMode === 'flip' }"
+                  @click="settings.readerMode = 'flip'"
+                >
+                  <i class="bba-layout-preview is-page"><b /></i>
+                  <span><strong>翻页</strong><small>单页阅读</small></span>
+                </button>
+                <button
+                  class="bba-layout"
+                  type="button"
+                  :class="{ 'is-on': settings.readerMode === 'strip' }"
+                  @click="settings.readerMode = 'strip'"
+                >
+                  <i class="bba-layout-preview is-strip"><b /><b /><b /></i>
+                  <span><strong>条漫</strong><small>上下滑动</small></span>
+                </button>
+              </div>
+            </div>
             <div class="bba-set-row">
-              <div class="bba-set-text"><span>阅读方向</span><small>日漫从右往左；条漫/国漫从左往右</small></div>
+              <div class="bba-set-text"><span>阅读方向</span><small>只对翻页模式生效：日漫从右往左，国漫从左往右</small></div>
               <div class="bba-seg">
                 <button type="button" :class="{ 'is-on': !settings.scrollRtl }" @click="settings.scrollRtl = false">左 → 右</button>
                 <button type="button" :class="{ 'is-on': settings.scrollRtl }" @click="settings.scrollRtl = true">右 → 左</button>
@@ -467,6 +493,22 @@ function chooseSkin(id: string, name: string): void {
   aspect-ratio: 3 / 4;
   background: linear-gradient(140deg, #ffb08f, #7e8cff);
   opacity: 0.9;
+}
+/* 阅读方式预览：单页 = 一整块竖版；条漫 = 三条横条叠起来 */
+.bba-layout-preview.is-page b {
+  flex: 1;
+  background: linear-gradient(160deg, #ffb08f, #7e8cff);
+}
+.bba-layout-preview.is-strip b {
+  flex: 1;
+  background: linear-gradient(90deg, #ffb08f, #7e8cff);
+  opacity: 0.9;
+}
+.bba-layout-preview.is-strip b:nth-child(2) {
+  opacity: 0.68;
+}
+.bba-layout-preview.is-strip b:nth-child(3) {
+  opacity: 0.46;
 }
 .bba-layout span {
   display: flex;

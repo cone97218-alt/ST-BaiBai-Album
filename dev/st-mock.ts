@@ -400,6 +400,8 @@ if (stage === 'shelf') {
   (document.querySelector<HTMLButtonElement>('.bba-work-del-x'))?.click();
   await wait(150);
 
+  // 阅读方式会存进设置，先按翻页起步，后面的条漫用例再自己切。
+  api.setReaderMode?.('flip');
   (await waitFor<HTMLButtonElement>('.bba-page-thumb'))?.click();
   check('阅读器打开并有图', Boolean(await waitFor('.bba-reader-page.is-top')));
   check(
@@ -456,6 +458,36 @@ if (stage === 'shelf') {
     Boolean(await waitFor('.bba-reader')) &&
       Boolean(document.querySelector('.bba-reader-title small')?.textContent?.includes('2 / 2')),
     document.querySelector('.bba-reader-title small')?.textContent || '',
+  );
+  // 条漫：同一批页铺成一列上下滑动，不再一次一页
+  const modeBtn = document.querySelector<HTMLButtonElement>('.bba-reader-actions .bba-reader-btn');
+  modeBtn?.click();
+  await wait(320);
+  const stripItems = document.querySelectorAll('.bba-strip-item');
+  check(
+    '条漫模式渲染为上下长条',
+    Boolean(document.querySelector('.bba-reader-strip')) &&
+      stripItems.length === readerTotal &&
+      !document.querySelector('.bba-reader-nav'),
+    `${stripItems.length} / ${readerTotal} 页`,
+  );
+  const stripBox = document.querySelector<HTMLElement>('.bba-reader-strip');
+  if (stripBox) {
+    stripBox.scrollTop = stripBox.scrollHeight;
+    stripBox.dispatchEvent(new Event('scroll'));
+    await wait(320);
+    const stripCounter = document.querySelector('.bba-reader-title small')?.textContent || '';
+    check(
+      '条漫滚到底页码跟着走',
+      stripCounter.startsWith(`${stripItems.length} /`),
+      stripCounter,
+    );
+  }
+  modeBtn?.click();
+  await wait(260);
+  check(
+    '可切回单页翻页',
+    Boolean(document.querySelector('.bba-reader-stage')) && !document.querySelector('.bba-reader-strip'),
   );
   (document.querySelector<HTMLButtonElement>('.bba-reader-actions .bba-reader-btn:last-child'))?.click();
   await wait(250);

@@ -5,6 +5,13 @@ export type Appearance = 'auto' | 'light' | 'dark';
 export type LightboxMeta = 'compact' | 'hidden' | 'panel';
 /** 作品列表版式：网格 / 列表；两套共用同一套「系列 → 作品 → 话」层级。 */
 export type ScrollSkin = 'grid' | 'list';
+/**
+ * 画卷阅读方式：
+ * - `flip`：一次一页，左右翻页（原来的日漫单页阅读）；
+ * - `strip`：条漫，全部页上下连续滑动，一屏可以横跨两页。
+ * 两者读的是同一份 chapter.pages，只换排布，不换数据。
+ */
+export type ReaderMode = 'flip' | 'strip';
 
 export interface AlbumSettings {
   /** 魔法棒菜单入口 */
@@ -25,6 +32,8 @@ export interface AlbumSettings {
   scrollRtl: boolean;
   /** 画卷版式：两种结构不同的 UI，不是日夜配色。 */
   scrollSkin: ScrollSkin;
+  /** 画卷阅读方式：单页翻页 / 条漫上下滑动。 */
+  readerMode: ReaderMode;
 }
 
 export const DEFAULT_SETTINGS: AlbumSettings = {
@@ -37,6 +46,7 @@ export const DEFAULT_SETTINGS: AlbumSettings = {
   lightboxMeta: 'compact',
   scrollRtl: false,
   scrollSkin: 'grid',
+  readerMode: 'flip',
 };
 
 const KEY = 'album:settings:v2';
@@ -69,6 +79,10 @@ export async function loadSettings(): Promise<void> {
     }
     if (settings.scrollSkin !== 'grid' && settings.scrollSkin !== 'list') {
       settings.scrollSkin = 'grid';
+    }
+    // 阅读方式只有两档，旧存档没有这个键就按翻页（原行为）走。
+    if (settings.readerMode !== 'flip' && settings.readerMode !== 'strip') {
+      settings.readerMode = 'flip';
     }
   }
 }

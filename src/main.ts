@@ -85,6 +85,11 @@ function mount(): Runtime {
       settings.scrollSkin =
         skin === 'list' || skin === 'pixiv' ? 'list' : 'grid';
     },
+    /** 画卷阅读方式：单页翻页 / 条漫上下滑动。 */
+    setReaderMode: (mode: 'flip' | 'strip') => {
+      settings.readerMode = mode === 'strip' ? 'strip' : 'flip';
+      return settings.readerMode;
+    },
     refresh: () => refreshAlbum(true),
     checkUpdate: checkForUpdate,
     count: () => album.items.length,

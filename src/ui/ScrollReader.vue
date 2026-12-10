@@ -43,6 +43,139 @@ let waitTimer: ReturnType<typeof setTimeout> | null = null;
 /** 已经解码完成的图片地址：切回同一张时直接显示，不再闪转圈。 */
 const loadedSrc = new Set<string>();
 
+/* —— 条漫模式：同上同一份 pages，只是排成一列上下滑动 —— */
+const strip = computed(() => settings.readerMode === 'strip');
+const stripEl = ref<HTMLElement>();
+/** 条漫滚动进度（0~100），翻页模式用页码算，条漫用真实滚动位置算。 */
+const stripProgress = ref(0);
+const stripReady = ref<Set<number>>(new Set());
+const stripFailed = ref<Set<number>>(new Set());
+let stripRaf = 0;
+let lastStripTop = -1;
+
+function stripItems(): HTMLElement[] {
+  const el = stripEl.value;
+  if (!el) return [];
+  return Array.from(el.querySelectorAll<HTMLElement>('.bba-strip-item'));
+}
+
+/** 把第 target 页滚到视口顶部：恢复阅读位置与切换模式时共用。 */
+function scrollToIndex(target: number, smooth = false): void {
+  const el = stripEl.value;
+  if (!el) return;
+  const item = stripItems()[target];
+  if (!item) return;
+  const top = item.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
+  try {
+    el.scrollTo({ top, behavior: smooth && settings.motion ? 'smooth' : 'auto' });
+  } catch {
+    el.scrollTop = top;
+  }
+}
+
+function scheduleStripFrame(cb: () => void): void {
+  if (stripRaf) return;
+  const raf = hostWindow.requestAnimationFrame;
+  if (typeof raf === 'function') {
+    stripRaf = raf.call(hostWindow, () => {
+      stripRaf = 0;
+      cb();
+    });
+    return;
+  }
+  stripRaf = setTimeout(() => {
+    stripRaf = 0;
+    cb();
+  }, 16) as unknown as number;
+}
+
+/** 滚动时反推「现在读到第几页」：以视口 40% 处那一行为准。 */
+function onStripScroll(): void {
+  scheduleStripFrame(() => {
+    const el = stripEl.value;
+    if (!el) return;
+    const max = el.scrollHeight - el.clientHeight;
+    stripProgress.value = max > 8 ? Math.min(100, Math.max(0, (el.scrollTop / max) * 100)) : 100;
+
+    const items = stripItems();
+    if (!items.length) return;
+    const mark = el.getBoundingClientRect().top + el.clientHeight * 0.4;
+    let best = 0;
+    for (let i = 0; i < items.length; i += 1) {
+      if (items[i].getBoundingClientRect().top <= mark) best = i;
+      else break;
+    }
+    if (best !== index.value) index.value = best;
+
+    // 往下滑收起工具栏，往上滑露出来；点一下仍然可以手动切换。
+    // 首次事件（含恢复阅读位置的程序滚动）只记录基准，不改工具栏状态。
+    const previous = lastStripTop;
+    lastStripTop = el.scrollTop;
+    if (previous < 0) return;
+    if (el.scrollTop > previous + 8 && el.scrollTop > 90) chromeVisible.value = false;
+    else if (el.scrollTop < previous - 8) chromeVisible.value = true;
+  });
+}
+
+function onStripClick(event: MouseEvent): void {
+  if ((event.target as HTMLElement).closest('button')) return;
+  chromeVisible.value = !chromeVisible.value;
+}
+
+function markStripReady(target: number): void {
+  if (stripReady.value.has(target)) return;
+  const next = new Set(stripReady.value);
+  next.add(target);
+  stripReady.value = next;
+  if (stripFailed.value.has(target)) {
+    const fixed = new Set(stripFailed.value);
+    fixed.delete(target);
+    stripFailed.value = fixed;
+  }
+}
+
+function markStripFailed(target: number): void {
+  const next = new Set(stripFailed.value);
+  next.add(target);
+  stripFailed.value = next;
+}
+
+/** 条漫里用滚轮/方向键走一段，而不是翻一整页。 */
+function stripStep(dir: number, page = false): void {
+  const el = stripEl.value;
+  if (!el) return;
+  const step = el.clientHeight * (page ? 0.88 : 0.45);
+  try {
+    el.scrollBy({ top: step * dir, behavior: settings.motion ? 'smooth' : 'auto' });
+  } catch {
+    el.scrollTop += step * dir;
+  }
+}
+
+function toggleReaderMode(): void {
+  settings.readerMode = strip.value ? 'flip' : 'strip';
+}
+
+watch(strip, (on) => {
+  if (!on) return;
+  // 切进条漫：停在当前读到的那一页，而不是从头开始。
+  void nextTick(() => {
+    lastStripTop = -1;
+    scrollToIndex(index.value);
+  });
+});
+
+watch(
+  () => props.pages,
+  () => {
+    stripReady.value = new Set();
+    stripFailed.value = new Set();
+    index.value = clamp(index.value);
+    if (!strip.value) return;
+    void nextTick(() => scrollToIndex(index.value));
+  },
+);
+
 const page = computed(() => props.pages[index.value] ?? null);
 const src = computed(() => (page.value ? imageSrc(page.value.path) : ''));
 const progress = computed(() => (props.pages.length ? ((index.value + 1) / props.pages.length) * 100 : 0));
@@ -298,6 +431,32 @@ function onKey(event: KeyboardEvent): void {
     else emit('close');
     return;
   }
+  if (strip.value) {
+    if (event.key === 'ArrowDown' || event.key === 's' || event.key === 'S' || event.key === 'ArrowRight' || event.key === 'd' || event.key === 'D') {
+      event.preventDefault();
+      stripStep(1);
+    } else if (event.key === 'ArrowUp' || event.key === 'w' || event.key === 'W' || event.key === 'ArrowLeft' || event.key === 'a' || event.key === 'A') {
+      event.preventDefault();
+      stripStep(-1);
+    } else if (event.key === ' ' || event.key === 'Spacebar') {
+      event.preventDefault();
+      stripStep(event.shiftKey ? -1 : 1, true);
+    } else if (event.key === 'PageDown') {
+      event.preventDefault();
+      stripStep(1, true);
+    } else if (event.key === 'PageUp') {
+      event.preventDefault();
+      stripStep(-1, true);
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      stripEl.value?.scrollTo({ top: 0 });
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      const el = stripEl.value;
+      if (el) el.scrollTop = el.scrollHeight;
+    }
+    return;
+  }
   if (event.key === 'ArrowLeft' || event.key === 'a' || event.key === 'A') {
     event.preventDefault();
     go(backwardDir());
@@ -321,6 +480,13 @@ function markHintSeen(): void {
 onMounted(() => {
   index.value = clamp(props.startIndex || 0);
   preloadAround();
+  if (strip.value) {
+    // 「继续阅读」在条漫里要落到那一页，不是从头开始。
+    void nextTick(() => {
+      lastStripTop = -1;
+      scrollToIndex(index.value);
+    });
+  }
   // 第一次进阅读器才提示“点左右两侧翻页”，之后不再打扰。
   try {
     if (!hostWindow.localStorage.getItem(HINT_KEY) && props.pages.length > 1) {
@@ -338,6 +504,15 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   hostWindow.removeEventListener('keydown', onKey);
+  if (stripRaf) {
+    try {
+      hostWindow.cancelAnimationFrame?.(stripRaf);
+    } catch {
+      /* ignore */
+    }
+    clearTimeout(stripRaf as unknown as ReturnType<typeof setTimeout>);
+    stripRaf = 0;
+  }
   if (hintTimer) clearTimeout(hintTimer);
   clearWaitTimer();
   if (showHint.value) markHintSeen();
@@ -345,8 +520,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="bba-reader" :class="{ 'is-list': settings.scrollSkin === 'list' }">
+  <div
+    class="bba-reader"
+    :class="{ 'is-list': settings.scrollSkin === 'list', 'is-strip': strip, 'is-chrome-hidden': !chromeVisible }"
+  >
     <div
+      v-if="!strip"
       ref="stageEl"
       class="bba-reader-stage"
       @pointerdown="onPointerDown"
@@ -378,7 +557,6 @@ onBeforeUnmount(() => {
       </div>
 
       <div v-if="src && waiting && !ready" class="bba-reader-wait"><i /></div>
-      <div v-if="redrawing" class="bba-reader-redraw"><i /><span>正在重画这一页…</span></div>
       <p v-if="failed" class="bba-reader-error">这一页图片没加载出来，检查柏宝绘图库里的文件是否还在。</p>
 
       <button
@@ -400,11 +578,48 @@ onBeforeUnmount(() => {
       >
         <Icon name="chevronRight" :size="26" />
       </button>
-
-      <Transition name="bba-hint">
-        <p v-if="showHint" class="bba-reader-hint">点左右两侧翻页 · 中间隐藏工具栏</p>
-      </Transition>
     </div>
+
+    <!-- 条漫：同一批 pages 铺成一列，只换排布，不换数据、不换翻页记法 -->
+    <div
+      v-else
+      ref="stripEl"
+      class="bba-reader-strip"
+      @scroll.passive="onStripScroll"
+      @click="onStripClick"
+    >
+      <div
+        v-for="(item, i) in pages"
+        :key="`${i}:${item.path}`"
+        class="bba-strip-item"
+        :class="{ 'is-ready': stripReady.has(i), 'is-failed': stripFailed.has(i) }"
+      >
+        <img
+          v-if="!stripFailed.has(i)"
+          class="bba-strip-page"
+          :src="imageSrc(item.path)"
+          :alt="`${title} ${chapterTitle} 第 ${i + 1} 页`"
+          loading="lazy"
+          decoding="async"
+          draggable="false"
+          @load="markStripReady(i)"
+          @error="markStripFailed(i)"
+        />
+        <div v-else class="bba-strip-broken">
+          <p>第 {{ i + 1 }} 页没加载出来</p>
+          <small>检查柏宝绘图库里的文件是否还在</small>
+        </div>
+        <span class="bba-strip-no">{{ i + 1 }}</span>
+      </div>
+    </div>
+
+    <div v-if="redrawing" class="bba-reader-redraw"><i /><span>正在重画这一页…</span></div>
+
+    <Transition name="bba-hint">
+      <p v-if="showHint" class="bba-reader-hint">
+        {{ strip ? '上下滑动阅读 · 单击隐藏工具栏' : '点左右两侧翻页 · 中间隐藏工具栏' }}
+      </p>
+    </Transition>
 
     <header class="bba-reader-head" :class="{ 'is-hidden': !chromeVisible }">
       <button class="bba-reader-btn" type="button" aria-label="返回" @click="emit('close')">
@@ -415,6 +630,15 @@ onBeforeUnmount(() => {
         <small>{{ chapterTitle }} · {{ index + 1 }} / {{ pages.length }}</small>
       </div>
       <div class="bba-reader-actions">
+        <button
+          class="bba-reader-btn"
+          type="button"
+          :aria-label="strip ? '切换为翻页阅读' : '切换为条漫阅读'"
+          :title="strip ? '切换为翻页阅读' : '切换为条漫阅读'"
+          @click="toggleReaderMode"
+        >
+          <Icon :name="strip ? 'page' : 'strip'" :size="17" />
+        </button>
         <button class="bba-reader-btn" type="button" aria-label="重画这一页" title="重画这一页" :disabled="redrawing" @click="emit('redraw-page', index)">
           <Icon name="refresh" :size="17" />
         </button>
@@ -431,7 +655,7 @@ onBeforeUnmount(() => {
     </header>
 
     <footer class="bba-reader-foot" :class="{ 'is-hidden': !chromeVisible }">
-      <div class="bba-reader-bar"><i :style="{ width: `${progress}%` }" /></div>
+      <div class="bba-reader-bar"><i :style="{ width: `${strip ? stripProgress : progress}%` }" /></div>
       <span>{{ index + 1 }} / {{ pages.length }}</span>
     </footer>
 
@@ -486,6 +710,79 @@ onBeforeUnmount(() => {
   position: absolute;
   inset: 0;
   will-change: transform;
+}
+/* —— 条漫（上下连续滑动）：一列到底，只换排布，不换数据 —— */
+.bba-reader-strip {
+  position: absolute;
+  inset: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y pinch-zoom;
+  background: #08080b;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding-bottom: max(8px, env(safe-area-inset-bottom));
+}
+.bba-reader-strip::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+.bba-strip-item {
+  position: relative;
+  /* 画卷画幅 704×1408（见 core/recipe）：桌面按原尺寸 1:1，手机撑满宽度 */
+  width: min(100%, 704px);
+  margin: 0 auto;
+  background: #101014;
+}
+.bba-strip-item + .bba-strip-item {
+  margin-top: 6px;
+}
+/* 图片没到位时先按 1:2 占住位置：滚动位置和页码才不会因为图片加载而跳 */
+.bba-strip-item:not(.is-ready) {
+  aspect-ratio: 1 / 2;
+}
+.bba-strip-item.is-failed {
+  aspect-ratio: auto;
+}
+.bba-strip-page {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.bba-strip-no {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.42);
+  color: rgba(255, 255, 255, 0.48);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+.bba-reader.is-chrome-hidden .bba-strip-no {
+  opacity: 0;
+}
+.bba-strip-broken {
+  display: grid;
+  place-content: center;
+  gap: 5px;
+  padding: 48px 18px;
+  text-align: center;
+  color: #ffb3ac;
+}
+.bba-strip-broken p {
+  margin: 0;
+  font-size: 12px;
+}
+.bba-strip-broken small {
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.4);
 }
 /* 整页铺满：竖图占满高度、横图占满宽度，不再缩成中间一小块 */
 .bba-reader-page {

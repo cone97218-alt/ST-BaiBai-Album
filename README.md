@@ -39,6 +39,7 @@ SillyTavern 酒馆助手（TavernHelper / JS-Slash-Runner）全局脚本，支�
 - **图在哪里**：画卷生成的图只进「画卷」，不会出现在相册的图片网格里；相册网格仍然只列聊天里已有的图。
 - **存储**：图片仍然落在 `user/images/柏宝绘_画卷_<作品名>_<短 id>/`，侧写由柏宝绘照常写；相册只记路径、话序和配方，不复制图片、不复制提示词。
 - **阅读器**：铺满整屏的沉浸式阅读器；预加载前后页并提前解码，已解码的页切回去直接显示，不再闪转圈；点左右两侧翻页、中间隐藏工具栏，也支持拖动、方向键和 A/D、空格。
+- **阅读方式（翻页 / 条漫）**：设置里或阅读器顶栏一键切换。**翻页**是一次一页的日漫阅读（原来的行为）；**条漫**把同一话的全部页铺成一列上下连续滑动，一屏可以跨两页，按真实滚动位置算进度、自动预占 1:2 版位防止加载时页面跳动，往下滑自动收起工具栏。两种模式读的是同一份 `chapter.pages`，不复制数据；阅读记忆、重画、保存、提示词都对当前可视的那一页生效，切换模式时停在原页不丢位置。
 - **对白格式**：画卷朗读依赖固定的楼层对白格式与每页 `Text:`，契约与提示词见 [docs/dialogue-format.md](docs/dialogue-format.md)（朗读播放尚未接入）。
 - **备份**：顶部小图标打开「备份与恢复」，可把画卷目录和收藏导出成 JSON，也能合并/覆盖导入；图片本体不打包，仍指向柏宝绘图库里的原文件。
 - **皮肤扩展**：画卷外观跟随当前相册皮肤；第三方用 `registerSkin({ css })` 注入样式，在 CSS 里以 `.bba-root[data-skin="<id>"] .bba-scroll-view` 开头即可，不另设自定义 CSS 输入框。
@@ -130,6 +131,8 @@ window.STBaiBaiAlbum = {
   count(): number,
   favorites(): string[],
   scrollWorks(): ScrollWork[],
+  setScrollSkin(skin: 'grid' | 'list'): void,
+  setReaderMode(mode: 'flip' | 'strip'): 'flip' | 'strip',
   skins(): AlbumSkin[],
   registerSkin(skin: { id, name, hint?, css? }): boolean,
   settings(): void,
