@@ -13,6 +13,7 @@ import {
   listVoiceArtists,
   listVoiceTemplates,
   textGenReady,
+  type VoiceBackground,
   type VoiceTemplate,
 } from '@/core/voiceApi';
 import {
@@ -69,6 +70,10 @@ const lineCountOptions = [
   { value: '10', label: '短 · 约 10 句' },
   { value: '20', label: '中 · 约 20 句' },
   { value: '30', label: '长 · 约 30 句' },
+];
+const endActionOptions = [
+  { value: 'pause', label: '放完后暂停' },
+  { value: 'replay', label: '放完后重播' },
 ];
 const SIZE_OPTIONS = [
   { value: '1344x768', label: '16:9 · 1344×768', width: 1344, height: 768 },
@@ -143,8 +148,8 @@ const linesEl = ref<HTMLElement>();
 const bgConfirm = ref(false);
 const editorOpen = ref(false);
 const chromeVisible = ref(false);
-const linesOpen = ref(false);
-const subtitleOn = ref(false);
+const linesOpen = ref(settings.voiceLinesOpen);
+const subtitleOn = ref(settings.voiceSubtitleOn);
 const autoBg = ref(true);
 let chromeTimer: ReturnType<typeof setTimeout> | null = null;
 let busyController: AbortController | null = null;
@@ -367,6 +372,7 @@ function resetChromeTimer(): void {
 
 function showChrome(): void {
   chromeVisible.value = true;
+  linesOpen.value = settings.voiceLinesOpen;
   resetChromeTimer();
 }
 
@@ -375,12 +381,32 @@ function toggleChrome(): void {
   else showChrome();
 }
 
+function toggleSubtitle(): void {
+  subtitleOn.value = !subtitleOn.value;
+  settings.voiceSubtitleOn = subtitleOn.value;
+}
+
+function toggleLines(): void {
+  linesOpen.value = !linesOpen.value;
+  settings.voiceLinesOpen = linesOpen.value;
+}
+
 function cycleBg(delta: number): void {
   const total = backgrounds.value.length;
   if (!total) return;
   autoBg.value = false;
-  bgIndex.value = (bgIndex.value + delta + total) % total;
+  const next = (bgIndex.value + delta + total) % total;
+  preloadBackground(backgrounds.value[next]);
+  bgIndex.value = next;
 }
+
+function preloadBackground(bg: VoiceBackground | undefined): void {
+  if (!bg?.path) return;
+  const img = new Image();
+  img.src = imageSrc(bg.path);
+}
+
+watch(backgrounds, list => list.forEach(preloadBackground), { immediate: true });
 
 function openWork(id: string): void {
   const work = voice.works.find(item => item.id === id);
@@ -438,7 +464,9 @@ watch(
   index => {
     if (autoBg.value && backgrounds.value.length > 1 && lines.value.length) {
       const per = Math.max(1, Math.ceil(lines.value.length / backgrounds.value.length));
-      bgIndex.value = Math.min(backgrounds.value.length - 1, Math.floor(index / per));
+      const next = Math.min(backgrounds.value.length - 1, Math.floor(index / per));
+      if (next !== bgIndex.value) preloadBackground(backgrounds.value[next]);
+      bgIndex.value = next;
     }
     void nextTick(scrollActiveLine);
   },
@@ -596,6 +624,14 @@ onBeforeUnmount(() => {
                   :options="lineCountOptions"
                   size="sm"
                   @update:model-value="settings.voiceLineCount = Number($event)"
+                />
+              </label>
+              <label class="bba-voice-field bba-voice-field-select">
+                <span>放完后</span>
+                <SelectMenu
+                  v-model="settings.voiceEndAction"
+                  :options="endActionOptions"
+                  size="sm"
                 />
               </label>
             </div>
@@ -766,11 +802,7 @@ onBeforeUnmount(() => {
           重擦
         </button>
 
-        <div
-          v-if="chromeVisible || subtitleOn"
-          class="bba-voice-overlay"
-          :class="{ 'is-immersive': !chromeVisible }"
-        >
+        <div v-if="chromeVisible || subtitleOn" class="bba-voice-overlay">
           <span class="bba-voice-speaker">{{ activeLine?.speaker || '旁白' }}</span>
           <p class="bba-voice-text">{{ activeLine?.translation || activeLine?.text || '点播放，从第一句开始。' }}</p>
           <small v-if="activeLine?.translation" class="bba-voice-original">{{ activeLine?.text }}</small>
@@ -880,7 +912,7 @@ onBeforeUnmount(() => {
           type="button"
           class="bba-voice-pill"
           :class="{ 'is-on': linesOpen }"
-          @click="linesOpen = !linesOpen"
+          @click="toggleLines"
         >
           台本
         </button>
@@ -888,7 +920,7 @@ onBeforeUnmount(() => {
           type="button"
           class="bba-voice-pill"
           :class="{ 'is-on': subtitleOn }"
-          @click="subtitleOn = !subtitleOn"
+          @click="toggleSubtitle"
         >
           字幕
         </button>
@@ -1411,12 +1443,11 @@ onBeforeUnmount(() => {
 }
 .bba-voice-immersive-play {
   position: absolute;
-  left: 50%;
-  bottom: 26px;
-  transform: translateX(-50%);
+  left: 14px;
+  top: 14px;
   z-index: 4;
-  width: 58px;
-  height: 58px;
+  width: 46px;
+  height: 46px;
   display: grid;
   place-items: center;
   border: 1px solid rgba(255, 255, 255, 0.2);
@@ -1430,7 +1461,7 @@ onBeforeUnmount(() => {
 }
 .bba-voice-immersive-play:hover {
   background: rgba(0, 0, 0, 0.56);
-  transform: translateX(-50%) scale(1.04);
+  transform: scale(1.04);
 }
 .bba-voice-immersive-play.is-busy {
   animation: bba-voice-pulse 1.4s ease-in-out infinite;
@@ -1495,10 +1526,6 @@ onBeforeUnmount(() => {
   background: linear-gradient(to top, rgba(0, 0, 0, 0.68), rgba(0, 0, 0, 0));
   pointer-events: none;
   z-index: 2;
-}
-/* 沉浸模式：字幕整体抬高，避开底部中央的播放键 */
-.bba-voice-overlay.is-immersive {
-  bottom: 96px;
 }
 .bba-voice-speaker {
   display: inline-block;

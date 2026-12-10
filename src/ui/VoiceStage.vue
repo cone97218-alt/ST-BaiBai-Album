@@ -205,16 +205,19 @@ defineExpose({ reset });
 
 <template>
   <div ref="wrap" class="bba-voice-stage" :class="{ 'is-empty': !src || failed }">
-    <img
-      v-if="src"
-      ref="image"
-      class="bba-voice-stage-img"
-      :src="src"
-      alt=""
-      decoding="async"
-      @load="onImageLoad"
-      @error="onImageError"
-    />
+    <Transition name="bba-voice-bg">
+      <img
+        v-if="src"
+        :key="src"
+        ref="image"
+        class="bba-voice-stage-img"
+        :src="src"
+        alt=""
+        decoding="async"
+        @load="onImageLoad"
+        @error="onImageError"
+      />
+    </Transition>
     <canvas
       v-if="src && !failed"
       ref="canvas"
@@ -249,6 +252,15 @@ defineExpose({ reset });
   height: 100%;
   object-fit: cover;
   display: block;
+  z-index: 0;
+}
+.bba-voice-bg-enter-active,
+.bba-voice-bg-leave-active {
+  transition: opacity 0.38s ease;
+}
+.bba-voice-bg-enter-from,
+.bba-voice-bg-leave-to {
+  opacity: 0;
 }
 .bba-voice-stage-canvas {
   position: absolute;
@@ -256,6 +268,7 @@ defineExpose({ reset });
   display: block;
   cursor: grab;
   touch-action: none;
+  z-index: 1;
 }
 .bba-voice-stage-canvas:active {
   cursor: grabbing;

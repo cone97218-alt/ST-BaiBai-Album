@@ -1,4 +1,5 @@
 import { reactive } from 'vue';
+import { settings } from '@/core/settings';
 import { synthesizeVoice, ttsReady, voiceStatus } from '@/core/tts';
 import { setVoiceProgress, type VoiceWork } from './voice';
 
@@ -21,6 +22,8 @@ export const player = reactive({
   error: '',
   duration: 0,
   currentTime: 0,
+  /** 整篇已经播完：再点播放应从第一句开始，而不是重复最后一句。 */
+  finished: false,
 });
 
 let work: VoiceWork | null = null;
@@ -108,6 +111,17 @@ function beginPlayback(myToken: number): void {
     if (myToken !== token) return;
     cleanup();
     player.phase = 'idle';
+    if (work && player.index >= work.script.lines.length - 1) {
+      player.finished = true;
+      player.currentTime = 0;
+      if (settings.voiceEndAction === 'replay') {
+        timer = setTimeout(() => {
+          timer = null;
+          if (myToken === token) void playVoice(0);
+        }, 900);
+      }
+      return;
+    }
     const line = work?.script.lines[player.index];
     const pause = Math.max(0, Math.min(3000, line?.pauseAfter ?? 450));
     timer = setTimeout(() => {
@@ -150,6 +164,7 @@ export function stopVoice(): void {
   controller = null;
   cleanup();
   player.phase = 'idle';
+  player.finished = false;
 }
 
 export function pauseVoice(): void {
@@ -202,6 +217,7 @@ export async function playVoice(index?: number): Promise<void> {
   player.phase = 'loading';
   player.error = '';
   player.index = target;
+  player.finished = false;
   setVoiceProgress(work.id, target);
 
   const role = roleOf(work, line.speaker);
@@ -258,6 +274,7 @@ export function previousVoiceLine(): void {
 export function toggleVoice(): void {
   if (player.phase === 'playing') pauseVoice();
   else if (player.phase === 'paused') void resumeVoice();
+  else if (player.finished) void playVoice(0);
   else void playVoice();
 }
 
