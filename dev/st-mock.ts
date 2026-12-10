@@ -501,6 +501,16 @@ check(
 );
 (document.querySelector<HTMLButtonElement>('.bba-backup-x'))?.click();
 await wait(200);
+
+(document.querySelector<HTMLButtonElement>('.bba-head-actions [aria-label="设置"]'))?.click();
+await wait(400);
+check(
+  '设置里有自动嵌字下载项',
+  Boolean(document.querySelector('.bba-lettering')) &&
+    Boolean(document.querySelector('.bba-lettering')?.textContent?.includes('下载模型')),
+);
+(document.querySelector<HTMLButtonElement>('.bba-sheet-head .bba-round'))?.click();
+await wait(200);
 }
 
 // 楼层按钮只弹确认框，不打开画卷全屏

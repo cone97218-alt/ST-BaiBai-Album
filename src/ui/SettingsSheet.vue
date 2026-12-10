@@ -1,6 +1,14 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { BUILD_HASH, VERSION } from '@/core/build';
+import {
+  deleteLetteringModel,
+  downloadLetteringModel,
+  lettering,
+  letteringSupported,
+  modelSizeLabel,
+  refreshLetteringState,
+} from '@/core/lettering';
 import { settings } from '@/core/settings';
 import { checkForUpdate, forceUpdate as runForceUpdate } from '@/core/update';
 import { album, refreshAlbum } from '@/state/album';
@@ -13,6 +21,16 @@ const emit = defineEmits<{ (e: 'close'): void }>();
 
 const checking = ref(false);
 const skins = computed(() => allSkins());
+const support = computed(() => letteringSupported());
+const downloading = computed(() => lettering.state === 'downloading');
+const letteringStatus = computed(() => {
+  if (!support.value.ok) return support.value.reason;
+  if (lettering.state === 'ready') return '模型已就绪（嵌字引擎接入中）';
+  if (lettering.state === 'downloading') return `正在下载 ${lettering.progress}%`;
+  if (lettering.state === 'error') return lettering.error || '模型状态异常';
+  if (lettering.state === 'missing') return '还没下载模型';
+  return '正在检查本地模型…';
+});
 
 const buildLabel = computed(() => (/^[0-9a-f]{8,16}$/.test(BUILD_HASH) ? BUILD_HASH : 'dev'));
 const versionLabel = computed(() => (/^\d+\.\d+/.test(VERSION) ? VERSION : '0.3.0-dev'));
@@ -41,6 +59,33 @@ async function rebuild(): Promise<void> {
 function chooseSkin(id: string, name: string): void {
   settings.skin = id;
   showToast(`皮肤：${name}`, 'info');
+}
+
+onMounted(() => {
+  void refreshLetteringState();
+});
+
+async function downloadModel(): Promise<void> {
+  const ok = await downloadLetteringModel();
+  showToast(
+    ok ? '嵌字模型已下载，可以在画卷里启用自动嵌字了' : `下载失败：${lettering.error || '未知错误'}`,
+    ok ? 'success' : 'error',
+    8000,
+  );
+}
+
+async function removeModel(): Promise<void> {
+  await deleteLetteringModel();
+  settings.lettering = false;
+  showToast('已删除本地嵌字模型', 'info');
+}
+
+function toggleLettering(): void {
+  if (lettering.state !== 'ready') {
+    showToast('先下载嵌字模型，再打开自动嵌字', 'warning', 5000);
+    return;
+  }
+  settings.lettering = !settings.lettering;
 }
 </script>
 
@@ -134,6 +179,44 @@ function chooseSkin(id: string, name: string): void {
             </div>
             <div class="bba-set-row">
               <div class="bba-set-text"><span>阅读器</span><small>深色沉浸式阅读，单击左右或滑动翻页；提示词按需读取侧写</small></div>
+            </div>
+            <div class="bba-set-row is-column">
+              <div class="bba-set-text">
+                <span>自动嵌字（实验）</span>
+                <small>在画卷阅读器里找出画面上的字，擦掉后换成中文字体。首次要下载 {{ modelSizeLabel() }} 的检测模型；只在本机运行，不上传图片。下载入口先放这里，引擎接入后开关即可用。</small>
+              </div>
+              <div class="bba-lettering">
+                <div class="bba-lettering-head">
+                  <button
+                    class="bba-switch"
+                    :class="{ 'is-on': settings.lettering }"
+                    type="button"
+                    disabled
+                    title="检测与排版引擎正在接入；本版先完成模型下载"
+                    @click="toggleLettering"
+                  >
+                    <span />
+                  </button>
+                  <span class="bba-lettering-status" :class="`is-${lettering.state}`">{{ letteringStatus }}</span>
+                </div>
+                <div v-if="lettering.state === 'downloading'" class="bba-lettering-bar">
+                  <i :style="{ width: `${lettering.progress}%` }" />
+                </div>
+                <div class="bba-set-actions">
+                  <button
+                    v-if="lettering.state !== 'ready'"
+                    class="bba-btn"
+                    type="button"
+                    :disabled="downloading || !support.ok"
+                    @click="downloadModel"
+                  >
+                    <Icon name="download" :size="14" />
+                    {{ downloading ? `下载中 ${lettering.progress}%` : `下载模型（${modelSizeLabel()}）` }}
+                  </button>
+                  <button v-else class="bba-btn" type="button" @click="removeModel">删除本地模型</button>
+                </div>
+                <small class="bba-lettering-hint">安卓手机也能用；检测走 WebAssembly，建议 Wi-Fi 下载。本版先完成模型下载，检测/擦字/排版在下一步接入。</small>
+              </div>
             </div>
           </section>
 
@@ -560,6 +643,44 @@ function chooseSkin(id: string, name: string): void {
 .bba-set-actions {
   display: flex;
   gap: 6px;
+}
+.bba-lettering {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.bba-lettering-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.bba-lettering-status {
+  font-size: 10.5px;
+  color: var(--bba-dim);
+}
+.bba-lettering-status.is-ready {
+  color: var(--bba-accent);
+}
+.bba-lettering-status.is-error {
+  color: #ff9a92;
+}
+.bba-lettering-bar {
+  height: 3px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: rgba(var(--bba-ink-rgb), 0.1);
+}
+.bba-lettering-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--bba-accent);
+  transition: width 0.2s ease;
+}
+.bba-lettering-hint {
+  color: var(--bba-dim);
+  font-size: 9.5px;
+  line-height: 1.6;
 }
 .bba-sheet-foot {
   padding-top: 8px;
