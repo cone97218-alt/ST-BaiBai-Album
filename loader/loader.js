@@ -201,16 +201,40 @@
     if (base === 'statically') {
       return 'https://cdn.statically.io/gh/' + OWNER + '/' + REPO + '/' + ref + '/' + path;
     }
+    if (base === 'ghfast') {
+      return (
+        'https://ghfast.top/https://raw.githubusercontent.com/' +
+        OWNER +
+        '/' +
+        REPO +
+        '/' +
+        ref +
+        '/' +
+        path
+      );
+    }
+    if (base === 'ghproxy') {
+      return (
+        'https://gh-proxy.com/https://raw.githubusercontent.com/' +
+        OWNER +
+        '/' +
+        REPO +
+        '/' +
+        ref +
+        '/' +
+        path
+      );
+    }
     return 'https://' + base + '.jsdelivr.net/gh/' + OWNER + '/' + REPO + '@' + ref + '/' + path;
   }
 
   var JSD = ['fastly', 'gcore', 'testingcf', 'cdn'];
+  var MIRRORS = ['raw', 'githack', 'statically', 'ghfast', 'ghproxy'];
 
-  function urlsFor(path, refs, wide) {
+  function urlsFor(path, refs) {
     var urls = [];
     unique(refs.filter(Boolean)).forEach(function (ref) {
-      var bases = wide ? JSD.concat(['raw', 'githack', 'statically']) : JSD.concat(['raw']);
-      bases.forEach(function (base) {
+      JSD.concat(MIRRORS).forEach(function (base) {
         urls.push(baseUrl(base, path, ref) + '?t=' + Date.now());
       });
     });
@@ -247,8 +271,7 @@
   async function fetchBestManifest(refs) {
     var entries = [];
     unique(refs.filter(Boolean)).forEach(function (ref) {
-      var wide = ref === BRANCH || ref === BOOTSTRAP_SHA;
-      urlsFor(VERSION_PATH, [ref], wide).forEach(function (url) {
+      urlsFor(VERSION_PATH, [ref]).forEach(function (url) {
         entries.push({ url: url, ref: ref });
       });
     });
@@ -290,6 +313,23 @@
         .catch(function () {
           return null;
         }),
+      fetchText(
+        'https://gh-proxy.com/https://api.github.com/repos/' +
+          OWNER +
+          '/' +
+          REPO +
+          '/commits/' +
+          BRANCH,
+        6000,
+      )
+        .then(function (text) {
+          var data = JSON.parse(text);
+          if (!data || typeof data.sha !== 'string' || data.sha.length < 7) throw new Error('bad sha');
+          return data.sha;
+        })
+        .catch(function () {
+          return null;
+        }),
     ];
     var results = await Promise.all(jobs);
     return results.find(Boolean) || null;
@@ -298,8 +338,7 @@
   function bundleUrls(refs) {
     var urls = [];
     unique(refs.filter(Boolean)).forEach(function (ref) {
-      var wide = ref === BRANCH || ref === BOOTSTRAP_SHA;
-      urls = urls.concat(urlsFor(BUNDLE_PATH, [ref], wide));
+      urls = urls.concat(urlsFor(BUNDLE_PATH, [ref]));
     });
     return urls;
   }
@@ -323,15 +362,9 @@
     } catch (firstError) {
       // jsDelivr 的 @main 可能被边缘节点缓存 12 小时；催一次再试。
       try {
-        await Promise.all(
-          JSD.map(function (base) {
-            return fetchText(
-              'https://purge.jsdelivr.net/gh/' + OWNER + '/' + REPO + '@' + BRANCH + '/' + BUNDLE_PATH,
-              4000,
-            ).catch(function () {
-              return null;
-            });
-          }),
+        await fetchText(
+          'https://purge.jsdelivr.net/gh/' + OWNER + '/' + REPO + '@' + BRANCH + '/' + BUNDLE_PATH,
+          4000,
         );
       } catch (e) {}
       return attempt(bundleUrls(refs));
