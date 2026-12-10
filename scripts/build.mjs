@@ -41,7 +41,7 @@ if (js.includes('__ALBUM_BUILD_HASH__') || js.includes('__ALBUM_VERSION__')) {
 // 运行期注入样式，避免依赖酒馆助手对脚本 <style> 的处理方式。
 const styleInjection = `;(function(){var id='st-baibai-album-style';var css=${JSON.stringify(css)};try{var d=(window.parent&&window.parent!==window?window.parent:window).document;var el=d.getElementById(id);if(!el){el=d.createElement('style');el.id=id;(d.head||d.documentElement).appendChild(el);}el.textContent=css;}catch(e){console.warn('[BaiBaiAlbum] style inject failed',e);}})();\n`;
 
-const banner = `// ST-BaiBai-Album Bundle | build ${hash} | ${iso}\n`;
+const banner = `// ST-BaiBai-Album Bundle | build ${hash} | v${pkg.version} | ${iso}\n`;
 const out = `${banner}${styleInjection}${js}`;
 await writeFile(jsPath, out, 'utf8');
 await writeFile(path.join(dist, 'version.json'), JSON.stringify({ version: pkg.version, buildHash: hash, builtAt: iso }, null, 2));

@@ -95,10 +95,16 @@ SillyTavern 酒馆助手（TavernHelper / JS-Slash-Runner）全局脚本，支�
 ## 热更新
 
 1. 从 IndexedDB 取上一份好 bundle，`new Function` 立即执行；
-2. 解析最新 commit SHA：GitHub API，被限流时退到 ungh 的 `files/main.meta.sha`；再按 SHA 从多镜像拉取。
-   **必须用 SHA 固定地址**——jsDelivr 的 `@main` 会缓存 12 小时、raw 也会滞后；
-3. 校验 bundle 首行 buildHash 与 `version.json` 一致，不一致拒绝执行；
-4. 新 bundle 成功运行后才写缓存；面板状态保留。
+2. 并行读取 **bootstrap 固定 commit、main 分支、最新 commit SHA** 的 `version.json`，每个 ref 又同时问 jsDelivr 多家镜像、raw、raw.githack、statically；全部回来后按「版本号最高、同版本取 builtAt 最新」选，**不是谁先回信用谁**；
+3. 下载 bundle 时所有镜像并行校验 buildHash，谁先给出正确字节就用谁；失败会调用 jsDelivr purge 再试；
+4. 校验 bundle 首行 buildHash 与 `version.json` 一致，不一致拒绝执行；
+5. 新 bundle 成功运行后才写缓存；面板状态保留；
+6. loader 内置 `v0.6.5` 的固定 commit bootstrap：即使所有分支镜像都停在旧版，也能先救回这一版；
+7. 仍然拒绝降级。设置里新增「强制更新」，绕过普通等待重新找所有镜像。
+
+> 如果相册卡在很旧的版本（例如 v0.1.1），说明当前运行的 loader 本身太旧，无法远程修正自己。
+> 需要在「酒馆助手 → 脚本 → 全局脚本」里删除旧的「柏宝绘相册（远程热更新）」，重新导入一次
+> [`loader/album-loader.json`](loader/album-loader.json)。之后 loader 会自己更新，不必再导。
 
 ## 对外 API
 

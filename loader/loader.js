@@ -1,13 +1,14 @@
 /* eslint-disable */
 /**
- * 柏宝绘相册 · 热更新加载器（粘贴到「酒馆助手 → 脚本 → 全局脚本」里启用一次即可）
+ * 柏宝绘相册 · 热更新加载器 v1.1.0
  *
- * 设计：
- * 1. 先用 IndexedDB 里的上一份好 bundle 秒开，掉线/被墙也能用；
- * 2. 后台解析最新 commit SHA（GitHub API，失败则用 ungh 镜像），按 SHA 从多 CDN
- *    拉 version.json 与 bundle，彻底绕开 jsDelivr 分支地址 12 小时的边缘缓存；
- * 3. 校验 bundle 首行 buildHash 与 version.json 完全一致，不一致拒绝执行；
- * 4. 新 bundle 成功运行后才写缓存，失败不覆盖上一份好代码。
+ * 这次修复的核心：
+ * 1. 不再只信一个 commit SHA / 一个 CDN。并行读取 bootstrap、main、最新 SHA 的
+ *    version.json，按「版本号最高、同版本取 builtAt 最新」选，避免 gcore 之类的
+ *    镜像把 0.1.1 缓存当成最新版；
+ * 2. 下载 bundle 时所有镜像并行校验 buildHash，谁先给出正确字节就用谁；
+ * 3. 内置一个固定 commit 的 bootstrap（0.6.4），即使分支缓存全旧也能先救回来；
+ * 4. 强制更新 / 修复入口：STBaiBaiAlbumLoader.forceUpdate() / repair()。
  */
 (function () {
   'use strict';
@@ -21,8 +22,13 @@
   var STORE = 'cache';
   var KEY_CODE = 'bundle_code';
   var KEY_HASH = 'bundle_hash';
+  var KEY_VERSION = 'bundle_version';
+  var LOADER_VERSION = '1.1.0';
+  var BOOTSTRAP_SHA = '2c4ccf79f578bb3350bf6d6dddabb8231f00a7a2';
+  var BOOTSTRAP_VERSION = '0.6.4';
 
   var host = window.parent && window.parent !== window ? window.parent : window;
+  var state = { busy: false, last: null };
 
   function log() {
     try {
@@ -39,17 +45,17 @@
         reject(new Error('timeout'));
       }, ms);
       Promise.resolve(promise).then(
-        function (v) {
+        function (value) {
           if (settled) return;
           settled = true;
           clearTimeout(timer);
-          resolve(v);
+          resolve(value);
         },
-        function (e) {
+        function (error) {
           if (settled) return;
           settled = true;
           clearTimeout(timer);
-          reject(e);
+          reject(error);
         },
       );
     });
@@ -57,7 +63,7 @@
 
   function fetchText(url, ms) {
     return withTimeout(
-      fetch(url, { cache: 'no-store' }).then(function (res) {
+      fetch(url, { cache: 'no-store', credentials: 'omit' }).then(function (res) {
         if (!res.ok) throw new Error('HTTP ' + res.status);
         return res.text();
       }),
@@ -70,13 +76,57 @@
       var pending = promises.length;
       var errors = [];
       if (!pending) return reject(new Error('empty'));
-      promises.forEach(function (p, i) {
-        Promise.resolve(p).then(resolve, function (err) {
-          errors[i] = err;
+      promises.forEach(function (promise, index) {
+        Promise.resolve(promise).then(resolve, function (error) {
+          errors[index] = error;
           if (--pending === 0) reject(errors[0] || new Error('all failed'));
         });
       });
     });
+  }
+
+  function unique(list) {
+    var seen = {};
+    return list.filter(function (item) {
+      if (!item || seen[item]) return false;
+      seen[item] = true;
+      return true;
+    });
+  }
+
+  function compareVersion(a, b) {
+    var pa = String(a || '0').split('.').map(function (part) {
+      return parseInt(part, 10) || 0;
+    });
+    var pb = String(b || '0').split('.').map(function (part) {
+      return parseInt(part, 10) || 0;
+    });
+    for (var i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+      var diff = (pa[i] || 0) - (pb[i] || 0);
+      if (diff !== 0) return diff > 0 ? 1 : -1;
+    }
+    return 0;
+  }
+
+  function builtAtOf(manifest) {
+    var value = manifest && manifest.builtAt ? Date.parse(manifest.builtAt) : 0;
+    return Number.isFinite(value) ? value : 0;
+  }
+
+  function buildHashOf(code) {
+    var head = String(code || '').slice(0, 360);
+    var match = /ST-BaiBai-Album Bundle[^|]*\|\s*build\s+([0-9a-f]{6,40})/i.exec(head);
+    return match ? match[1].toLowerCase() : '';
+  }
+
+  function versionOf(code) {
+    var head = String(code || '').slice(0, 360);
+    var match = /ST-BaiBai-Album Bundle[^|]*\|\s*build\s+[0-9a-f]{6,40}\s*\|\s*v([0-9.]+)/i.exec(head);
+    if (match) return match[1];
+    // 兼容旧 banner：从运行时常量里捞版本号（只读前 40KB，避免扫整份 bundle）。
+    var body = String(code || '').slice(0, 40000);
+    var fallback = /(?:VERSION|version)\s*[:=]\s*["'](\d+\.\d+\.\d+)["']/.exec(body);
+    return fallback ? fallback[1] : '';
   }
 
   function openDb() {
@@ -92,6 +142,9 @@
         req.onerror = function () {
           resolve(null);
         };
+        req.onblocked = function () {
+          resolve(null);
+        };
       } catch (e) {
         resolve(null);
       }
@@ -103,12 +156,12 @@
       return new Promise(function (resolve) {
         if (!db) return resolve(null);
         try {
-          var t = db.transaction(STORE, 'readonly');
-          var r = t.objectStore(STORE).get(key);
-          r.onsuccess = function () {
-            resolve(r.result == null ? null : r.result);
+          var tx = db.transaction(STORE, 'readonly');
+          var req = tx.objectStore(STORE).get(key);
+          req.onsuccess = function () {
+            resolve(req.result == null ? null : req.result);
           };
-          r.onerror = function () {
+          req.onerror = function () {
             resolve(null);
           };
         } catch (e) {
@@ -123,12 +176,12 @@
       return new Promise(function (resolve) {
         if (!db) return resolve(false);
         try {
-          var t = db.transaction(STORE, 'readwrite');
-          t.objectStore(STORE).put(value, key);
-          t.oncomplete = function () {
+          var tx = db.transaction(STORE, 'readwrite');
+          tx.objectStore(STORE).put(value, key);
+          tx.oncomplete = function () {
             resolve(true);
           };
-          t.onerror = function () {
+          tx.onerror = function () {
             resolve(false);
           };
         } catch (e) {
@@ -138,191 +191,251 @@
     });
   }
 
-  function buildHashOf(code) {
-    var head = String(code || '').slice(0, 260);
-    var m = /ST-BaiBai-Album Bundle[^|]*\|\s*build\s+([0-9a-f]{6,40})/i.exec(head);
-    return m ? m[1].toLowerCase() : '';
+  function baseUrl(base, path, ref) {
+    if (base === 'raw') {
+      return 'https://raw.githubusercontent.com/' + OWNER + '/' + REPO + '/' + ref + '/' + path;
+    }
+    if (base === 'githack') {
+      return 'https://raw.githack.com/' + OWNER + '/' + REPO + '/' + ref + '/' + path;
+    }
+    if (base === 'statically') {
+      return 'https://cdn.statically.io/gh/' + OWNER + '/' + REPO + '/' + ref + '/' + path;
+    }
+    return 'https://' + base + '.jsdelivr.net/gh/' + OWNER + '/' + REPO + '@' + ref + '/' + path;
   }
 
-  function assetUrls(path, sha) {
-    var ref = sha || BRANCH;
-    var bust = '?t=' + Date.now();
-    return [
-      'https://fastly.jsdelivr.net/gh/' + OWNER + '/' + REPO + '@' + ref + '/' + path + bust,
-      'https://gcore.jsdelivr.net/gh/' + OWNER + '/' + REPO + '@' + ref + '/' + path + bust,
-      'https://testingcf.jsdelivr.net/gh/' + OWNER + '/' + REPO + '@' + ref + '/' + path + bust,
-      'https://cdn.jsdelivr.net/gh/' + OWNER + '/' + REPO + '@' + ref + '/' + path + bust,
-      'https://raw.githubusercontent.com/' + OWNER + '/' + REPO + '/' + ref + '/' + path + bust,
-    ];
-  }
+  var JSD = ['fastly', 'gcore', 'testingcf', 'cdn'];
 
-  /**
-   * CDN 新鲜度是这里最大的坑：raw.githubusercontent 的 Fastly 边缘会在 push 后几分钟内
-   * 继续吐旧文件，jsDelivr 的 @main 也可能滞后。所以并行取「jsDelivr 组」和 raw，
-   * 按 builtAt 选最新的一份，而不是谁先到用谁。
-   */
-  async function fetchVersionManifest(sha) {
-    if (sha) return JSON.parse(await fetchRemote(VERSION_PATH, sha));
-
-    var jsd = assetUrls(VERSION_PATH, null).slice(0, 4);
-    var raw = assetUrls(VERSION_PATH, null)[4];
-    var settled = await Promise.allSettled([
-      firstFulfilled(
-        jsd.map(function (u) {
-          return fetchText(u, 6000);
-        }),
-      ),
-      fetchText(raw, 6000),
-    ]);
-    var best = null;
-    settled.forEach(function (s) {
-      if (s.status !== 'fulfilled') return;
-      try {
-        var v = JSON.parse(s.value);
-        if (v && typeof v.buildHash === 'string' && (!best || (v.builtAt || 0) > (best.builtAt || 0))) best = v;
-      } catch (e) {}
+  function urlsFor(path, refs, wide) {
+    var urls = [];
+    unique(refs.filter(Boolean)).forEach(function (ref) {
+      var bases = wide ? JSD.concat(['raw', 'githack', 'statically']) : JSD.concat(['raw']);
+      bases.forEach(function (base) {
+        urls.push(baseUrl(base, path, ref) + '?t=' + Date.now());
+      });
     });
-    if (!best) throw new Error('version.json 拉取失败');
+    return urls;
+  }
+
+  function parseManifest(text) {
+    var value = JSON.parse(text);
+    if (!value || typeof value.buildHash !== 'string' || !value.buildHash) {
+      throw new Error('version.json 缺少 buildHash');
+    }
+    value.buildHash = value.buildHash.toLowerCase();
+    return value;
+  }
+
+  function pickBest(manifests) {
+    var best = null;
+    manifests.forEach(function (item) {
+      if (!item) return;
+      if (!best) {
+        best = item;
+        return;
+      }
+      var cmp = compareVersion(item.version, best.version);
+      if (cmp > 0 || (cmp === 0 && builtAtOf(item) > builtAtOf(best))) best = item;
+    });
     return best;
   }
 
-  /** 按 hash 校验着下载 bundle：谁家先给出正确字节就用谁，避免下到 CDN 旧版。 */
-  async function fetchBundle(sha, expectHash) {
-    var urls = assetUrls(BUNDLE_PATH, sha);
-    for (var round = 0; round < 2; round++) {
-      for (var i = 0; i < urls.length; i++) {
-        try {
-          var code = await fetchText(urls[i], 8000);
-          if (code && code.length > 1000 && buildHashOf(code) === expectHash) return code;
-        } catch (e) {}
-      }
-      // 第二轮前催一下 jsDelivr 刷新（同 URL 加新时间戳已经能绕开浏览器缓存）
-      if (round === 0) {
-        try {
-          await fetchText('https://purge.jsdelivr.net/gh/' + OWNER + '/' + REPO + '@' + BRANCH + '/' + BUNDLE_PATH, 3000);
-        } catch (e) {}
-        urls = assetUrls(BUNDLE_PATH, sha);
-      }
-    }
-    throw new Error('远端 bundle 校验失败');
+  /**
+   * 并行读多个 ref 的 version.json，每个 ref 又同时问多家镜像。
+   * 关键：不是“谁先回信用谁”，而是全部回来后按版本号选最高。
+   */
+  async function fetchBestManifest(refs) {
+    var entries = [];
+    unique(refs.filter(Boolean)).forEach(function (ref) {
+      var wide = ref === BRANCH || ref === BOOTSTRAP_SHA;
+      urlsFor(VERSION_PATH, [ref], wide).forEach(function (url) {
+        entries.push({ url: url, ref: ref });
+      });
+    });
+    var results = await Promise.all(
+      entries.map(function (entry) {
+        return fetchText(entry.url, 6000)
+          .then(function (text) {
+            var manifest = parseManifest(text);
+            manifest._ref = entry.ref;
+            manifest._url = entry.url;
+            return manifest;
+          })
+          .catch(function () {
+            return null;
+          });
+      }),
+    );
+    return pickBest(results);
   }
 
-  function fetchRemote(path, sha) {
-    if (sha) {
+  async function resolveSha() {
+    var jobs = [
+      fetchText('https://api.github.com/repos/' + OWNER + '/' + REPO + '/commits/' + BRANCH, 5000)
+        .then(function (text) {
+          var data = JSON.parse(text);
+          if (!data || typeof data.sha !== 'string' || data.sha.length < 7) throw new Error('bad sha');
+          return data.sha;
+        })
+        .catch(function () {
+          return null;
+        }),
+      fetchText('https://ungh.cc/repos/' + OWNER + '/' + REPO + '/files/' + BRANCH, 5000)
+        .then(function (text) {
+          var data = JSON.parse(text);
+          var sha = data && data.meta && data.meta.sha;
+          if (typeof sha !== 'string' || sha.length < 7) throw new Error('bad sha');
+          return sha;
+        })
+        .catch(function () {
+          return null;
+        }),
+    ];
+    var results = await Promise.all(jobs);
+    return results.find(Boolean) || null;
+  }
+
+  function bundleUrls(refs) {
+    var urls = [];
+    unique(refs.filter(Boolean)).forEach(function (ref) {
+      var wide = ref === BRANCH || ref === BOOTSTRAP_SHA;
+      urls = urls.concat(urlsFor(BUNDLE_PATH, [ref], wide));
+    });
+    return urls;
+  }
+
+  async function fetchBundle(refs, expectHash) {
+    var urls = bundleUrls(refs);
+    function attempt(list) {
       return firstFulfilled(
-        assetUrls(path, sha).map(function (u) {
-          return fetchText(u, 7000);
+        list.map(function (url) {
+          return fetchText(url, 8000).then(function (code) {
+            if (!code || code.length < 1000 || buildHashOf(code) !== expectHash) {
+              throw new Error('hash mismatch');
+            }
+            return code;
+          });
         }),
       );
     }
-    return fetchText(
-      'https://raw.githubusercontent.com/' + OWNER + '/' + REPO + '/' + BRANCH + '/' + path + '?t=' + Date.now(),
-      5000,
-    ).catch(function () {
-      return firstFulfilled(
-        assetUrls(path, null)
-          .slice(0, 4)
-          .map(function (u) {
-            return fetchText(u, 7000);
-          }),
-      );
-    });
-  }
-
-  var running = null;
-  var inFlight = false;
-
-  function run(code) {
-    // 新 bundle 自己会 dispose 掉上一个实例，这里不需要先拆。
-    new Function(code)();
-  }
-
-  function currentHashFromWindow() {
     try {
-      return (host.STBaiBaiAlbum && host.STBaiBaiAlbum.build) || '';
+      return await attempt(urls);
+    } catch (firstError) {
+      // jsDelivr 的 @main 可能被边缘节点缓存 12 小时；催一次再试。
+      try {
+        await Promise.all(
+          JSD.map(function (base) {
+            return fetchText(
+              'https://purge.jsdelivr.net/gh/' + OWNER + '/' + REPO + '@' + BRANCH + '/' + BUNDLE_PATH,
+              4000,
+            ).catch(function () {
+              return null;
+            });
+          }),
+        );
+      } catch (e) {}
+      return attempt(bundleUrls(refs));
+    }
+  }
+
+  function currentHash() {
+    try {
+      return String((host.STBaiBaiAlbum && host.STBaiBaiAlbum.build) || '').toLowerCase();
     } catch (e) {
       return '';
     }
   }
 
-  async function resolveSha() {
-    for (var attempt = 0; attempt < 2; attempt++) {
-      try {
-        var text = await fetchText(
-          'https://api.github.com/repos/' + OWNER + '/' + REPO + '/commits/' + BRANCH,
-          8000,
-        );
-        var data = JSON.parse(text);
-        if (data && typeof data.sha === 'string' && data.sha.length >= 7) return data.sha;
-      } catch (e) {}
+  function currentVersion() {
+    try {
+      return String((host.STBaiBaiAlbum && host.STBaiBaiAlbum.version) || '');
+    } catch (e) {
+      return '';
     }
-    // GitHub API 在国内常被限流/拦截；ungh.cc 是带 CORS 的只读元数据镜像，
-    // 只用来拿一个 commit sha，真正的内容仍然走 jsDelivr/raw 的 immutable 地址。
-    // 用 /files/<branch> 的 meta.sha：/branches 那份缓存很旧（实测落后几十个 commit）。
-    try {
-      var filesText = await fetchText('https://ungh.cc/repos/' + OWNER + '/' + REPO + '/files/' + BRANCH, 5000);
-      var filesData = JSON.parse(filesText);
-      var headSha = filesData && filesData.meta && filesData.meta.sha;
-      if (typeof headSha === 'string' && /^[0-9a-f]{7,40}$/i.test(headSha)) return headSha;
-    } catch (e) {}
-    try {
-      var text2 = await fetchText('https://ungh.cc/repos/' + OWNER + '/' + REPO + '/branches', 4500);
-      var data2 = JSON.parse(text2);
-      var list = (data2 && data2.branches) || [];
-      for (var i = 0; i < list.length; i++) {
-        if (list[i] && list[i].name === BRANCH && list[i].commit && /^[0-9a-f]{7,40}$/i.test(list[i].commit.sha)) {
-          return list[i].commit.sha;
-        }
-      }
-    } catch (e) {}
-    return null;
   }
 
-  function compareVersion(a, b) {
-    var pa = String(a || '').split('.').map(function (n) { return parseInt(n, 10) || 0; });
-    var pb = String(b || '').split('.').map(function (n) { return parseInt(n, 10) || 0; });
-    for (var i = 0; i < Math.max(pa.length, pb.length); i++) {
-      var d = (pa[i] || 0) - (pb[i] || 0);
-      if (d !== 0) return d > 0 ? 1 : -1;
+  function run(code, expectHash) {
+    new Function(code)();
+    var api = host.STBaiBaiAlbum;
+    if (!api) throw new Error('bundle 执行后没有注册界面');
+    if (expectHash && String(api.build || '').toLowerCase() !== expectHash) {
+      throw new Error('bundle 执行后 build 不一致');
     }
-    return 0;
+    return api;
   }
 
-  async function check(manual) {
-    if (inFlight) return { checked: false, updated: false, message: '正在检查…' };
-    inFlight = true;
+  async function check(manual, force) {
+    if (state.busy) return { checked: false, updated: false, message: '正在检查…' };
+    state.busy = true;
+    var localVersion = currentVersion();
+    var localHash = currentHash();
     try {
-      var sha = await resolveSha();
-      var version = await fetchVersionManifest(sha);
-      var remoteHash = String(version && version.buildHash ? version.buildHash : '').toLowerCase();
-      var localHash = currentHashFromWindow() || String((await dbGet(KEY_HASH)) || '').toLowerCase();
-      var remoteVersion = String((version && version.version) || '');
-      var localVersion = String((host.STBaiBaiAlbum && host.STBaiBaiAlbum.version) || '');
-
-      if (!remoteHash) throw new Error('version.json 缺少 buildHash');
-      // 镜像的 commit 可能滞后（ungh/githack 都遇到过）。宁可暂不更新，也不能把用户降级回旧版。
-      if (remoteVersion && localVersion && compareVersion(remoteVersion, localVersion) < 0) {
-        if (manual) notify('info', '远端版本较旧，已忽略');
-        return { checked: true, updated: false, message: '远端版本较旧，已忽略', build: localHash };
-      }
-      if (remoteHash === localHash || (host.STBaiBaiAlbum && host.STBaiBaiAlbum.build === remoteHash)) {
-        if (manual) notify('info', '已是最新版本');
-        return { checked: true, updated: false, message: '已是最新', build: localHash };
+      var shaPromise = resolveSha().catch(function () {
+        return null;
+      });
+      var mainManifestPromise = fetchBestManifest([BOOTSTRAP_SHA, BRANCH]);
+      var sha = await shaPromise;
+      var best = await mainManifestPromise;
+      if (sha) {
+        var shaManifest = await fetchBestManifest([sha]);
+        best = pickBest([best, shaManifest]);
       }
 
-      var code = await fetchBundle(sha, remoteHash);
-      run(code);
+      if (!best) throw new Error('所有更新源都没拿到 version.json');
+      var remoteVersion = String(best.version || '');
+      var remoteHash = String(best.buildHash || '').toLowerCase();
+      if (!remoteVersion) throw new Error('version.json 缺少 version');
+
+      // 不允许被旧镜像降级；强制更新也不能把用户降回旧版。
+      if (localVersion && compareVersion(remoteVersion, localVersion) < 0) {
+        var oldMessage = '远端较旧（v' + remoteVersion + '），已忽略';
+        if (manual) notify('info', oldMessage);
+        return finish({ checked: true, updated: false, message: oldMessage, build: localHash });
+      }
+
+      if (remoteHash && remoteHash === localHash) {
+        var latestMessage = '已是最新 v' + (localVersion || remoteVersion);
+        if (manual) notify('info', latestMessage);
+        return finish({
+          checked: true,
+          updated: false,
+          message: latestMessage,
+          version: localVersion || remoteVersion,
+          build: localHash,
+        });
+      }
+
+      var refs = [best._ref, sha, BRANCH];
+      if (remoteVersion === BOOTSTRAP_VERSION) refs.push(BOOTSTRAP_SHA);
+      var code = await fetchBundle(refs, remoteHash);
+      run(code, remoteHash);
       await dbSet(KEY_CODE, code);
       await dbSet(KEY_HASH, remoteHash);
-      notify('success', '相册已更新到 ' + remoteHash);
-      return { checked: true, updated: true, message: '已更新', build: remoteHash };
-    } catch (e) {
-      if (manual) notify('warning', '检查更新失败：' + (e && e.message ? e.message : e));
-      log('check failed', e);
-      return { checked: true, updated: false, message: (e && e.message) || '检查更新失败' };
+      await dbSet(KEY_VERSION, remoteVersion);
+      var message = '相册已更新到 v' + remoteVersion;
+      notify('success', message);
+      return finish({
+        checked: true,
+        updated: true,
+        message: message,
+        version: remoteVersion,
+        build: remoteHash,
+      });
+    } catch (error) {
+      var reason = error && error.message ? error.message : String(error);
+      var local = localVersion || '未知';
+      var failMessage = '更新失败：' + reason + '（当前 v' + local + '）';
+      if (manual) notify('warning', failMessage);
+      log('check failed', reason);
+      return finish({ checked: true, updated: false, message: failMessage, build: localHash });
     } finally {
-      inFlight = false;
+      state.busy = false;
     }
+  }
+
+  function finish(result) {
+    state.last = result;
+    return result;
   }
 
   function notify(kind, message) {
@@ -337,27 +450,40 @@
 
   async function boot() {
     var cached = await dbGet(KEY_CODE);
+    var cachedHash = buildHashOf(cached);
+    var cachedVersion = versionOf(cached) || String((await dbGet(KEY_VERSION)) || '');
     if (cached) {
-      var cachedHash = buildHashOf(cached);
-      // 全局脚本可能被重复执行；同一个 build 已经在跑就不再重挂一次。
-      if (!(host.STBaiBaiAlbum && host.STBaiBaiAlbum.build === cachedHash)) {
+      if (currentHash() !== cachedHash) {
         try {
-          run(cached);
+          run(cached, cachedHash);
         } catch (e) {
           log('cached bundle failed', e);
         }
       }
     }
-    // 给首屏一点时间，再静默检查更新。
+    var tooOld = !cachedVersion || compareVersion(cachedVersion, BOOTSTRAP_VERSION) < 0;
+    var delay = cached ? (tooOld ? 500 : 2500) : 400;
     setTimeout(function () {
-      check(false);
-    }, cached ? 2500 : 600);
+      check(false, false);
+    }, delay);
   }
 
   host.STBaiBaiAlbumLoader = {
-    check: check,
+    version: LOADER_VERSION,
+    bootstrap: BOOTSTRAP_VERSION,
+    check: function (manual) {
+      return check(Boolean(manual), false);
+    },
+    forceUpdate: function () {
+      return check(true, true);
+    },
+    repair: function () {
+      return check(true, true);
+    },
+    last: function () {
+      return state.last;
+    },
     boot: boot,
-    version: '1.0.0',
   };
 
   boot();

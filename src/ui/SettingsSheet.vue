@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import { BUILD_HASH, VERSION } from '@/core/build';
 import { settings } from '@/core/settings';
-import { checkForUpdate } from '@/core/update';
+import { checkForUpdate, forceUpdate as runForceUpdate } from '@/core/update';
 import { album, refreshAlbum } from '@/state/album';
 import { allSkins } from '@/theme/skins';
 import { showToast } from './uiState';
@@ -23,6 +23,14 @@ async function checkUpdate(): Promise<void> {
   const result = await checkForUpdate();
   checking.value = false;
   showToast(result.message, result.updated ? 'success' : result.checked ? 'info' : 'warning');
+}
+
+async function forceUpdate(): Promise<void> {
+  if (checking.value) return;
+  checking.value = true;
+  const result = await runForceUpdate();
+  checking.value = false;
+  showToast(result.message, result.updated ? 'success' : 'warning', 6000);
 }
 
 async function rebuild(): Promise<void> {
@@ -174,9 +182,14 @@ function chooseSkin(id: string, name: string): void {
             </div>
             <div class="bba-set-row">
               <div class="bba-set-text"><span>当前版本</span><small>v{{ versionLabel }} · build {{ buildLabel }}</small></div>
-              <button class="bba-btn" type="button" :disabled="checking" @click="checkUpdate">
-                <Icon name="refresh" :size="14" /> {{ checking ? '检查中…' : '检查更新' }}
-              </button>
+              <div class="bba-set-actions">
+                <button class="bba-btn" type="button" :disabled="checking" @click="checkUpdate">
+                  <Icon name="refresh" :size="14" /> {{ checking ? '检查中…' : '检查更新' }}
+                </button>
+                <button class="bba-btn" type="button" :disabled="checking" title="绕过缓存逐个镜像重找，仍不会降级" @click="forceUpdate">
+                  强制更新
+                </button>
+              </div>
             </div>
           </section>
 
