@@ -47,8 +47,10 @@ export interface AlbumSettings {
   /** 留声：背景图画幅（宽 × 高，64 的倍数）。 */
   voiceBgWidth: number;
   voiceBgHeight: number;
-  /** 留声：文稿携带最近多少楼（含最新一条）。 */
+  /** 留声：文稿携带最近多少楼（最新一楼之前）。 */
   voiceContextMessages: number;
+  /** 留声：期望句数；0 = 不限制。 */
+  voiceLineCount: number;
   /** 留声：文稿生成后自动出背景（会消耗额度）。 */
   voiceAutoBackground: boolean;
   /** 留声：文稿生成后自动预配音。 */
@@ -74,6 +76,7 @@ export const DEFAULT_SETTINGS: AlbumSettings = {
   voiceBgWidth: 1344,
   voiceBgHeight: 768,
   voiceContextMessages: 3,
+  voiceLineCount: 0,
   voiceAutoBackground: true,
   voiceAutoTts: true,
 };
@@ -133,6 +136,10 @@ export async function loadSettings(): Promise<void> {
     settings.voiceContextMessages = Number.isFinite(context)
       ? Math.min(20, Math.max(1, Math.round(context)))
       : DEFAULT_SETTINGS.voiceContextMessages;
+    const lineCount = Number(settings.voiceLineCount);
+    settings.voiceLineCount = [0, 10, 20, 30].includes(Math.round(lineCount))
+      ? Math.round(lineCount)
+      : 0;
     settings.voiceAutoBackground = settings.voiceAutoBackground !== false;
     settings.voiceAutoTts = settings.voiceAutoTts !== false;
   }

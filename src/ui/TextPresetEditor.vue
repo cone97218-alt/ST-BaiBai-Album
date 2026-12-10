@@ -45,6 +45,7 @@ const MARKER_LABEL: Record<string, string> = {
   worldInfo: '世界书',
   library: '历史上下文',
   history: '最近正文',
+  latest: '最新正文',
   target: '本集要求',
   request: '本集要求（旧）',
 };
@@ -54,8 +55,9 @@ const MARKER_HINT: Record<string, string> = {
   persona: '动态注入用户人设与主角描述（如有）。',
   worldInfo: '动态扫描最近楼层激活的世界书条目。',
   library: '柏宝书的压缩历史摘要（正常记忆注入同一套节点）；不是最近楼层原文。',
-  history: '最近 N 楼的正文原文，含当前最新一条；只作剧情衔接和语感参考。',
-  target: '动态插入你在新建页输入的本集要求 + 随机种子；不是最近正文，也不是固定文本。',
+  history: '当前最新一楼之前的 N 楼正文原文（含这些楼之间的 user 楼），不含最新一楼。',
+  latest: '当前最新一楼本身（通常是角色刚发的回复）；单独一格，方便你决定要不要带。',
+  target: '动态插入你在新建页输入的本集要求 + 变化种子；不是最近正文，也不是固定文本。',
   request: '旧版名字，等同「本集要求」。',
 };
 

@@ -64,6 +64,12 @@ const contextOptions = [
   { value: '5', label: '最近 5 楼' },
   { value: '8', label: '最近 8 楼' },
 ];
+const lineCountOptions = [
+  { value: '0', label: '篇幅不限' },
+  { value: '10', label: '短 · 约 10 句' },
+  { value: '20', label: '中 · 约 20 句' },
+  { value: '30', label: '长 · 约 30 句' },
+];
 const SIZE_OPTIONS = [
   { value: '1344x768', label: '16:9 · 1344×768', width: 1344, height: 768 },
   { value: '1216x832', label: '3:2 · 1216×832', width: 1216, height: 832 },
@@ -236,6 +242,7 @@ async function generate(): Promise<void> {
       presetId: selectedPresetId.value,
       brief: brief.value.trim(),
       seed: seed.value,
+      lineCount: settings.voiceLineCount,
       channel: channel.value,
       contextMessages: settings.voiceContextMessages,
       signal: busyController.signal,
@@ -582,6 +589,15 @@ onBeforeUnmount(() => {
                   @update:model-value="settings.voiceContextMessages = Number($event)"
                 />
               </label>
+              <label class="bba-voice-field bba-voice-field-select">
+                <span>篇幅</span>
+                <SelectMenu
+                  :model-value="String(settings.voiceLineCount)"
+                  :options="lineCountOptions"
+                  size="sm"
+                  @update:model-value="settings.voiceLineCount = Number($event)"
+                />
+              </label>
             </div>
 
             <p class="bba-voice-seed-hint">
@@ -680,7 +696,7 @@ onBeforeUnmount(() => {
         <p v-if="voice.busy === 'text'" class="bba-voice-hint">正在写稿，通常要十几秒…</p>
         <p v-if="voice.error" class="bba-voice-error">{{ voice.error }}</p>
         <p v-if="!textGenReady()" class="bba-voice-hint">
-          需要柏宝绘 0.6.4+（`generateText`）。更新后这里会自动出现模板。
+          需要柏宝绘 0.6.7+（`generateText`）。更新后这里会自动出现模板。
         </p>
       </section>
 
