@@ -25,6 +25,10 @@
   --bba-accent-rgb: 255, 157, 122;
   --bba-accent-soft: rgba(255, 157, 122, 0.13);
   --bba-accent-line: rgba(255, 157, 122, 0.3);
+  /* 暗红警示：楼层“已画过”等，不再用刺眼亮黄 */
+  --bba-warn-text: #d78074;
+  --bba-warn-soft: rgba(190, 82, 70, 0.12);
+  --bba-warn-line: rgba(190, 82, 70, 0.32);
   --bba-danger: #ff9a92;
   --bba-bar-bg: rgba(19, 19, 25, 0.94);
   --bba-toast-bg: rgba(24, 24, 30, 0.94);
@@ -72,6 +76,9 @@
   --bba-accent-rgb: 200, 97, 58;
   --bba-accent-soft: rgba(200, 97, 58, 0.12);
   --bba-accent-line: rgba(200, 97, 58, 0.26);
+  --bba-warn-text: #a23f34;
+  --bba-warn-soft: rgba(162, 63, 52, 0.09);
+  --bba-warn-line: rgba(162, 63, 52, 0.26);
   --bba-danger: #b83a2f;
   --bba-bar-bg: rgba(252, 249, 244, 0.95);
   --bba-toast-bg: rgba(255, 255, 255, 0.96);

@@ -151,16 +151,27 @@ check('画师选择器使用脚本弹层', Boolean(await waitFor('.bba-artist-po
 (await waitFor<HTMLButtonElement>('.bba-redraw-actions .bba-redraw-btn:not(.is-quiet)'))?.click();
 await wait(80);
 check('开始重画后弹窗自动关闭', !document.querySelector('.bba-redraw'));
-const versionSelect = await waitFor<HTMLSelectElement>('.bba-version-select select', 9000);
+const versionTrigger = await waitFor<HTMLButtonElement>('.bba-version-trigger', 9000);
 check(
   '换画师后出现版本下拉',
-  Boolean(versionSelect) && versionSelect!.options.length === 2 && versionSelect!.selectedIndex === 1,
-  versionSelect ? versionSelect.options[versionSelect.selectedIndex]?.textContent || '' : '',
+  Boolean(versionTrigger) && versionTrigger!.textContent?.includes('换画师'),
+  versionTrigger?.textContent?.trim() || '',
 );
-versionSelect!.value = '';
-versionSelect!.dispatchEvent(new Event('change', { bubbles: true }));
+versionTrigger!.click();
+await waitFor('.bba-version-pop');
+let versionOptions = [...document.querySelectorAll<HTMLButtonElement>('.bba-version-option')];
+check(
+  '版本弹层是脚本样式且有原版/换画师',
+  versionOptions.length === 2 &&
+    versionOptions[0]?.textContent?.includes('原版') &&
+    versionOptions[1]?.textContent?.includes('换画师'),
+);
+versionOptions[0]?.click();
 await wait(120);
-check('可切回原版', (document.querySelector<HTMLSelectElement>('.bba-version-select select'))?.value === '');
+check(
+  '可切回原版',
+  document.querySelector<HTMLButtonElement>('.bba-version-trigger')?.textContent?.includes('原版') || false,
+);
 
 [...document.querySelectorAll<HTMLButtonElement>('.bba-chapter-actions button, .bba-pixiv-chapter-actions button')]
   .find((button) => button.textContent?.includes('重画'))
@@ -170,15 +181,17 @@ document.querySelector<HTMLButtonElement>('.bba-redraw-mode:nth-child(2)')?.clic
 await wait(80);
 (await waitFor<HTMLButtonElement>('.bba-redraw-actions .bba-redraw-btn:not(.is-quiet)'))?.click();
 const deadline = Date.now() + 9000;
-let versionOptions = 0;
 while (Date.now() < deadline) {
-  versionOptions = document.querySelector<HTMLSelectElement>('.bba-version-select select')?.options.length || 0;
-  if (versionOptions >= 3 && !document.querySelector('.bba-redraw')) break;
+  const text = document.querySelector<HTMLButtonElement>('.bba-version-trigger')?.textContent || '';
+  if (text.includes('重写') && !document.querySelector('.bba-gen-banner')) break;
   await wait(120);
 }
-check('重写提示词后版本下拉有 3 项', versionOptions >= 3, `${versionOptions} 项`);
-const runDeadline = Date.now() + 5000;
-while (document.querySelector('.bba-gen-banner') && Date.now() < runDeadline) await wait(120);
+document.querySelector<HTMLButtonElement>('.bba-version-trigger')?.click();
+await waitFor('.bba-version-pop');
+versionOptions = [...document.querySelectorAll<HTMLButtonElement>('.bba-version-option')];
+check('重写提示词后版本下拉有 3 项', versionOptions.length >= 3, `${versionOptions.length} 项`);
+document.querySelector<HTMLButtonElement>('.bba-version-trigger')?.click();
+await wait(100);
 
 const chapterSelector = pixivMode ? '.bba-pixiv-chapter-card' : '.bba-chapter';
 const countBeforeVersionDelete = document.querySelectorAll(chapterSelector).length;
@@ -186,8 +199,10 @@ document.querySelector<HTMLButtonElement>(`${chapterSelector} .is-danger`)?.clic
 check('删除版本有范围选择', Boolean(await waitFor('.bba-del')));
 document.querySelector<HTMLButtonElement>('.bba-del-choice:not(.is-danger)')?.click();
 await wait(300);
-const optionsAfterVersionDelete =
-  document.querySelector<HTMLSelectElement>('.bba-version-select select')?.options.length || 0;
+document.querySelector<HTMLButtonElement>('.bba-version-trigger')?.click();
+await waitFor('.bba-version-pop');
+const optionsAfterVersionDelete = document.querySelectorAll('.bba-version-option').length;
+document.querySelector<HTMLButtonElement>('.bba-version-trigger')?.click();
 check(
   '删除当前版本后其它版本保留',
   optionsAfterVersionDelete === 2 &&

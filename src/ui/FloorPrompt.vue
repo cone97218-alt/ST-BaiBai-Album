@@ -320,9 +320,9 @@ function cancel(): void {
 .bba-floor-dupe {
   margin-top: 12px;
   padding: 10px;
-  border: 1px solid rgba(255, 190, 110, 0.3);
+  border: 1px solid var(--bba-warn-line);
   border-radius: 10px;
-  background: rgba(255, 190, 110, 0.07);
+  background: var(--bba-warn-soft);
 }
 .bba-floor-dupe-text {
   display: flex;
@@ -336,8 +336,8 @@ function cancel(): void {
   width: 26px;
   height: 26px;
   border-radius: 7px;
-  background: rgba(255, 190, 110, 0.12);
-  color: #ffc47e;
+  background: var(--bba-warn-soft);
+  color: var(--bba-warn-text);
 }
 .bba-floor-dupe-text strong {
   display: block;
@@ -363,10 +363,10 @@ function cancel(): void {
   align-items: flex-start;
   gap: 1px;
   padding: 7px 9px;
-  border: 1px solid rgba(255, 190, 110, 0.28);
+  border: 1px solid var(--bba-warn-line);
   border-radius: 8px;
   background: transparent;
-  color: #ffc47e;
+  color: var(--bba-warn-text);
   text-align: left;
   cursor: pointer;
 }
@@ -380,8 +380,8 @@ function cancel(): void {
   line-height: 1.35;
 }
 .bba-floor-dupe-actions button.is-primary {
-  background: rgba(255, 190, 110, 0.1);
-  border-color: rgba(255, 190, 110, 0.42);
+  background: var(--bba-warn-soft);
+  border-color: var(--bba-warn-line);
 }
 .bba-floor-error {
   margin: 10px 0 0;

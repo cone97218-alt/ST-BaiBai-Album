@@ -41,6 +41,7 @@ import SealIcon from './SealIcon.vue';
 import RedrawSheet from './RedrawSheet.vue';
 import ScrollEditor from './ScrollEditor.vue';
 import ScrollReader from './ScrollReader.vue';
+import VersionSelect from './VersionSelect.vue';
 import { showToast } from './uiState';
 
 const mode = ref<'shelf' | 'detail'>('shelf');
@@ -180,11 +181,6 @@ async function doRedraw(payload: {
   } finally {
     redrawBusy.value = false;
   }
-}
-
-function switchVersion(work: ScrollWork, chapter: ScrollChapter, event: Event): void {
-  const value = (event.target as HTMLSelectElement).value;
-  setChapterVariant(work.id, chapter.id, value);
 }
 
 function continueReading(work: ScrollWork): void {
@@ -475,12 +471,11 @@ onMounted(() => {
               <div class="bba-pixiv-chapter-info">
                 <div class="bba-chapter-title-row">
                   <h3>{{ chapterDisplayTitle(selectedWork, chapter) }}</h3>
-                  <label v-if="chapterHasVariants(chapter)" class="bba-version-select" @click.stop>
-                    <select :value="chapter.activeVariantId || ''" aria-label="切换这一话的版本" @change="switchVersion(selectedWork, chapter, $event)">
-                      <option value="">原版 · {{ chapter.recipe.artistName || '无画师串' }}</option>
-                      <option v-for="variant in chapter.variants" :key="variant.id" :value="variant.id">{{ variant.label }}</option>
-                    </select>
-                  </label>
+                  <VersionSelect
+                    v-if="chapterHasVariants(chapter)"
+                    :chapter="chapter"
+                    @change="setChapterVariant(selectedWork.id, chapter.id, $event)"
+                  />
                 </div>
                 <p>
                   {{ floorText(chapter.floors) }} · {{ chapterPageCount(chapter) }} 页 ·
@@ -509,12 +504,11 @@ onMounted(() => {
               <div>
                 <div class="bba-chapter-title-row">
                   <h3>{{ chapterDisplayTitle(selectedWork, chapter) }}</h3>
-                  <label v-if="chapterHasVariants(chapter)" class="bba-version-select" @click.stop>
-                    <select :value="chapter.activeVariantId || ''" aria-label="切换这一话的版本" @change="switchVersion(selectedWork, chapter, $event)">
-                      <option value="">原版 · {{ chapter.recipe.artistName || '无画师串' }}</option>
-                      <option v-for="variant in chapter.variants" :key="variant.id" :value="variant.id">{{ variant.label }}</option>
-                    </select>
-                  </label>
+                  <VersionSelect
+                    v-if="chapterHasVariants(chapter)"
+                    :chapter="chapter"
+                    @change="setChapterVariant(selectedWork.id, chapter.id, $event)"
+                  />
                 </div>
                 <p>
                   <button type="button" @click="jumpToFloor(chapter.floors[0])">{{ floorText(chapter.floors) }}</button>
@@ -1188,48 +1182,6 @@ onMounted(() => {
   flex-wrap: wrap;
   gap: 7px;
   min-width: 0;
-}
-.bba-version-select {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 100%;
-  color: var(--bba-dim);
-}
-.bba-version-select select {
-  appearance: none;
-  -webkit-appearance: none;
-  height: 23px;
-  max-width: 172px;
-  padding: 0 20px 0 8px;
-  border: 1px solid rgba(var(--bba-ink-rgb), 0.11);
-  border-radius: 6px;
-  background: rgba(var(--bba-ink-rgb), 0.035);
-  color: var(--bba-dim);
-  font: inherit;
-  font-size: 9.5px;
-  line-height: 1;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-  outline: none;
-}
-.bba-version-select select:focus {
-  border-color: var(--bba-accent-line);
-}
-.bba-version-select::after {
-  content: '';
-  position: absolute;
-  right: 7px;
-  top: 50%;
-  width: 5px;
-  height: 5px;
-  border-right: 1px solid currentColor;
-  border-bottom: 1px solid currentColor;
-  transform: translateY(-72%) rotate(45deg);
-  pointer-events: none;
 }
 .bba-chapter-head h3 {
   margin: 0;
