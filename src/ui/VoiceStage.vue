@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import GlassRain from './GlassRain.vue';
 
 /**
  * 毛玻璃擦拭：上层是一张模糊+压暗的 canvas，下层是清晰原图。
@@ -10,6 +11,8 @@ const props = defineProps<{
   src: string;
   /** 没有背景图时也保持舞台比例，避免布局跳动。 */
   active?: boolean;
+  /** 玻璃雨滴层，默认开；用户可在控制栏关掉。 */
+  rain?: boolean;
 }>();
 
 const wrap = ref<HTMLElement>();
@@ -67,7 +70,7 @@ function drawBase(): void {
   if (supportsCanvasFilter) {
     // 更接近真实毛玻璃：强模糊 + 稍微提饱和 + 压暗，再叠一层很轻的冷色/高光。
     (ctx as unknown as { filter: string }).filter =
-      'blur(28px) saturate(1.22) brightness(0.62) contrast(1.06)';
+      'blur(26px) saturate(1.24) brightness(0.68) contrast(1.05)';
     ctx.drawImage(img, dx, dy, dw, dh);
     (ctx as unknown as { filter: string }).filter = 'none';
     ctx.save();
@@ -83,7 +86,7 @@ function drawBase(): void {
   } else {
     // 少数浏览器没有 CanvasRenderingContext2D.filter：退回 CSS 滤镜。
     ctx.drawImage(img, dx, dy, dw, dh);
-    el.style.filter = 'blur(28px) saturate(1.22) brightness(0.62) contrast(1.06)';
+    el.style.filter = 'blur(26px) saturate(1.24) brightness(0.68) contrast(1.05)';
   }
 
   // 重放已擦轨迹
@@ -243,6 +246,7 @@ defineExpose({ reset });
       @pointerleave="onPointerUp"
     />
     <div v-if="src && !failed" class="bba-voice-stage-glass" aria-hidden="true" />
+    <GlassRain v-if="src && !failed && rain !== false" />
     <div v-if="!src" class="bba-voice-stage-empty">
       <span>还没有背景图</span>
       <small>生成背景后，可以在这里擦开毛玻璃</small>

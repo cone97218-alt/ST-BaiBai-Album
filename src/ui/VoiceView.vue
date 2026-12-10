@@ -781,7 +781,7 @@ onBeforeUnmount(() => {
     <!-- 作品页：默认沉浸式，只留一个播放键和右上角「⋯」 -->
     <div v-else class="bba-voice-reader">
       <div class="bba-voice-stage-wrap">
-        <VoiceStage ref="stageRef" :src="bgSrc" />
+        <VoiceStage ref="stageRef" :src="bgSrc" :rain="settings.voiceGlassRain" />
 
         <div v-if="busyStatus" class="bba-voice-status">{{ busyStatus }}</div>
 
@@ -934,6 +934,14 @@ onBeforeUnmount(() => {
           @click="toggleLines"
         >
           台本
+        </button>
+        <button
+          type="button"
+          class="bba-voice-pill"
+          :class="{ 'is-on': settings.voiceGlassRain }"
+          @click="settings.voiceGlassRain = !settings.voiceGlassRain"
+        >
+          雨滴
         </button>
         <button
           type="button"

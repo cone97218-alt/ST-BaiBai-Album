@@ -55,6 +55,8 @@ export interface AlbumSettings {
   voiceSubtitleOn: boolean;
   /** 留声：台本抽屉开关，记住用户上次的选择。 */
   voiceLinesOpen: boolean;
+  /** 留声：玻璃雨滴效果。 */
+  voiceGlassRain: boolean;
   /** 留声：整篇播完后暂停，或回到开头重播。 */
   voiceEndAction: 'pause' | 'replay';
   /** 留声：文稿生成后自动出背景（会消耗额度）。 */
@@ -85,6 +87,7 @@ export const DEFAULT_SETTINGS: AlbumSettings = {
   voiceLineCount: 0,
   voiceSubtitleOn: false,
   voiceLinesOpen: false,
+  voiceGlassRain: true,
   voiceEndAction: 'pause',
   voiceAutoBackground: true,
   voiceAutoTts: true,
@@ -153,6 +156,7 @@ export async function loadSettings(): Promise<void> {
       : 0;
     settings.voiceSubtitleOn = settings.voiceSubtitleOn === true;
     settings.voiceLinesOpen = settings.voiceLinesOpen === true;
+    settings.voiceGlassRain = settings.voiceGlassRain !== false;
     settings.voiceEndAction = settings.voiceEndAction === 'replay' ? 'replay' : 'pause';
     settings.voiceAutoBackground = settings.voiceAutoBackground !== false;
     settings.voiceAutoTts = settings.voiceAutoTts !== false;
