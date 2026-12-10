@@ -24,49 +24,39 @@ export interface AlbumMeta {
 }
 
 export interface AlbumItem {
-  /** `user/images/<folder>/<file>` */
+  /** `user/images/<folder>/<file>`（就是柏宝绘写入 extra 的路径） */
   id: string;
   folder: string;
   /** 去掉「柏宝绘_」前缀的角色名 */
   character: string;
   file: string;
-  /** 可直接给 <img> 的地址 */
+  /** 可直接给 <img> 的地址（原图，和柏宝绘共用） */
   src: string;
   download: string;
+  /** 以下字段全部来自原数据：当前聊天 extra 或按需读取的 sidecar */
   prompt?: string | null;
   seed?: number | null;
   createdAt?: number | null;
   meta?: AlbumMeta | null;
-  /** 当前聊天里的楼层号（若有） */
   floor?: number | null;
   chatId?: string | null;
-  /** 服务端返回顺序，用于同期图片的稳定排序 */
+  /** 服务端目录顺序（同一角色内即日期倒序） */
   order: number;
-  /** 冻结的排序时间：侧写补全只更新 createdAt 展示，不移动已经渲染的卡片，避免「不断弹」 */
-  sortAt?: number;
-  /** 已尝试过侧写（含 404），避免每次打开都重扫 */
+  /** 本次会话是否已尝试读过 sidecar，避免反复 404（不持久化） */
   sidecarTried?: boolean;
 }
 
 export const album = reactive({
   items: [] as AlbumItem[],
-  /** 首屏是否已经可以有序渲染（没缓存时要等侧写补全） */
-  ready: false,
   loading: false,
   error: '',
-  /** 侧写补全进度 */
-  hydrating: false,
-  hydrateDone: 0,
-  hydrateTotal: 0,
   favorites: [] as string[],
   query: '',
   character: '__all__',
   favoritesOnly: false,
-  /** 最近一次刷新时间 */
   refreshedAt: 0,
 });
 
-const INDEX_KEY = 'album:index:v3';
 const FAV_KEY = 'album:favorites:v1';
 
 export const favoriteSet = computed(() => new Set(album.favorites));
@@ -130,8 +120,7 @@ function seedFromCurrentChat(): Map<string, ChatSeed> {
         for (const entry of list as any[]) {
           if (!entry?.path) continue;
           const id = normalizePath(entry.path);
-          const prev = map.get(id);
-          if (prev) continue;
+          if (map.has(id)) continue;
           map.set(id, {
             prompt: typeof entry.prompt === 'string' ? entry.prompt : '',
             seed: typeof entry.seed === 'number' ? entry.seed : null,
@@ -147,19 +136,14 @@ function seedFromCurrentChat(): Map<string, ChatSeed> {
   return map;
 }
 
-function mergeIndexItem(item: AlbumItem, cached?: AlbumItem): AlbumItem {
-  if (!cached) return item;
-  if (cached.prompt) item.prompt = cached.prompt;
-  if (cached.seed != null) item.seed = cached.seed;
-  if (cached.createdAt) item.createdAt = cached.createdAt;
-  if (cached.meta) item.meta = cached.meta;
-  if (cached.sidecarTried) item.sidecarTried = true;
-  if (!item.sortAt) item.sortAt = cached.sortAt || cached.createdAt || 0;
-  if (cached.chatId) {
-    item.chatId = cached.chatId;
-    item.floor = cached.floor ?? null;
-  }
-  return item;
+function applySeed(item: AlbumItem, seed: ChatSeed | undefined): void {
+  if (!seed) return;
+  if (seed.prompt) item.prompt = seed.prompt;
+  if (seed.seed != null) item.seed = seed.seed;
+  if (seed.createdAt) item.createdAt = seed.createdAt;
+  if (seed.meta) item.meta = seed.meta;
+  if (seed.floor != null) item.floor = seed.floor;
+  if (seed.chatId) item.chatId = seed.chatId;
 }
 
 let refreshing: Promise<void> | null = null;
@@ -172,7 +156,7 @@ export async function refreshAlbum(force = false): Promise<void> {
   return refreshing;
 }
 
-async function doRefresh(force: boolean): Promise<void> {
+async function doRefresh(_force: boolean): Promise<void> {
   // 本地预览没有 ST 服务端，直接保留 dev/preview.ts 喂的假数据。
   if ((window as any).__ALBUM_NO_REFRESH__) {
     album.loading = false;
@@ -181,18 +165,8 @@ async function doRefresh(force: boolean): Promise<void> {
   album.error = '';
   if (!album.items.length) album.loading = true;
 
-  const [fav, cached] = await Promise.all([
-    kvGet<string[]>(FAV_KEY),
-    kvGet<{ items: AlbumItem[]; savedAt: number }>(INDEX_KEY),
-  ]);
+  const fav = await kvGet<string[]>(FAV_KEY);
   if (Array.isArray(fav)) album.favorites = fav.filter((x) => typeof x === 'string');
-
-  const cachedMap = new Map<string, AlbumItem>();
-  if (cached?.items?.length) {
-    for (const item of cached.items) cachedMap.set(item.id, item);
-    if (!album.items.length) album.items = cached.items;
-    album.ready = true;
-  }
 
   const seeds = seedFromCurrentChat();
 
@@ -217,26 +191,16 @@ async function doRefresh(force: boolean): Promise<void> {
       const character = folder.slice(FOLDER_PREFIX.length) || '未命名角色';
       for (const file of files) {
         const id = `user/images/${folder}/${file}`;
-        const seed = seeds.get(id);
-        const cachedItem = cachedMap.get(id);
         const existing = existingById.get(id);
         if (existing) {
-          // 原地更新，保持对象与 DOM 稳定：不因为一次刷新让整页图片重新挂载。
+          // 原地更新：不因为一次刷新让整页图片重新挂载。
           existing.folder = folder;
           existing.character = character;
           existing.file = file;
           existing.src = imageUrl(folder, file);
           existing.download = downloadName(character, file);
           existing.order = order++;
-          if (seed) {
-            if (seed.prompt) existing.prompt = seed.prompt;
-            if (seed.seed != null) existing.seed = seed.seed;
-            if (seed.createdAt) existing.createdAt = seed.createdAt;
-            if (seed.meta) existing.meta = seed.meta;
-            if (seed.floor != null) existing.floor = seed.floor;
-            if (seed.chatId) existing.chatId = seed.chatId;
-          }
-          existing.sortAt = existing.sortAt || seed?.createdAt || cachedItem?.sortAt || cachedItem?.createdAt || 0;
+          applySeed(existing, seeds.get(id));
           next.push(existing);
           continue;
         }
@@ -247,20 +211,13 @@ async function doRefresh(force: boolean): Promise<void> {
           file,
           src: imageUrl(folder, file),
           download: downloadName(character, file),
-          prompt: seed?.prompt ?? null,
-          seed: seed?.seed ?? null,
-          createdAt: seed?.createdAt ?? null,
-          meta: seed?.meta ?? null,
-          floor: seed?.floor ?? null,
-          chatId: seed?.chatId ?? null,
           order: order++,
-          sortAt: seed?.createdAt || cachedItem?.sortAt || cachedItem?.createdAt || 0,
         };
-        next.push(mergeIndexItem(item, cachedItem));
+        applySeed(item, seeds.get(id));
+        next.push(item);
       }
     }
 
-    // 目录读取全失败才报错；部分失败只提示数量。
     if (!next.length && failed) throw new Error('图片目录读取失败，请稍后重试');
     let changed = next.length !== album.items.length;
     if (!changed) {
@@ -274,106 +231,56 @@ async function doRefresh(force: boolean): Promise<void> {
     if (changed) album.items = next;
     album.refreshedAt = Date.now();
     if (failed) album.error = `${failed} 个角色目录读取失败`;
-    if (!next.length) album.ready = true;
-
-    void hydrate(next, force);
   } catch (e) {
     album.error = e instanceof Error ? e.message : String(e);
-    if (!album.items.length) {
-      album.items = [];
-      album.ready = true;
-    }
+    if (!album.items.length) album.items = [];
   } finally {
     album.loading = false;
   }
 }
 
-let hydrateSeq = 0;
+const metaInflight = new Map<string, Promise<void>>();
 
-/** 补全老图的侧写：只有缺时间/缺提示词的才请求，并发 6，边补边渲染。 */
-async function hydrate(items: AlbumItem[], _force: boolean): Promise<void> {
-  const seq = ++hydrateSeq;
-  const todo = items.filter((it) => !it.sidecarTried && (!it.createdAt || !it.prompt));
-  album.hydrateTotal = todo.length;
-  album.hydrateDone = 0;
-  album.hydrating = todo.length > 0;
-  if (!todo.length) {
-    album.ready = true;
-    return;
-  }
-
-  const CONCURRENCY = 6;
-  let cursor = 0;
-  let done = 0;
-  const worker = async (): Promise<void> => {
-    while (cursor < todo.length && seq === hydrateSeq) {
-      const item = todo[cursor++];
-      try {
-        const data = await fetchSidecar(item.file);
-        if (seq !== hydrateSeq) return;
-        if (data && typeof data === 'object') {
-          if (typeof data.prompt === 'string' && data.prompt) item.prompt = data.prompt;
-          if (typeof data.seed === 'number') item.seed = data.seed;
-          if (typeof data.createdAt === 'number') {
-            item.createdAt = data.createdAt;
-            // 首屏还没放出来时才允许修正排序；已经渲染的卡片不再因为补全而跳位置。
-            if (!album.ready && !item.sortAt) item.sortAt = data.createdAt;
-          }
-          if (data.meta && typeof data.meta === 'object') item.meta = data.meta;
-          if (!item.character && typeof data.character === 'string') item.character = data.character;
-        }
-      } catch {
-        /* 老图无侧写是常态 */
-      } finally {
-        item.sidecarTried = true;
-        done++;
-        album.hydrateDone = done;
-        if (done % 24 === 0) void persistIndex();
+/**
+ * 按需读取柏宝绘写入的 sidecar（提示词/种子/时间/配方）。
+ * 不在打开相册时批量扫，也不落地到 IndexedDB——原数据在哪就在哪读。
+ */
+export function ensureItemMeta(item: AlbumItem): Promise<void> {
+  if (item.prompt || item.sidecarTried) return Promise.resolve();
+  const hit = metaInflight.get(item.id);
+  if (hit) return hit;
+  const task = fetchSidecar(item.file)
+    .then((data) => {
+      if (data && typeof data === 'object') {
+        if (typeof data.prompt === 'string' && data.prompt) item.prompt = data.prompt;
+        if (typeof data.seed === 'number') item.seed = data.seed;
+        if (typeof data.createdAt === 'number') item.createdAt = data.createdAt;
+        if (data.meta && typeof data.meta === 'object') item.meta = data.meta;
       }
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, todo.length) }, worker));
-  if (seq === hydrateSeq) {
-    album.hydrating = false;
-    album.hydrateDone = done;
-    album.ready = true;
-    await persistIndex();
-  }
-}
-
-let persistTimer: ReturnType<typeof setTimeout> | null = null;
-export function persistIndex(): Promise<void> {
-  if (persistTimer) clearTimeout(persistTimer);
-  return new Promise((resolve) => {
-    persistTimer = setTimeout(async () => {
-      persistTimer = null;
-      await kvSet(INDEX_KEY, { items: album.items, savedAt: Date.now() });
-      resolve();
-    }, 400);
-  });
+      item.sidecarTried = true;
+    })
+    .catch(() => {
+      item.sidecarTried = true;
+    })
+    .finally(() => {
+      metaInflight.delete(item.id);
+    });
+  metaInflight.set(item.id, task);
+  return task;
 }
 
 export interface CharacterGroup {
   name: string;
   count: number;
   cover: AlbumItem;
-  newest: number;
 }
 
 export const characters = computed<CharacterGroup[]>(() => {
   const map = new Map<string, CharacterGroup>();
   for (const item of album.items) {
     const existing = map.get(item.character);
-    if (!existing) {
-      map.set(item.character, { name: item.character, count: 1, cover: item, newest: item.sortAt ?? 0 });
-    } else {
-      existing.count++;
-      const t = item.sortAt ?? 0;
-      if (t > existing.newest) {
-        existing.newest = t;
-        existing.cover = item;
-      }
-    }
+    if (existing) existing.count++;
+    else map.set(item.character, { name: item.character, count: 1, cover: item });
   }
   const current = currentCharacterName();
   return [...map.values()].sort((a, b) => {
@@ -398,7 +305,7 @@ export const filteredItems = computed<AlbumItem[]>(() => {
       Boolean(prompt && (prompt.main.toLowerCase().includes(q) || prompt.nl.toLowerCase().includes(q)))
     );
   });
-  return out.sort((a, b) => (b.sortAt ?? 0) - (a.sortAt ?? 0) || a.order - b.order);
+  return out.sort((a, b) => a.order - b.order);
 });
 
 export async function removeItem(item: AlbumItem): Promise<boolean> {
@@ -415,12 +322,7 @@ export async function removeItem(item: AlbumItem): Promise<boolean> {
     album.favorites.splice(fi, 1);
     await kvSet(FAV_KEY, [...album.favorites]);
   }
-  await persistIndex();
   return true;
-}
-
-export function indexOfItem(id: string): number {
-  return filteredItems.value.findIndex((x) => x.id === id);
 }
 
 /** 跳到当前聊天里对应的楼层（不依赖其它插件）。 */

@@ -7,12 +7,11 @@ import {
   album,
   characters,
   filteredItems,
-  persistIndex,
   refreshAlbum,
   toggleFavorite,
   type AlbumItem,
 } from '@/state/album';
-import { formatDate, formatClock, formatShortDate, monthKey, monthLabel } from './format';
+import { formatDate, formatClock } from './format';
 import { showToast, ui } from './uiState';
 import Cover from './Cover.vue';
 import Icon from './Icon.vue';
@@ -75,7 +74,11 @@ function toggleMode(): void {
 
 const skins = computed(() => allSkins());
 
-const hero = computed<AlbumItem | null>(() => (filteredItems.value.length ? filteredItems.value[0] : null));
+const hero = computed<AlbumItem | null>(() => {
+  const items = filteredItems.value;
+  // 当前聊天的图优先当封面；没有就退回第一张
+  return items.find((item) => item.chatId) || items[0] || null;
+});
 
 const totalChars = computed(() => characters.value.length);
 
@@ -101,26 +104,14 @@ interface Section {
 
 const sections = computed<Section[]>(() => {
   const items = visibleItems.value;
-  if (!settings.timeline) return [{ key: 'all', label: '', items }];
   const map = new Map<string, Section>();
   for (const item of items) {
-    const key = monthKey(item.sortAt ?? item.createdAt);
-    const existing = map.get(key);
+    const existing = map.get(item.character);
     if (existing) existing.items.push(item);
-    else map.set(key, { key, label: monthLabel(item.sortAt ?? item.createdAt), items: [item] });
+    else map.set(item.character, { key: item.character, label: item.character, items: [item] });
   }
-  const out = [...map.values()];
-  out.sort((a, b) => {
-    if (a.key === 'unknown') return 1;
-    if (b.key === 'unknown') return -1;
-    return a.key < b.key ? 1 : -1;
-  });
-  return out;
-});
-
-const progress = computed(() => {
-  if (!album.hydrateTotal) return 0;
-  return Math.min(100, Math.round((album.hydrateDone / album.hydrateTotal) * 100));
+  const rank = new Map(characters.value.map((c, i) => [c.name, i]));
+  return [...map.values()].sort((a, b) => (rank.get(a.label) ?? 999) - (rank.get(b.label) ?? 999));
 });
 
 const lightboxIndex = computed(() => filteredItems.value.findIndex((x) => x.id === ui.lightboxId));
@@ -204,7 +195,6 @@ function close(): void {
     clearTimeout(refreshTimer);
     refreshTimer = null;
   }
-  void persistIndex();
 }
 
 function onKey(e: KeyboardEvent): void {
@@ -375,13 +365,13 @@ onBeforeUnmount(() => {
         </header>
 
         <div ref="scrollEl" class="bba-scroll" :class="{ 'bba-hide-scrollbar': settings.hideScrollbar }">
-          <div v-if="hero && album.ready && !album.query.trim() && !album.favoritesOnly" class="bba-hero" @click="openAt(0)">
+          <div v-if="hero && !album.query.trim() && !album.favoritesOnly" class="bba-hero" @click="openAt(0)">
             <img class="bba-hero-img" :src="hero.src" :alt="hero.character" decoding="async" />
             <div class="bba-hero-veil" />
             <div class="bba-hero-body">
               <span class="bba-hero-eyebrow">最近生成</span>
               <h1 class="bba-hero-title">{{ hero.character }}</h1>
-              <p class="bba-hero-sub">{{ formatDate(hero.createdAt) }} · {{ formatClock(hero.createdAt) }}</p>
+              <p v-if="hero.createdAt" class="bba-hero-sub">{{ formatDate(hero.createdAt) }} · {{ formatClock(hero.createdAt) }}</p>
               <div class="bba-hero-actions">
                 <button class="bba-cta" type="button" @click.stop="openAt(0)">
                   <Icon name="play" :size="13" /> 查看大图
@@ -393,7 +383,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div v-if="album.ready && characters.length" class="bba-rail" role="tablist" aria-label="角色">
+          <div v-if="characters.length" class="bba-rail" role="tablist" aria-label="角色">
             <button
               class="bba-char"
               type="button"
@@ -425,7 +415,7 @@ onBeforeUnmount(() => {
           <div class="bba-filterbar">
             <label class="bba-search">
               <Icon name="search" :size="15" />
-              <input ref="searchEl" v-model="album.query" type="search" placeholder="搜索角色或提示词" enterkeyhint="search" />
+              <input ref="searchEl" v-model="album.query" type="search" placeholder="搜索角色或文件名" enterkeyhint="search" />
               <button v-if="album.query" class="bba-search-clear" type="button" aria-label="清空" @click="album.query = ''">
                 <Icon name="close" :size="12" />
               </button>
@@ -438,29 +428,11 @@ onBeforeUnmount(() => {
             >
               <Icon name="heart" :size="13" /> 收藏
             </button>
-            <div class="bba-viewtoggle" role="group" aria-label="布局">
-              <button type="button" :class="{ 'is-on': settings.layout === 'grid' }" aria-label="方格" @click="settings.layout = 'grid'">
-                <Icon name="grid" :size="14" />
-              </button>
-              <button type="button" :class="{ 'is-on': settings.layout === 'masonry' }" aria-label="瀑布" @click="settings.layout = 'masonry'">
-                <Icon name="masonry" :size="14" />
-              </button>
-            </div>
             <span class="bba-filter-count">{{ filteredItems.length }}</span>
           </div>
 
-          <div v-if="album.hydrating" class="bba-progress"><i :style="{ width: progress + '%' }" /></div>
-
           <div class="bba-body">
-            <div v-if="!album.ready" class="bba-preparing">
-              <div class="bba-preparing-orb"><i /><i /><i /></div>
-              <h3>正在整理相册</h3>
-              <p>第一次打开需要读一遍图片的时间与提示词，之后就快了。</p>
-              <div class="bba-preparing-bar"><i :style="{ width: Math.max(6, progress) + '%' }" /></div>
-              <span class="bba-preparing-num">{{ album.hydrateDone }} / {{ album.hydrateTotal }}</span>
-            </div>
-
-            <div v-else-if="album.loading && !album.items.length" class="bba-grid is-skeleton">
+            <div v-if="album.loading && !album.items.length" class="bba-grid is-skeleton">
               <div v-for="n in 12" :key="n" class="bba-skel" :style="{ animationDelay: n * 40 + 'ms' }" />
             </div>
 
@@ -482,23 +454,35 @@ onBeforeUnmount(() => {
             </div>
 
             <template v-else>
-              <section v-for="section in sections" :key="section.key" class="bba-month">
-                <header v-if="settings.timeline" class="bba-month-head">
-                  <h2>{{ section.label }}</h2>
-                  <span>{{ section.items.length }}</span>
-                  <i />
-                </header>
-                <div class="bba-grid" :class="{ 'is-masonry': settings.layout === 'masonry' }">
-                  <Tile
-                    v-for="item in section.items"
-                    :key="item.id"
-                    :item="item"
-                    :masonry="settings.layout === 'masonry'"
-                    @open="ui.lightboxId = item.id"
-                    @fav="onFav(item)"
-                  />
-                </div>
-              </section>
+              <!-- 印样：所有角色拼成一张连续接触印样，不分节 -->
+              <div v-if="settings.skin === 'sheet'" class="bba-grid bba-sheet-grid">
+                <Tile
+                  v-for="item in visibleItems"
+                  :key="item.id"
+                  :item="item"
+                  @open="ui.lightboxId = item.id"
+                  @fav="onFav(item)"
+                />
+              </div>
+
+              <template v-else>
+                <section v-for="section in sections" :key="section.key" class="bba-section">
+                  <header class="bba-section-head">
+                    <h2>{{ section.label }}</h2>
+                    <span>{{ section.items.length }}</span>
+                    <i />
+                  </header>
+                  <div class="bba-grid">
+                    <Tile
+                      v-for="item in section.items"
+                      :key="item.id"
+                      :item="item"
+                      @open="ui.lightboxId = item.id"
+                      @fav="onFav(item)"
+                    />
+                  </div>
+                </section>
+              </template>
 
               <div v-if="hasMore" class="bba-more">
                 <button class="bba-cta" type="button" @click="loadMore">
@@ -969,30 +953,6 @@ onBeforeUnmount(() => {
 .bba-chip.is-on :deep(path) {
   fill: currentColor;
 }
-.bba-viewtoggle {
-  display: flex;
-  gap: 2px;
-  padding: 3px;
-  flex: none;
-  border-radius: 11px;
-  background: rgba(var(--bba-ink-rgb), 0.05);
-}
-.bba-viewtoggle button {
-  width: 30px;
-  height: 30px;
-  display: grid;
-  place-items: center;
-  border: 0;
-  border-radius: 8px;
-  background: none;
-  color: rgba(var(--bba-ink-rgb), 0.4);
-  cursor: pointer;
-  transition: background 0.2s ease, color 0.2s ease;
-}
-.bba-viewtoggle button.is-on {
-  background: rgba(var(--bba-ink-rgb), 0.12);
-  color: var(--bba-text-strong);
-}
 .bba-filter-count {
   flex: none;
   min-width: 26px;
@@ -1000,20 +960,6 @@ onBeforeUnmount(() => {
   font-size: 10.5px;
   color: rgba(var(--bba-ink-rgb), 0.34);
   font-variant-numeric: tabular-nums;
-}
-.bba-progress {
-  height: 2px;
-  margin: -6px 0 10px;
-  border-radius: 2px;
-  overflow: hidden;
-  background: rgba(var(--bba-ink-rgb), 0.06);
-}
-.bba-progress i {
-  display: block;
-  height: 100%;
-  border-radius: 2px;
-  background: linear-gradient(90deg, var(--bba-accent), color-mix(in srgb, var(--bba-accent) 45%, #fff));
-  transition: width 0.3s ease;
 }
 .bba-body {
   min-height: 260px;
@@ -1023,11 +969,6 @@ onBeforeUnmount(() => {
   grid-template-columns: repeat(auto-fill, minmax(var(--bba-tile-min), 1fr));
   gap: var(--bba-gap);
   padding-bottom: 4px;
-}
-.bba-grid.is-masonry {
-  display: block;
-  column-width: calc(var(--bba-tile-min) + 18px);
-  column-gap: var(--bba-gap);
 }
 .bba-grid.is-skeleton {
   margin-top: 6px;
@@ -1039,20 +980,18 @@ onBeforeUnmount(() => {
   background-size: 200% 100%;
   animation: bba-shimmer 1.5s infinite linear;
 }
-.bba-month {
+.bba-section {
   margin-bottom: 14px;
 }
-.bba-month-head {
+.bba-section-head {
   position: relative;
-  top: auto;
   z-index: 6;
   display: flex;
   align-items: baseline;
   gap: 8px;
   padding: 14px 2px 9px;
-  background: none;
 }
-.bba-month-head h2 {
+.bba-section-head h2 {
   margin: 0;
   font-family: var(--bba-serif);
   font-size: 17px;
@@ -1060,87 +999,15 @@ onBeforeUnmount(() => {
   letter-spacing: 0.04em;
   color: rgba(var(--bba-ink-rgb), 0.9);
 }
-.bba-month-head span {
+.bba-section-head span {
   font-size: 10px;
   color: rgba(var(--bba-ink-rgb), 0.32);
   font-variant-numeric: tabular-nums;
 }
-.bba-month-head i {
+.bba-section-head i {
   flex: 1;
   height: 1px;
   background: linear-gradient(to right, rgba(var(--bba-ink-rgb), 0.08), transparent);
-}
-.bba-preparing {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  padding: 56px 20px 46px;
-}
-.bba-preparing-orb {
-  position: relative;
-  width: 58px;
-  height: 58px;
-  margin-bottom: 16px;
-}
-.bba-preparing-orb i {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  border: 2px solid transparent;
-  border-top-color: var(--bba-accent);
-  animation: bba-spin 1.1s linear infinite;
-}
-.bba-preparing-orb i:nth-child(2) {
-  inset: 7px;
-  border-top-color: transparent;
-  border-right-color: color-mix(in srgb, var(--bba-accent) 55%, transparent);
-  animation-duration: 1.6s;
-  animation-direction: reverse;
-}
-.bba-preparing-orb i:nth-child(3) {
-  inset: 16px;
-  border-top-color: transparent;
-  border-bottom-color: color-mix(in srgb, var(--bba-accent) 35%, transparent);
-  animation-duration: 2.1s;
-}
-@keyframes bba-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-.bba-preparing h3 {
-  margin: 0 0 5px;
-  font-size: 14px;
-  font-weight: 600;
-}
-.bba-preparing p {
-  margin: 0;
-  font-size: 11.5px;
-  color: rgba(var(--bba-ink-rgb), 0.4);
-  line-height: 1.7;
-}
-.bba-preparing-bar {
-  width: min(220px, 60vw);
-  height: 3px;
-  margin-top: 16px;
-  border-radius: 3px;
-  overflow: hidden;
-  background: rgba(var(--bba-ink-rgb), 0.07);
-}
-.bba-preparing-bar i {
-  display: block;
-  height: 100%;
-  border-radius: 3px;
-  background: linear-gradient(90deg, var(--bba-accent), color-mix(in srgb, var(--bba-accent) 40%, #fff));
-  transition: width 0.3s ease;
-}
-.bba-preparing-num {
-  margin-top: 7px;
-  font-size: 10px;
-  letter-spacing: 0.1em;
-  color: rgba(var(--bba-ink-rgb), 0.28);
-  font-variant-numeric: tabular-nums;
 }
 .bba-empty {
   display: flex;
@@ -1331,13 +1198,6 @@ onBeforeUnmount(() => {
     grid-template-columns: repeat(auto-fill, minmax(102px, 1fr));
     gap: 7px;
   }
-  .bba-grid.is-masonry {
-    column-width: 118px;
-    column-gap: 7px;
-  }
-  .bba-month-head {
-    top: auto;
-  }
   .bba-filter-count {
     display: none;
   }
@@ -1346,11 +1206,6 @@ onBeforeUnmount(() => {
   }
   .bba-toast {
     bottom: max(24px, env(safe-area-inset-bottom));
-  }
-}
-@media (max-width: 380px) {
-  .bba-viewtoggle {
-    display: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {

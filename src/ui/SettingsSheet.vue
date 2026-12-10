@@ -15,7 +15,7 @@ const checking = ref(false);
 const skins = computed(() => allSkins());
 
 const buildLabel = computed(() => (/^[0-9a-f]{8,16}$/.test(BUILD_HASH) ? BUILD_HASH : 'dev'));
-const versionLabel = computed(() => (/^\d+\.\d+/.test(VERSION) ? VERSION : '0.2.0-dev'));
+const versionLabel = computed(() => (/^\d+\.\d+/.test(VERSION) ? VERSION : '0.3.0-dev'));
 
 async function checkUpdate(): Promise<void> {
   if (checking.value) return;
@@ -82,23 +82,6 @@ function chooseSkin(id: string, name: string): void {
               </button>
             </div>
             <div class="bba-set-row">
-              <div class="bba-set-text"><span>布局</span><small>方格更像相册，瀑布保留原比例</small></div>
-              <div class="bba-seg">
-                <button type="button" :class="{ 'is-on': settings.layout === 'grid' }" @click="settings.layout = 'grid'">
-                  <Icon name="grid" :size="14" /> 方格
-                </button>
-                <button type="button" :class="{ 'is-on': settings.layout === 'masonry' }" @click="settings.layout = 'masonry'">
-                  <Icon name="masonry" :size="14" /> 瀑布
-                </button>
-              </div>
-            </div>
-            <div class="bba-set-row">
-              <div class="bba-set-text"><span>时间轴</span><small>按月份分组，像翻相册一样</small></div>
-              <button class="bba-switch" :class="{ 'is-on': settings.timeline }" type="button" @click="settings.timeline = !settings.timeline">
-                <span />
-              </button>
-            </div>
-            <div class="bba-set-row">
               <div class="bba-set-text"><span>动效</span><small>关闭后更省电，也更克制</small></div>
               <button class="bba-switch" :class="{ 'is-on': settings.motion }" type="button" @click="settings.motion = !settings.motion">
                 <span />
@@ -155,8 +138,8 @@ function chooseSkin(id: string, name: string): void {
             </div>
             <div class="bba-set-row">
               <div class="bba-set-text">
-                <span>本地只存索引</span>
-                <small>路径、时间、提示词；约几百 KB，不含任何图片副本</small>
+                <span>本地只存收藏与设置</span>
+                <small>图片路径、时间、提示词都在柏宝绘那边，打开大图时按需读取</small>
               </div>
             </div>
             <div class="bba-set-row">
@@ -306,34 +289,48 @@ function chooseSkin(id: string, name: string): void {
   background: linear-gradient(90deg, #ff9d7a, #7e8cff);
   opacity: 0.7;
 }
-.bba-skin[data-preview='daylight'] i {
+.bba-skin[data-preview='magazine'] i {
   background: #f7f1e8;
-  border-radius: 7px;
+  border-radius: 6px;
 }
-.bba-skin[data-preview='daylight'] i b {
+.bba-skin[data-preview='magazine'] i b {
   border-radius: 3px;
   background: #c99a72;
 }
-.bba-skin[data-preview='daylight'] i b:nth-child(1) {
-  display: none;
+.bba-skin[data-preview='magazine'] i b:nth-child(1) {
+  height: 7px;
+  background: #e0b792;
 }
-.bba-skin[data-preview='daylight'] i b:nth-child(3) {
+.bba-skin[data-preview='magazine'] i b:nth-child(2) {
+  width: 100%;
+  background: rgba(201, 154, 114, 0.5);
+}
+.bba-skin[data-preview='magazine'] i b:nth-child(3) {
   background: linear-gradient(90deg, #d9b596, #e8d3bd);
 }
-.bba-skin[data-preview='noir'] i {
-  background: #080808;
-  border-radius: 1px;
+.bba-skin[data-preview='sheet'] i {
+  background: #101014;
+  border-radius: 2px;
+  padding: 2px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(2, 1fr);
+  gap: 1px;
 }
-.bba-skin[data-preview='noir'] i b {
+.bba-skin[data-preview='sheet'] i b {
+  height: auto;
   border-radius: 0;
-  background: #cdbb96;
+  background: #8f8f98;
 }
-.bba-skin[data-preview='noir'] i b:nth-child(1) {
-  display: none;
+.bba-skin[data-preview='sheet'] i b:nth-child(1) {
+  display: block;
 }
-.bba-skin[data-preview='noir'] i b:nth-child(3) {
-  background: #3a352c;
-  opacity: 1;
+.bba-skin[data-preview='sheet'] i b:nth-child(2) {
+  width: auto;
+  background: #6d6d76;
+}
+.bba-skin[data-preview='sheet'] i b:nth-child(3) {
+  background: #b9b9c2;
 }
 .bba-skin.is-on {
   color: var(--bba-text-strong);

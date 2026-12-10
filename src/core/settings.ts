@@ -7,15 +7,11 @@ export type LightboxMeta = 'compact' | 'hidden' | 'panel';
 export interface AlbumSettings {
   /** 魔法棒菜单入口 */
   entryMenu: boolean;
-  /** 布局：方格 / 瀑布 */
-  layout: 'grid' | 'masonry';
-  /** 时间轴分月 */
-  timeline: boolean;
   /** 动效 */
   motion: boolean;
   /** 打开面板时检查远端更新 */
   autoUpdate: boolean;
-  /** 皮肤 id */
+  /** 版式皮肤 id */
   skin: string;
   /** 明暗：跟随酒馆 / 浅色 / 深色 */
   appearance: Appearance;
@@ -27,11 +23,9 @@ export interface AlbumSettings {
 
 export const DEFAULT_SETTINGS: AlbumSettings = {
   entryMenu: true,
-  layout: 'grid',
-  timeline: true,
   motion: true,
   autoUpdate: true,
-  skin: 'warm',
+  skin: 'gallery',
   appearance: 'auto',
   hideScrollbar: false,
   lightboxMeta: 'compact',
@@ -50,6 +44,13 @@ export async function loadSettings(): Promise<void> {
     for (const [k, v] of Object.entries(saved)) {
       if (k in DEFAULT_SETTINGS) (settings as any)[k] = v;
     }
+    // 旧皮肤名迁移：warm/daylight/noir 曾经是“配色皮肤”，现在是版式皮肤。
+    const legacySkin: Record<string, string> = {
+      warm: 'gallery',
+      daylight: 'magazine',
+      noir: 'sheet',
+    };
+    if (legacySkin[settings.skin]) settings.skin = legacySkin[settings.skin];
   }
 }
 

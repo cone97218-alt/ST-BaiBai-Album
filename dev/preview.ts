@@ -46,7 +46,6 @@ CHARACTERS.forEach((char, ci) => {
       prompt: PROMPTS[(ci + fi) % PROMPTS.length],
       seed: 3847562910 - seed * 991,
       createdAt: created,
-      sortAt: created,
       floor: 12 + fi * 7,
       chatId: 'preview',
       order: items.length,
@@ -65,16 +64,15 @@ CHARACTERS.forEach((char, ci) => {
 
 album.items = items;
 album.favorites = [items[1]?.id, items[4]?.id].filter(Boolean);
-album.ready = true;
 (window as any).__ALBUM_NO_REFRESH__ = true;
 
 void loadSettings().then(() => {
-  settings.timeline = true;
   const params = new URLSearchParams(location.search);
   const mode = params.get('mode');
   if (mode === 'light' || mode === 'dark') settings.appearance = mode;
   const skin = params.get('skin');
-  if (skin) settings.skin = skin;
+  const skinMap: Record<string, string> = { warm: 'gallery', daylight: 'magazine', noir: 'sheet' };
+  if (skin) settings.skin = skinMap[skin] || skin;
   const lb = params.get('lb');
   if (lb === 'hidden' || lb === 'compact' || lb === 'panel') settings.lightboxMeta = lb;
   if (params.get('hidebar') === '1') settings.hideScrollbar = true;

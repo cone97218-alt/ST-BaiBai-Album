@@ -5,6 +5,7 @@ import { parsePrompt, promptForCopy } from '@/core/prompt';
 import { settings } from '@/core/settings';
 import {
   album,
+  ensureItemMeta,
   isFavorite,
   jumpToFloor,
   refreshAlbum,
@@ -29,6 +30,7 @@ const expanded = ref(false);
 const confirming = ref(false);
 const regenerating = ref(false);
 const regenError = ref('');
+const metaLoading = ref(false);
 const dragging = ref(false);
 const dragX = ref(0);
 
@@ -55,6 +57,16 @@ watch(
     dragX.value = 0;
     regenError.value = '';
     preloadNeighbors();
+    // 提示词/时间/种子属于柏宝绘的 sidecar，打开这张图时按需读一次，不预扫、不入库。
+    const item = current.value;
+    if (item && !item.prompt && !item.sidecarTried) {
+      metaLoading.value = true;
+      void ensureItemMeta(item).finally(() => {
+        if (current.value?.id === item.id) metaLoading.value = false;
+      });
+    } else {
+      metaLoading.value = false;
+    }
   },
   { immediate: true },
 );
@@ -448,6 +460,7 @@ onBeforeUnmount(() => {
             <p v-if="parsed.main" class="bba-lb-main">{{ parsed.main }}</p>
             <p v-if="parsed.nl" class="bba-lb-nl">{{ parsed.nl }}</p>
           </div>
+          <p v-else-if="metaLoading" class="bba-lb-noprompt">正在读取提示词…</p>
           <p v-else class="bba-lb-noprompt">这张图没有留下提示词记录</p>
 
           <div class="bba-lb-actions">

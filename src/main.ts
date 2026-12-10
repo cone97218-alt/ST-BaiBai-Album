@@ -4,7 +4,7 @@ import './styles/main.css';
 import { BUILD_HASH, VERSION } from './core/build';
 import { hostDocument, hostWindow } from './core/env';
 import { loadSettings, settings } from './core/settings';
-import { clearLegacyThumbs, kvGet, kvSet } from './core/db';
+import { clearLegacyThumbs, kvDel, kvGet, kvSet } from './core/db';
 import { checkForUpdate } from './core/update';
 import { allSkins, ensureSkin, registerSkin } from './theme/skins';
 import { album, refreshAlbum } from './state/album';
@@ -229,8 +229,11 @@ function mount(): Runtime {
 void loadSettings().then(async () => {
   settings.skin = ensureSkin(settings.skin);
   mount();
-  if (!(await kvGet('migrated:noThumbCache'))) {
-    const cleared = await clearLegacyThumbs();
-    await kvSet('migrated:noThumbCache', cleared ? Date.now() : 1);
+  // 0.2.x 曾把缩略图与全库索引抄进 IndexedDB；现在只保留“原数据在哪读哪”，一次性清掉。
+  if (!(await kvGet('migrated:noLocalCache'))) {
+    await clearLegacyThumbs();
+    await kvDel('album:index:v2');
+    await kvDel('album:index:v3');
+    await kvSet('migrated:noLocalCache', Date.now());
   }
 });

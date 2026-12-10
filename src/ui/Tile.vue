@@ -1,29 +1,17 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { ref, watch } from 'vue';
 import { isFavorite } from '@/state/album';
 import type { AlbumItem } from '@/state/album';
 import { formatShortDate } from './format';
 import Icon from './Icon.vue';
 
-const props = defineProps<{ item: AlbumItem; masonry?: boolean }>();
+const props = defineProps<{ item: AlbumItem }>();
 const emit = defineEmits<{ (e: 'open'): void; (e: 'fav'): void }>();
 
 const loaded = ref(false);
-const measured = ref(0);
 
-/** 瀑布流必须有确定比例，否则图片加载会不断撑高、整个列表「弹」。 */
-const ratio = computed(() => {
-  if (!props.masonry) return 0;
-  const meta = props.item.meta;
-  if (meta?.width && meta?.height && meta.width > 0 && meta.height > 0) return meta.width / meta.height;
-  return measured.value;
-});
-
-function onLoad(e: Event): void {
+function onLoad(): void {
   loaded.value = true;
-  if (measured.value) return;
-  const img = e.target as HTMLImageElement;
-  if (img.naturalWidth > 0 && img.naturalHeight > 0) measured.value = img.naturalWidth / img.naturalHeight;
 }
 
 watch(
@@ -37,8 +25,7 @@ watch(
 <template>
   <div
     class="bba-tile"
-    :class="{ 'is-masonry': masonry, 'is-loaded': loaded, 'has-ratio': masonry && ratio > 0 }"
-    :style="masonry && ratio > 0 ? { aspectRatio: String(ratio) } : undefined"
+    :class="{ 'is-loaded': loaded }"
     role="button"
     tabindex="0"
     :aria-label="`${item.character} 的图片`"
@@ -85,11 +72,6 @@ watch(
   transition:
     transform 0.32s var(--bba-ease, cubic-bezier(0.22, 1, 0.36, 1)),
     box-shadow 0.32s var(--bba-ease, cubic-bezier(0.22, 1, 0.36, 1));
-}
-.bba-tile.is-masonry {
-  aspect-ratio: auto;
-  break-inside: avoid;
-  margin-bottom: var(--bba-gap, 10px);
 }
 .bba-tile::after {
   content: '';
@@ -142,18 +124,6 @@ watch(
   transition:
     opacity 0.45s ease,
     transform 0.6s var(--bba-ease, cubic-bezier(0.22, 1, 0.36, 1));
-}
-.is-masonry:not(.has-ratio) .bba-tile-img {
-  position: relative;
-  inset: auto;
-  height: auto;
-  min-height: 120px;
-  display: block;
-}
-.is-masonry.has-ratio .bba-tile-img {
-  position: absolute;
-  inset: 0;
-  height: 100%;
 }
 .bba-tile.is-loaded .bba-tile-img {
   opacity: 1;

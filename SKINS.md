@@ -1,87 +1,77 @@
 # 皮肤与可自定义性
 
-相册的界面不是写死的一套配色。所有「外观旋钮」都是 CSS 变量，版式差异由皮肤自己的
-CSS 覆盖；第三方脚本还能直接注册皮肤，不需要改相册源码、更不用重新构建。
-
-## 两层结构
+两个维度彻底分开：
 
 ```
-.bba-root[data-skin="warm"][data-mode="dark"]   ← 皮肤（版式）+ 明暗（调色板）
+.bba-root[data-skin="magazine"][data-mode="dark"]
+         └ 版式（结构）        └ 配色（明暗）
 ```
 
-- **明暗**：`settings.appearance` = `auto | light | dark`。`auto` 会读酒馆正文颜色自动判断。
-- **皮肤**：`settings.skin` = 皮肤 id。内置 `warm` / `daylight` / `noir`。
-- 组合是自由的：同一个皮肤可以切浅色/深色；同一个明暗下可以换版式。
+- **明暗**：`settings.appearance` = `auto | light | dark`。只换调色板，不改结构。
+- **皮肤**：`settings.skin` = 版式 id。内置 `gallery` / `magazine` / `sheet`，结构完全不同。
 
-## 内置皮肤
+## 内置版式
 
-| id | 名称 | 结构差异 |
+| id | 名称 | 结构 |
 | --- | --- | --- |
-| `warm` | 暖夜 | 默认：暖橙玻璃、大圆角、居中 Hero |
-| `daylight` | 日光 | 隐藏 Hero、角色头像变圆角方形、网格更疏、搜索/收藏变胶囊 |
-| `noir` | 暗房 | 隐藏 Hero、近黑背景、方角、无环境光斑、衬线标题、更密网格 |
+| `gallery` | 画廊 | Hero + 圆形角色栏 + 方形网格 |
+| `magazine` | 杂志 | 大衬线标题 + 380px 头条 + 文字胶囊角色栏 + 双栏错落（4n+1 通栏） |
+| `sheet` | 印样 | 无 Hero、无分节、极小角色胶囊、连续密铺接触印样、无圆角/无标题 |
 
-## 可自定义的旋钮
+想加“第 4 套完全不同的版式”，优先用 `registerSkin` 注入 CSS；如果结构差异大到 CSS 装不下，
+再加一个布局组件（见 `SKINS` 末尾）。
 
-定义在 `src/styles/main.css` 的 `.bba-root` 上，皮肤只需覆盖变量：
+## 可自定义的变量
+
+定义在 `src/styles/main.css` 的 `.bba-root`：
 
 | 变量 | 作用 |
 | --- | --- |
-| `--bba-ink-rgb` | 所有表面/描边/次要文字的基础墨色（`r, g, b`） |
-| `--bba-text` / `--bba-text-strong` / `--bba-dim` | 正文 / 强调 / 弱化文字 |
-| `--bba-panel-bg` / `--bba-panel-border` / `--bba-scrim` | 面板、边框、遮罩 |
-| `--bba-accent` / `--bba-accent-rgb` / `--bba-accent-soft` / `--bba-accent-line` | 主色及其透明层 |
-| `--bba-bar-bg` / `--bba-toast-bg` | 吸顶栏 / 提示条 |
-| `--bba-strong-bg` / `--bba-strong-text` | 实心按钮 |
+| `--bba-ink-rgb` | 表面/描边/次要文字的基础墨色 |
+| `--bba-text` / `--bba-text-strong` / `--bba-dim` | 正文 / 强调 / 弱化 |
+| `--bba-panel-bg` / `--bba-panel-solid` / `--bba-panel-border` / `--bba-scrim` | 面板、实底、边框、遮罩 |
+| `--bba-accent` / `--bba-accent-rgb` / `--bba-accent-soft` / `--bba-accent-line` | 主色 |
+| `--bba-bar-bg` / `--bba-toast-bg` / `--bba-strong-bg` / `--bba-strong-text` | 吸顶栏、提示、实心按钮 |
 | `--bba-lb-bg` / `--bba-lb-panel` / `--bba-lb-ink-rgb` / `--bba-lb-text` | 灯箱独立调色板 |
 | `--bba-radius-panel` / `--bba-radius-card` / `--bba-radius-btn` | 圆角 |
 | `--bba-gap` / `--bba-tile-min` / `--bba-hero-h` | 间距、网格密度、Hero 高度 |
 | `--bba-blur` / `--bba-ease` | 背景模糊、动效曲线 |
-| `--bba-font` / `--bba-serif` | 无衬线 / 标题字体 |
+| `--bba-font` / `--bba-serif` | 字体 |
 
-## 注册一个第三方皮肤
+## 注册皮肤
 
 ```js
 window.STBaiBaiAlbum.registerSkin({
-  id: 'my-skin',
-  name: '我的皮肤',
+  id: 'my-layout',
+  name: '我的版式',
   hint: '一句说明',
   css: `
-    .bba-root[data-skin="my-skin"] {
-      --bba-radius-panel: 10px;
-      --bba-tile-min: 160px;
-      --bba-accent: #7cc7ff;
-      --bba-accent-rgb: 124, 199, 255;
+    .bba-root[data-skin="my-layout"] {
+      --bba-radius-panel: 4px;
+      --bba-tile-min: 180px;
     }
-    .bba-root[data-skin="my-skin"] .bba-hero { display: none; }
-    .bba-root[data-skin="my-skin"] .bba-grid { gap: 4px; }
+    .bba-root[data-skin="my-layout"] .bba-hero { display: none; }
+    .bba-root[data-skin="my-layout"] .bba-grid { gap: 2px; }
   `,
 });
 ```
 
-注册后立刻出现在「设置 → 皮肤」里，选择会持久化。`css` 里可以改结构，不只改颜色：
+注册后立刻出现在「设置 → 皮肤」。颜色请只改 `[data-mode]` 的变量，结构再改 `[data-skin]`，
+这样任意皮肤都能自由切浅色/深色。
 
-- 隐藏 Hero / 角色条 / 页脚；
-- 把 `.bba-grid` 改成横向滚动；
-- 给 `.bba-lb-drawer` 换位置；
-- 用 `[data-mode="light"]` 写该皮肤的浅色特例。
+## 稳定锚点
 
-如果要做**更深的结构差异**（例如完全不同的信息层级），可以在注册的 CSS 里隐藏默认组件、
-用 `::before/::after` 或绝对定位重排；但请不要修改组件类名，后续版本会保持这些锚点稳定：
+组件类名是给皮肤用的稳定锚点：
 
 ```
 .bba-panel .bba-head .bba-scroll
 .bba-hero .bba-rail .bba-filterbar
-.bba-grid .bba-tile
+.bba-grid .bba-tile .bba-section .bba-section-head
 .bba-lb .bba-lb-bar .bba-lb-stage .bba-lb-dock .bba-lb-drawer
 ```
 
-## 自定义入口
+## 更复杂的版式
 
-```js
-window.STBaiBaiAlbum.skins();          // 当前全部皮肤
-window.STBaiBaiAlbum.registerSkin({}); // 注册
-window.STBaiBaiAlbum.open({ character: '角色名' });
-```
-
-设置面板里的「皮肤」列表会实时读取注册结果，不需要刷新。
+如果需要“杂志/印样”那种级别的结构差异，CSS 不够时可以在 `src/ui/` 里加布局组件，
+按 `settings.skin` 切换；数据仍从 `state/album.ts` 拿。当前 `magazine` 和 `sheet` 已示范了：
+一个靠 CSS 重排，一个靠 App 里单独渲染连续网格。

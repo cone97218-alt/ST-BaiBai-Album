@@ -8,7 +8,7 @@ installFetch(window);
 
 (window as any).SillyTavern = {
   getContext: () => ({
-    chat: buildChat(new URLSearchParams(location.search).get('slow') === '1'),
+    chat: (() => { const chat = buildChat(new URLSearchParams(location.search).get('slow') === '1'); if (new URLSearchParams(location.search).get('noprompt') === '1') { for (const m of chat) { const store = m?.extra?.bbiImage; if (!store) continue; for (const b of Object.values(store)) for (const list of Object.values(b as any)) for (const e of list as any[]) delete e.prompt; } } return chat; })(),
     chatId: 'mock-chat',
     name2: '公路求生',
     characters: [{ name: '公路求生' }],

@@ -10,17 +10,16 @@ public/mock/
 Thumbs.db
 .tools/
 shots2/
+shots3/
 
 # 只保留 README / SKINS 用到的截图，其余本地截图不入库
 shots/*
-!shots/desktop.png
-!shots/light.png
-!shots/noir.png
-!shots/daylight.png
+!shots/gallery.png
+!shots/magazine.png
+!shots/sheet.png
+!shots/gallery-light.png
+!shots/magazine-light.png
 !shots/lightbox-compact.png
-!shots/lightbox-hidden.png
-!shots/lightbox-panel.png
-!shots/mobile.png
-!shots/mobile-light.png
-!shots/mobile-settings.png
 !shots/settings.png
+!shots/mobile.png
+!shots/mobile-settings.png
