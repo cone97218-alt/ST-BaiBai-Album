@@ -750,7 +750,11 @@ onBeforeUnmount(() => {
           重擦
         </button>
 
-        <div v-if="chromeVisible || subtitleOn" class="bba-voice-overlay">
+        <div
+          v-if="chromeVisible || subtitleOn"
+          class="bba-voice-overlay"
+          :class="{ 'is-immersive': !chromeVisible }"
+        >
           <span class="bba-voice-speaker">{{ activeLine?.speaker || '旁白' }}</span>
           <p class="bba-voice-text">{{ activeLine?.translation || activeLine?.text || '点播放，从第一句开始。' }}</p>
           <small v-if="activeLine?.translation" class="bba-voice-original">{{ activeLine?.text }}</small>
@@ -1475,6 +1479,10 @@ onBeforeUnmount(() => {
   background: linear-gradient(to top, rgba(0, 0, 0, 0.68), rgba(0, 0, 0, 0));
   pointer-events: none;
   z-index: 2;
+}
+/* 沉浸模式：字幕整体抬高，避开底部中央的播放键 */
+.bba-voice-overlay.is-immersive {
+  bottom: 96px;
 }
 .bba-voice-speaker {
   display: inline-block;

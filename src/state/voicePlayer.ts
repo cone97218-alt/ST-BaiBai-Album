@@ -207,8 +207,14 @@ export async function playVoice(index?: number): Promise<void> {
   const role = roleOf(work, line.speaker);
   const status = voiceStatus(role);
   if (!status.ready) {
-    player.phase = 'error';
-    player.error = status.missing || `角色「${role}」还没有在小手机里配音`;
+    // 角色没在小手机里配过：跳过这一句，不要卡住整篇。
+    player.phase = 'idle';
+    player.error = `已跳过「${line.speaker}」：${status.missing || '这个角色还没有配音'}`;
+    if (target + 1 < work.script.lines.length) {
+      setTimeout(() => {
+        if (myToken === token) void playVoice(target + 1);
+      }, 120);
+    }
     return;
   }
 
