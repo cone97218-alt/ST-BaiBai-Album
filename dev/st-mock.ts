@@ -132,6 +132,10 @@ viewItems[1]?.click();
 await waitFor('.bba-scroll-view');
 await waitFor('.bba-scroll-empty, .bba-work-grid');
 check('画卷视图渲染', Boolean(document.querySelector('.bba-scroll-view')));
+check(
+  '画卷内页不重复顶栏标题',
+  !document.querySelector('.bba-scroll-head h1'),
+);
 check('画卷空状态/书架可见', Boolean(document.querySelector('.bba-scroll-empty, .bba-work-grid')));
 check('楼层画卷按钮注入', Boolean(document.querySelector('.bba-scroll-action')));
 if (listMode) {
@@ -166,6 +170,10 @@ if (titleInput) {
 }
 (await waitFor<HTMLButtonElement>('.bba-editor-foot .bba-mini-btn.is-primary'))?.click();
 check('画卷已创建并进入详情', Boolean(await waitFor('.bba-detail-hero')));
+check(
+  '详情页用作品列表返回',
+  document.querySelector('.bba-scroll-crumb')?.textContent?.trim() === '作品列表',
+);
 
 (await waitFor<HTMLButtonElement>('.bba-scroll-action'))?.click();
 check('楼层画卷确认面板', Boolean(await waitFor('.bba-floor-card')));

@@ -324,14 +324,13 @@ onMounted(() => {
   <div class="bba-scroll-view" :class="{ 'is-list': isList }">
     <header class="bba-scroll-head">
       <div class="bba-scroll-brand">
-        <button v-if="mode === 'detail'" class="bba-scroll-icon-btn" type="button" aria-label="返回作品列表" @click="back">
-          <Icon name="chevronLeft" :size="18" />
-        </button>
-        <div>
-          <h1>画卷</h1>
-          <p v-if="mode === 'detail'">返回作品列表</p>
-          <p v-else>{{ scrollSeries.length }} 个系列 · {{ visibleWorks.length }} 本</p>
-        </div>
+        <template v-if="mode === 'detail'">
+          <button class="bba-scroll-icon-btn" type="button" aria-label="返回作品列表" @click="back">
+            <Icon name="chevronLeft" :size="18" />
+          </button>
+          <button class="bba-scroll-crumb" type="button" @click="back">作品列表</button>
+        </template>
+        <p v-else class="bba-scroll-sub">{{ scrollSeries.length }} 个系列 · {{ visibleWorks.length }} 本</p>
       </div>
       <div v-if="mode === 'shelf'" class="bba-scroll-tools">
         <button class="bba-scroll-chip" type="button" :class="{ 'is-on': scroll.showAll }" @click="scroll.showAll = !scroll.showAll">
@@ -581,20 +580,24 @@ onMounted(() => {
   color: var(--bba-text);
   cursor: pointer;
 }
-.bba-scroll-brand h1 {
-  margin: 0;
-  font-family: var(--bba-serif);
-  font-size: 18px;
-  font-weight: 600;
-  letter-spacing: 0.03em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.bba-scroll-brand p {
-  margin: 2px 0 0;
-  font-size: 10.5px;
+.bba-scroll-crumb {
+  border: 0;
+  padding: 3px 6px;
+  border-radius: 7px;
+  background: none;
   color: var(--bba-dim);
+  font-size: 12px;
+  cursor: pointer;
+}
+.bba-scroll-crumb:hover {
+  background: rgba(var(--bba-ink-rgb), 0.06);
+  color: var(--bba-text);
+}
+.bba-scroll-sub {
+  margin: 0;
+  font-size: 11px;
+  color: var(--bba-dim);
+  letter-spacing: 0.03em;
 }
 .bba-scroll-tools {
   display: flex;
@@ -1168,8 +1171,8 @@ onMounted(() => {
   .bba-save-banner {
     margin: 0 14px 8px;
   }
-  .bba-scroll-brand h1 {
-    font-size: 17px;
+  .bba-scroll-sub {
+    font-size: 10.5px;
   }
   .bba-detail-hero {
     gap: 11px;
