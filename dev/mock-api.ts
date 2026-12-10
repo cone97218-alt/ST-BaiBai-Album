@@ -106,25 +106,59 @@ export function installFetch(target: Window): void {
       await wait(500);
       const width = Number(request.width) || 832;
       const height = Number(request.height) || 1216;
-      const pages = ['01.jpg', '02.jpg'].map((file, index) => ({
-        path: `/mock/${file}`,
-        prompt: PROMPT,
-        seed: 100 + index,
-        width,
-        height,
-        charactersApplied: true,
-      }));
-      for (let index = 0; index < pages.length; index += 1) {
-        options.onProgress?.({ phase: 'generating', page: index + 1, pages: pages.length });
-        await wait(450);
+      const plan =
+        request.plan?.pages?.length
+          ? request.plan
+          : {
+              pages: ['p1', 'p2'].map((tag) => ({
+                tag,
+                nl: PROMPT,
+                negative: '',
+                characters: [],
+                size: 'portrait',
+              })),
+            };
+      (target as any).__planCalls = ((target as any).__planCalls || 0) + 1;
+      try {
+        await options.onPlan?.(plan);
+      } catch (error) {
+        (target as any).__callbackError = (error as Error)?.stack || String(error);
+        throw error;
       }
-      options.onProgress?.({ phase: 'saving', page: pages.length, pages: pages.length });
+      const start = Math.max(0, Math.min(plan.pages.length, Number(request.startIndex) || 0));
+      const files = ['01.jpg', '02.jpg', '03.jpg'];
+      const pages: any[] = [];
+      for (let index = start; index < plan.pages.length; index += 1) {
+        if ((target as any).__failRecipePage === index + 1) {
+          throw new Error(`模拟第 ${index + 1} 页失败`);
+        }
+        options.onProgress?.({ phase: 'generating', page: index + 1, pages: plan.pages.length });
+        await wait(450);
+        const page = {
+          path: `/mock/${files[index % files.length]}`,
+          prompt: PROMPT,
+          seed: 100 + index,
+          width,
+          height,
+          charactersApplied: true,
+        };
+        pages.push(page);
+        (target as any).__pageCalls = ((target as any).__pageCalls || 0) + 1;
+        try {
+          await options.onPage?.(page, index, plan.pages.length);
+        } catch (error) {
+          (target as any).__callbackError = (error as Error)?.stack || String(error);
+          throw error;
+        }
+      }
+      options.onProgress?.({ phase: 'saving', page: plan.pages.length, pages: plan.pages.length });
       await wait(200);
       return {
         pages,
         backend: 'nai',
         presetId: request.presetId,
         artistId: request.artistId ?? '',
+        plan,
       };
     },
     regeneratePage: async (request: any, options: any = {}) => {

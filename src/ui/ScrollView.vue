@@ -10,6 +10,7 @@ import {
   chapterActiveCreatedAt,
   chapterDisplayTitle,
   chapterHasVariants,
+  chapterNeedsResume,
   chapterPageCount,
   chapterPages,
   chapterVersionLabel,
@@ -24,6 +25,7 @@ import {
   pageCount,
   recoverScrollImages,
   rememberReading,
+  resumeChapter,
   retryPersist,
   scroll,
   scrollGen,
@@ -156,6 +158,10 @@ function onReaderProgress(pageIndex: number): void {
 }
 
 function openRedraw(work: ScrollWork, chapter: ScrollChapter): void {
+  if (scrollGen.running) {
+    showToast('这一话还在画，等它画完再改', 'warning');
+    return;
+  }
   if (redrawBusy.value) return;
   redraw.value = { work, chapter };
 }
@@ -186,6 +192,11 @@ async function doRedraw(payload: {
   } finally {
     redrawBusy.value = false;
   }
+}
+
+async function resume(chapter: ScrollChapter): Promise<void> {
+  if (!selectedWork.value || scrollGen.running) return;
+  await resumeChapter(selectedWork.value, chapter);
 }
 
 function continueReading(work: ScrollWork): void {
@@ -461,12 +472,14 @@ onMounted(() => {
                 </div>
                 <p>
                   <button type="button" @click="jumpToFloor(chapter.floors[0])">{{ floorText(chapter.floors) }}</button>
-                  · {{ chapterPageCount(chapter) }} 页
+                  · {{ chapterPageCount(chapter) }}<template v-if="chapter.plan?.pages.length">/{{ chapter.plan.pages.length }}</template> 页
+                  <template v-if="chapterNeedsResume(chapter)"> · 未完成</template>
                   <template v-if="chapter.lastReadPage"> · 读到第 {{ chapter.lastReadPage + 1 }} 页</template>
                   · {{ chapterActiveArtistName(chapter) || '无画师串' }} · {{ formatDate(chapterActiveCreatedAt(chapter)) }}
                 </p>
               </div>
               <div class="bba-chapter-actions">
+                <button v-if="chapterNeedsResume(chapter)" type="button" class="is-resume" @click="resume(chapter)">继续画</button>
                 <button type="button" title="换画师或重写提示词" @click="openRedraw(selectedWork, chapter)">重画</button>
                 <button type="button" title="改名" @click="renameChapter(selectedWork, chapter)">改名</button>
                 <button type="button" class="is-danger" title="删除这一话" @click="removeChapter(selectedWork, chapter)">删除</button>
@@ -1057,6 +1070,10 @@ onMounted(() => {
 }
 .bba-chapter-actions button.is-danger {
   color: #ff9a92;
+}
+.bba-chapter-actions button.is-resume {
+  color: var(--bba-accent);
+  background: var(--bba-accent-soft);
 }
 .bba-page-strip {
   display: flex;

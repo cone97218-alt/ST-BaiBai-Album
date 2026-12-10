@@ -36,6 +36,25 @@ export interface RecipePage {
 export const COMIC_PAGE_WIDTH = 704;
 export const COMIC_PAGE_HEIGHT = 1408;
 
+export interface RecipePlanPage {
+  tag: string;
+  nl?: string;
+  negative?: string;
+  characters?: Array<{ name: string; tag: string; nl: string }>;
+  comic?: unknown;
+  size?: 'portrait' | 'landscape';
+}
+
+/** 一话的出图计划：存下来就能不重跑 LLM 继续画。 */
+export interface RecipePlan {
+  pages: RecipePlanPage[];
+}
+
+export interface RecipeCallbacks {
+  onPlan?: (plan: RecipePlan) => void | Promise<void>;
+  onPage?: (page: RecipePage, index: number, total: number) => void | Promise<void>;
+}
+
 export interface RecipeRequest {
   floors: number[];
   presetId: string;
@@ -44,6 +63,9 @@ export interface RecipeRequest {
   /** 画卷专用固定尺寸；百宝绘 0.4.2+ 支持，旧版会忽略。 */
   width?: number;
   height?: number;
+  /** 已经拿到过的计划：跳过 LLM，从 startIndex 继续画。 */
+  plan?: RecipePlan;
+  startIndex?: number;
   minPages?: number;
   maxPages?: number;
   contextMessages?: number;
@@ -66,6 +88,8 @@ export interface RecipeResult {
   backend: 'nai' | 'comfyui';
   presetId: string;
   artistId: string;
+  /** 本次计划；百宝绘 0.4.3+ 返回，用于续画。 */
+  plan?: RecipePlan;
 }
 
 export interface RegenerateRequest {
@@ -93,7 +117,7 @@ interface RecipeApi {
   listArtists?: () => RecipeArtist[];
   generateFromRecipe?: (
     request: RecipeRequest,
-    options?: { signal?: AbortSignal; onProgress?: (progress: RecipeProgress) => void },
+    options?: { signal?: AbortSignal; onProgress?: (progress: RecipeProgress) => void } & RecipeCallbacks,
   ) => Promise<RecipeResult>;
   regeneratePage?: (
     request: RegenerateRequest,
@@ -127,7 +151,7 @@ export function listRecipeArtists(): RecipeArtist[] {
 
 export async function generateFromRecipe(
   request: RecipeRequest,
-  options: { signal?: AbortSignal; onProgress?: (progress: RecipeProgress) => void } = {},
+  options: { signal?: AbortSignal; onProgress?: (progress: RecipeProgress) => void } & RecipeCallbacks = {},
 ): Promise<RecipeResult> {
   return api().generateFromRecipe!(request, options);
 }

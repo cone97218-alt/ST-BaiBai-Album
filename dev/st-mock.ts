@@ -190,16 +190,75 @@ check(
 
 (await waitFor<HTMLButtonElement>('.bba-scroll-action'))?.click();
 check('楼层画卷确认面板', Boolean(await waitFor('.bba-floor-card')));
+// 故意让第 2 页失败：验证“提示词成功就算成功、已画页不丢、能续画”。
+(window as any).__failRecipePage = 2;
 (await waitFor<HTMLButtonElement>('.bba-floor-actions .bba-floor-primary'))?.click();
 check(
   '生成后详情有话',
   Boolean(await waitFor('.bba-chapter', 8000)),
 );
-const recipeRequest = (window as any).__lastRecipeRequest;
+const waitGeneration = async (): Promise<void> => {
+  // 先等 banner 出现，避免刚点下就误判“已经画完”。
+  const startDeadline = Date.now() + 3000;
+  while (Date.now() < startDeadline && !document.querySelector('.bba-gen-banner')) {
+    await wait(50);
+  }
+  const deadline = Date.now() + 30000;
+  while (Date.now() < deadline) {
+    if (!document.querySelector('.bba-gen-banner')) break;
+    await wait(150);
+  }
+  await wait(500);
+};
+await waitGeneration();
+const firstRequest = (window as any).__lastRecipeRequest;
+const failedPages = document.querySelectorAll('.bba-page-thumb').length;
+check(
+  '中途失败保留已画页',
+  failedPages === 1 && Boolean(document.body.textContent?.includes('未完成')),
+  `${failedPages} 页`,
+);
+check(
+  '失败时计划与第 1 页已存',
+  (window as any).__planCalls === 1 && (window as any).__pageCalls === 1,
+  `plan ${(window as any).__planCalls} / page ${(window as any).__pageCalls}`,
+);
+
+(window as any).__failRecipePage = 0;
+[...document.querySelectorAll<HTMLButtonElement>('.bba-chapter-actions button')]
+  .find((button) => button.textContent?.includes('继续画'))
+  ?.click();
+await waitGeneration();
+const resumedPages = document.querySelectorAll('.bba-page-thumb').length;
+check(
+  '续画补齐剩余页',
+  resumedPages === 2 &&
+    ![...document.querySelectorAll<HTMLButtonElement>('.bba-chapter-actions button')].some((button) =>
+      button.textContent?.includes('继续画'),
+    ),
+  `${resumedPages} 页`,
+);
+const resumeRequest = (window as any).__lastRecipeRequest;
+check(
+  '续画跳过 LLM 并从第 2 页开始',
+  resumeRequest?.plan?.pages?.length === 2 && resumeRequest?.startIndex === 1,
+  `plan ${resumeRequest?.plan?.pages?.length} / start ${resumeRequest?.startIndex}`,
+);
+const recipeRequest = firstRequest;
 check(
   '画卷请求固定 704×1408',
   recipeRequest?.width === 704 && recipeRequest?.height === 1408,
   `${recipeRequest?.width}×${recipeRequest?.height}`,
+);
+check(
+  '逐页生成回调',
+  (window as any).__planCalls === 2 && (window as any).__pageCalls === 2,
+  `plan ${(window as any).__planCalls} / page ${(window as any).__pageCalls}`,
+);
+check(
+  '逐页回调无异常',
+  !(window as any).__callbackError,
+  String((window as any).__callbackError || '').split('\n').slice(0, 2).join(' '),
 );
 check('详情页不再出现书柜工具', !document.querySelector('.bba-scroll-tools'));
 [...document.querySelectorAll<HTMLButtonElement>('.bba-chapter-actions button')]

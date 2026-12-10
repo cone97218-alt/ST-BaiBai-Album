@@ -9,6 +9,8 @@ import {
   recipeReady,
   regeneratePage,
   type RecipePage,
+  type RecipePlan,
+  type RecipePlanPage,
   type RecipeProgress,
 } from '../core/recipe';
 import { showToast } from '../ui/uiState';
@@ -77,6 +79,13 @@ export interface ScrollChapter {
   activeVariantId?: string;
   /** 阅读记忆：当前版本读到第几页（0 基），关掉再进接着看。 */
   lastReadPage?: number;
+  /** 逐页生成状态：drawing 画到一半、partial 失败/取消、done 完成。旧数据按 done 处理。 */
+  status?: 'drawing' | 'partial' | 'done';
+  /** 还没画完时保存的计划；画完即清掉，避免长期占空间。 */
+  plan?: RecipePlan;
+  /** 计划创建时用的固定尺寸（跟随百宝绘时为空）。 */
+  planWidth?: number;
+  planHeight?: number;
   createdAt: number;
   recipe: ScrollRecipe;
 }
@@ -601,6 +610,32 @@ function normalizePages(raw: unknown): ScrollPage[] {
     .slice(0, 2000);
 }
 
+function normalizePlan(raw: any): RecipePlan | undefined {
+  if (!raw || !Array.isArray(raw.pages)) return undefined;
+  const pages = raw.pages
+    .map((page: any) => {
+      if (!page || typeof page.tag !== 'string' || !page.tag.trim()) return null;
+      return {
+        tag: page.tag,
+        nl: asString(page.nl),
+        negative: asString(page.negative),
+        characters: Array.isArray(page.characters)
+          ? page.characters
+              .map((character: any) => ({
+                name: asString(character?.name),
+                tag: asString(character?.tag),
+                nl: asString(character?.nl),
+              }))
+              .filter((character: any) => character.name || character.tag)
+          : [],
+        comic: page.comic,
+        size: page.size === 'landscape' ? ('landscape' as const) : ('portrait' as const),
+      };
+    })
+    .filter((page: RecipePlanPage | null): page is RecipePlanPage => Boolean(page));
+  return pages.length ? { pages } : undefined;
+}
+
 function normalizeChapter(raw: any, fallbackRecipe: ScrollRecipe): ScrollChapter | null {
   if (!raw || typeof raw !== 'object') return null;
   const title = asString(raw.title).trim();
@@ -638,6 +673,13 @@ function normalizeChapter(raw: any, fallbackRecipe: ScrollRecipe): ScrollChapter
     variants: variants.length ? variants : undefined,
     activeVariantId: variants.some((variant) => variant.id === active) ? active : undefined,
     lastReadPage: raw.lastReadPage != null ? Math.max(0, Math.round(asNumber(raw.lastReadPage))) : undefined,
+    status:
+      raw.status === 'drawing' || raw.status === 'partial' || raw.status === 'done'
+        ? raw.status
+        : undefined,
+    plan: normalizePlan(raw.plan),
+    planWidth: raw.planWidth != null ? Math.max(0, Math.round(asNumber(raw.planWidth))) : undefined,
+    planHeight: raw.planHeight != null ? Math.max(0, Math.round(asNumber(raw.planHeight))) : undefined,
     createdAt: asNumber(raw.createdAt, Date.now()),
     recipe: normalizeRecipe(raw.recipe, fallbackRecipe),
   };
@@ -1390,6 +1432,31 @@ export async function generateChapterRewrite(
   }
 }
 
+/** 一页生成完就写进章节并落库；中途退出也不会丢已经画好的页。 */
+async function appendChapterPage(
+  workId: string,
+  chapterId: string,
+  page: RecipePage,
+): Promise<boolean> {
+  if (!page.path) return false;
+  const liveWork = scroll.works.find((item) => item.id === workId);
+  const liveChapter = liveWork?.chapters.find((item) => item.id === chapterId);
+  if (!liveWork || !liveChapter) return false;
+  if (liveChapter.pages.some((item) => item.path === page.path)) return false;
+  liveChapter.pages.push({ path: page.path, texts: extractPageTexts(page.prompt) });
+  liveChapter.status = 'drawing';
+  if (!liveWork.cover) liveWork.cover = imageSrc(page.path);
+  liveWork.updatedAt = Date.now();
+  await persist();
+  return true;
+}
+
+/** 这一话是否还没画完、可以继续。 */
+export function chapterNeedsResume(chapter: ScrollChapter): boolean {
+  const total = chapter.plan?.pages.length ?? 0;
+  return total > 0 && chapter.status !== 'done' && chapter.pages.length < total;
+}
+
 export async function generateScrollChapter(
   work: ScrollWork,
   floors: number[],
@@ -1420,6 +1487,10 @@ export async function generateScrollChapter(
   scrollGen.error = '';
   scrollGen.workId = work.id;
 
+  let created: ScrollChapter | null = null;
+  const findWork = (): ScrollWork | null =>
+    scroll.works.find((item) => item.id === work.id) ?? null;
+
   try {
     const px = workPageSize(work.recipe);
     const result = await generateFromRecipe(
@@ -1445,47 +1516,217 @@ export async function generateScrollChapter(
           scrollGen.page = progress.page ?? 0;
           scrollGen.pages = progress.pages ?? 0;
         },
+        // 提示词一出来就先建章节并落库：后面哪一页失败/退出，这一话都还在。
+        onPlan: async (plan) => {
+          if (created) return;
+          const liveWork = findWork();
+          if (!liveWork) throw new Error('这本画卷在生成期间被删除或重新读取了');
+          const chapter: ScrollChapter = {
+            id: uid('chapter'),
+            title: `第${liveWork.chapters.length + 1}话`,
+            floors: [...floors],
+            pages: [],
+            status: 'drawing',
+            plan,
+            planWidth: px?.width,
+            planHeight: px?.height,
+            createdAt: Date.now(),
+            recipe: { ...liveWork.recipe },
+          };
+          liveWork.chapters.push(chapter);
+          sortChapters(liveWork);
+          liveWork.updatedAt = Date.now();
+          created = chapter;
+          scrollGen.pages = plan.pages.length;
+          await persist();
+          showToast(`提示词好了：${plan.pages.length} 页，开始一页一页画`, 'success', 5000);
+        },
+        onPage: async (page, index, total) => {
+          if (!created) return;
+          await appendChapterPage(work.id, created.id, page);
+          scrollGen.page = Math.max(scrollGen.page, index + 1);
+          scrollGen.pages = total;
+        },
       },
     );
     checkPageSize(result.pages, px);
 
-    const now = Date.now();
-    const pages: ScrollPage[] = result.pages
-      .filter((page) => Boolean(page.path))
-      .map((page) => ({ path: page.path!, texts: extractPageTexts(page.prompt) }));
-    if (!pages.length) throw new Error('图已经生成，但落盘失败，没有可加入画卷的页');
-
-    // 生成期间画卷可能被重新读取；必须挂回当前数组里的同一本，不能再往旧对象上挂。
-    const liveWork = scroll.works.find((item) => item.id === work.id);
+    const liveWork = findWork();
     if (!liveWork) {
       throw new Error('这本画卷在生成期间被删除或重新读取了；图片还在柏宝绘，未写入画卷');
     }
-    const chapter: ScrollChapter = {
-      id: uid('chapter'),
-      title: `第${liveWork.chapters.length + 1}话`,
-      floors: [...floors],
-      pages,
-      createdAt: now,
-      recipe: { ...liveWork.recipe },
-    };
-    liveWork.chapters.push(chapter);
-    sortChapters(liveWork);
-    liveWork.updatedAt = now;
-    if (!liveWork.cover) liveWork.cover = imageSrc(pages[0].path);
+
+    const chapterNow = created as ScrollChapter | null;
+    if (!chapterNow) {
+      // 旧版百宝绘没有 onPlan/onPage：退化成“全部画完再一次性加入”。
+      const pages: ScrollPage[] = result.pages
+        .filter((page) => Boolean(page.path))
+        .map((page) => ({ path: page.path!, texts: extractPageTexts(page.prompt) }));
+      if (!pages.length) throw new Error('图已经生成，但落盘失败，没有可加入画卷的页');
+      const chapter: ScrollChapter = {
+        id: uid('chapter'),
+        title: `第${liveWork.chapters.length + 1}话`,
+        floors: [...floors],
+        pages,
+        status: 'done',
+        createdAt: Date.now(),
+        recipe: { ...liveWork.recipe },
+      };
+      liveWork.chapters.push(chapter);
+      sortChapters(liveWork);
+      liveWork.updatedAt = Date.now();
+      if (!liveWork.cover) liveWork.cover = imageSrc(pages[0].path);
+      created = chapter;
+    } else {
+      // onPage 可能因为旧版/异常漏掉几页：以最终结果补齐，并按 path 去重。
+      for (const page of result.pages) await appendChapterPage(work.id, chapterNow.id, page);
+      const liveChapter = liveWork.chapters.find((item) => item.id === chapterNow.id) ?? null;
+      if (liveChapter) {
+        liveChapter.status = 'done';
+        delete liveChapter.plan;
+        delete liveChapter.planWidth;
+        delete liveChapter.planHeight;
+        created = liveChapter;
+      }
+      liveWork.updatedAt = Date.now();
+    }
+
     const saved = await persist();
+    const finalChapter = created;
+    if (!finalChapter) throw new Error('章节没有写进画卷');
     showToast(
       saved
-        ? `画完了：${chapterDisplayTitle(liveWork, chapter)} · ${pages.length} 页，已写入「画卷」《${liveWork.title}》`
-        : `图画完了，但画卷目录没保存。图片在「${workFolderName(liveWork)}」，先别关页面，点顶部「重新保存」。`,
+        ? `画完了：${chapterDisplayTitle(liveWork, finalChapter)} · ${finalChapter.pages.length} 页`
+        : '图画完了，但画卷目录没保存。先别关页面，点顶部「重新保存」。',
       saved ? 'success' : 'error',
       saved ? 6000 : 12000,
     );
-    return chapter;
+    return finalChapter;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     scrollGen.error = message;
+    if (created) {
+      const liveWork = findWork();
+      const liveChapter = liveWork?.chapters.find((item) => item.id === created!.id) ?? null;
+      if (liveChapter) {
+        liveChapter.status = 'partial';
+        liveWork!.updatedAt = Date.now();
+      }
+      await persist();
+      const done = liveChapter?.pages.length ?? 0;
+      const total = liveChapter?.plan?.pages.length ?? 0;
+      showToast(
+        `画到 ${done}/${total} 页时停了：${message}。已画的页都保存了，可以点「继续画」接着画。`,
+        'warning',
+        12000,
+      );
+      return liveChapter;
+    }
     showToast(message, 'error');
     return null;
+  } finally {
+    scrollGen.running = false;
+    scrollGen.phase = '';
+    scrollGen.page = 0;
+    scrollGen.pages = 0;
+    controller = null;
+  }
+}
+
+/** 用章节里保存的 plan 从缺的那页继续画，不重跑 LLM。 */
+export async function resumeChapter(
+  work: ScrollWork,
+  chapter: ScrollChapter,
+): Promise<ScrollChapter | null> {
+  if (scrollGen.running) {
+    showToast('已有话正在画，等它结束再继续', 'warning');
+    return null;
+  }
+  if (!chapter.plan?.pages.length) {
+    showToast('这一话没有可续画的计划，只能重画', 'warning');
+    return null;
+  }
+  const plan = chapter.plan;
+  controller = new AbortController();
+  scrollGen.running = true;
+  scrollGen.phase = '正在继续画…';
+  scrollGen.page = chapter.pages.length;
+  scrollGen.pages = plan.pages.length;
+  scrollGen.error = '';
+  scrollGen.workId = work.id;
+
+  const findWork = (): ScrollWork | null =>
+    scroll.works.find((item) => item.id === work.id) ?? null;
+
+  try {
+    const px =
+      chapter.planWidth && chapter.planHeight
+        ? { width: chapter.planWidth, height: chapter.planHeight }
+        : workPageSize(work.recipe);
+    await generateFromRecipe(
+      {
+        floors: [...chapter.floors],
+        presetId: work.recipe.presetId,
+        artistId: work.recipe.artistId,
+        size: work.recipe.size === 'auto' ? undefined : work.recipe.size,
+        width: px?.width,
+        height: px?.height,
+        plan,
+        startIndex: chapter.pages.length,
+        group: workGroupName(work),
+        note: work.note || undefined,
+        save: true,
+      },
+      {
+        signal: controller.signal,
+        onProgress: (progress) => {
+          scrollGen.phase = progressText(progress);
+          scrollGen.page = progress.page ?? scrollGen.page;
+          scrollGen.pages = progress.pages ?? plan.pages.length;
+        },
+        onPage: async (page, index, total) => {
+          await appendChapterPage(work.id, chapter.id, page);
+          scrollGen.page = Math.max(scrollGen.page, index + 1);
+          scrollGen.pages = total;
+        },
+      },
+    );
+
+    const liveWork = findWork();
+    const liveChapter = liveWork?.chapters.find((item) => item.id === chapter.id) ?? null;
+    if (liveChapter) {
+      liveChapter.status = 'done';
+      delete liveChapter.plan;
+      delete liveChapter.planWidth;
+      delete liveChapter.planHeight;
+    }
+    if (liveWork) liveWork.updatedAt = Date.now();
+    const saved = await persist();
+    if (liveChapter) {
+      showToast(
+        saved
+          ? `画完了：${chapterDisplayTitle(liveWork!, liveChapter)} · ${liveChapter.pages.length} 页`
+          : '图画完了，但画卷目录没保存。先别关页面，点顶部「重新保存」。',
+        saved ? 'success' : 'error',
+        saved ? 6000 : 12000,
+      );
+    }
+    return liveChapter;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    scrollGen.error = message;
+    const liveWork = findWork();
+    const liveChapter = liveWork?.chapters.find((item) => item.id === chapter.id) ?? null;
+    if (liveChapter) liveChapter.status = 'partial';
+    if (liveWork) liveWork.updatedAt = Date.now();
+    await persist();
+    const done = liveChapter?.pages.length ?? chapter.pages.length;
+    showToast(
+      `继续画到 ${done}/${plan.pages.length} 页时停了：${message}。已画的页都在。`,
+      'warning',
+      12000,
+    );
+    return liveChapter;
   } finally {
     scrollGen.running = false;
     scrollGen.phase = '';
