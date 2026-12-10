@@ -49,6 +49,14 @@ const icons: Record<string, string[]> = {
   moon: ['M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z'],
   // 画卷的标识：一枚印章，不是画笔/调色板/书本。
   seal: ['M7 3h10v4H7z', 'M5 7h14v14H5z', 'M9 12h6', 'M9 16h4'],
+  // 留声：唱片 + 声波。
+  record: ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z', 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z', 'M12 3v2', 'M4.6 7.5l1.7 1', 'M19.4 7.5l-1.7 1'],
+  headphones: ['M4 14v-2a8 8 0 0 1 16 0v2', 'M4 14h3v6H5a1 1 0 0 1-1-1v-5Z', 'M20 14h-3v6h2a1 1 0 0 0 1-1v-5Z'],
+  pause: ['M9 5v14', 'M15 5v14'],
+  skipBack: ['M19 5l-10 7 10 7V5Z', 'M6 5v14'],
+  skipForward: ['M5 5l10 7-10 7V5Z', 'M18 5v14'],
+  mic: ['M12 15a4 4 0 0 0 4-4V6a4 4 0 1 0-8 0v5a4 4 0 0 0 4 4Z', 'M5 11a7 7 0 0 0 14 0', 'M12 18v3'],
+  imagePlus: ['M4 5h16v14H4z', 'M8.5 11a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z', 'M4 16l5-4 4 3 3-2 4 4', 'M17 5v4', 'M15 7h4'],
 };
 
 const paths = (name: string): string[] => icons[name] || icons.image;

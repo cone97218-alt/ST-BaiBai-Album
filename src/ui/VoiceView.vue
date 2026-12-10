@@ -1,0 +1,1025 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { imageSrc } from '@/core/cover';
+import { hostWindow } from '@/core/env';
+import { getRecipeBackendStatus } from '@/core/recipe';
+import { settings } from '@/core/settings';
+import {
+  generateVoiceBackgrounds,
+  generateVoiceScript,
+  imageRecipeReady,
+  listImagePresets,
+  listVoiceArtists,
+  listVoiceTemplates,
+  textGenReady,
+  type VoiceTemplate,
+} from '@/core/voiceApi';
+import {
+  createVoiceWork,
+  currentVoiceWork,
+  deleteVoiceWork,
+  loadVoiceWorks,
+  updateVoiceWork,
+  voice,
+  type VoiceWork,
+} from '@/state/voice';
+import {
+  bindVoiceWork,
+  nextVoiceLine,
+  player,
+  playVoice,
+  previousVoiceLine,
+  stopVoice,
+  toggleVoice,
+} from '@/state/voicePlayer';
+import { formatShortDate } from './format';
+import Icon from './Icon.vue';
+import TextPresetEditor from './TextPresetEditor.vue';
+import VoiceStage from './VoiceStage.vue';
+import { showToast } from './uiState';
+
+const mode = ref<'create' | 'library'>('create');
+const templates = ref<VoiceTemplate[]>([]);
+const templatesError = ref('');
+const selectedPresetId = ref('');
+const brief = ref('');
+const seed = ref(randomSeed());
+const channel = ref<'sub' | 'main'>(settings.voiceChannel);
+const imagePresets = ref<ReturnType<typeof listImagePresets>>([]);
+const artists = ref<ReturnType<typeof listVoiceArtists>>([]);
+
+function refreshImageOptions(): void {
+  let backend: string | null = null;
+  try {
+    backend = getRecipeBackendStatus()?.backend ?? null;
+  } catch {
+    backend = null;
+  }
+  imagePresets.value = listImagePresets().filter(
+    item => item.mode === 'single' && (!backend || item.backend === backend),
+  );
+  artists.value = listVoiceArtists();
+  if (settings.voicePresetId && !imagePresets.value.some(item => item.id === settings.voicePresetId)) {
+    settings.voicePresetId = '';
+  }
+  if (settings.voiceArtistId && !artists.value.some(item => item.id === settings.voiceArtistId)) {
+    settings.voiceArtistId = '';
+  }
+}
+const imageProgress = ref('');
+const bgIndex = ref(0);
+const stageRef = ref<InstanceType<typeof VoiceStage>>();
+const linesEl = ref<HTMLElement>();
+const bgConfirm = ref(false);
+const editorOpen = ref(false);
+let busyController: AbortController | null = null;
+
+const current = computed(() => currentVoiceWork.value);
+const lines = computed(() => current.value?.script.lines ?? []);
+const activeLine = computed(() => lines.value[player.index] ?? null);
+const backgrounds = computed(() => current.value?.backgrounds ?? []);
+const bgSrc = computed(() => {
+  const bg = backgrounds.value[bgIndex.value] || backgrounds.value[0];
+  return bg?.path ? imageSrc(bg.path) : '';
+});
+const selectedTemplate = computed(() => templates.value.find(item => item.id === selectedPresetId.value) ?? null);
+const canGenerate = computed(() => textGenReady() && Boolean(selectedPresetId.value) && voice.busy !== 'text');
+
+function randomSeed(): number {
+  return Math.floor(Math.random() * 1_000_000);
+}
+
+function refreshTemplates(): void {
+  templates.value = listVoiceTemplates();
+  templatesError.value = templates.value.length ? '' : '柏宝绘还没有文字预设：请先更新柏宝绘，或点右上角「编辑预设」新建一套。';
+  if (!templates.value.some(item => item.id === selectedPresetId.value)) {
+    selectedPresetId.value = templates.value[0]?.id ?? '';
+  }
+}
+
+function onPresetSaved(id: string): void {
+  refreshTemplates();
+  if (templates.value.some(item => item.id === id)) selectedPresetId.value = id;
+}
+
+function closePresetEditor(): void {
+  editorOpen.value = false;
+  refreshTemplates();
+}
+
+function cancelBusy(): void {
+  busyController?.abort();
+  busyController = null;
+  voice.busy = '';
+  imageProgress.value = '';
+}
+
+async function generate(): Promise<void> {
+  if (!canGenerate.value) return;
+  if (!textGenReady()) {
+    showToast('请先把柏宝绘更新到带文字生成接口的版本', 'warning');
+    return;
+  }
+  stopVoice();
+  voice.error = '';
+  voice.busy = 'text';
+  busyController = new AbortController();
+  try {
+    const result = await generateVoiceScript({
+      presetId: selectedPresetId.value,
+      brief: brief.value.trim(),
+      seed: seed.value,
+      channel: channel.value,
+      signal: busyController.signal,
+    });
+    const work = createVoiceWork({
+      script: result.script,
+      presetId: selectedPresetId.value,
+      presetName: selectedTemplate.value?.name ?? '',
+      brief: brief.value.trim(),
+      seed: seed.value,
+    });
+    bindVoiceWork(work);
+    showToast(`已生成「${work.title}」，共 ${work.script.lines.length} 句`, 'success');
+  } catch (error) {
+    if ((error as { name?: string })?.name !== 'AbortError') {
+      voice.error = error instanceof Error ? error.message : String(error);
+    }
+  } finally {
+    voice.busy = '';
+    busyController = null;
+  }
+}
+
+async function generateBackgrounds(): Promise<void> {
+  const work = current.value;
+  if (!work) return;
+  if (!imageRecipeReady()) {
+    showToast('请先把柏宝绘更新到带「从文字出图」接口的版本', 'warning');
+    return;
+  }
+  let backend: string | null = null;
+  try {
+    backend = getRecipeBackendStatus()?.backend ?? null;
+  } catch {
+    backend = null;
+  }
+  const preset =
+    imagePresets.value.find(item => item.id === settings.voicePresetId) ??
+    imagePresets.value.find(item => !backend || item.backend === backend) ??
+    imagePresets.value[0];
+  if (!preset) {
+    showToast('柏宝绘里没有可用的单图提示词预设', 'warning');
+    return;
+  }
+  bgConfirm.value = false;
+  voice.busy = 'image';
+  voice.error = '';
+  imageProgress.value = '准备中…';
+  busyController = new AbortController();
+  try {
+    const text = work.script.lines.map(line => `${line.speaker}：${line.text}`).join('\n');
+    const backgrounds = await generateVoiceBackgrounds({
+      text,
+      title: work.title,
+      layout: work.script.layout,
+      presetId: preset.id,
+      artistId: settings.voiceArtistId || undefined,
+      pages: settings.voiceBgCount,
+      signal: busyController.signal,
+      onProgress: progress => {
+        imageProgress.value =
+          progress.phase === 'tagging'
+            ? '正在从文稿提炼画面…'
+            : progress.page && progress.pages
+              ? `正在画第 ${progress.page} / ${progress.pages} 张…`
+              : '正在出图…';
+      },
+    });
+    updateVoiceWork(work.id, { backgrounds });
+    bgIndex.value = 0;
+    showToast(`背景图已生成 ${backgrounds.length} 张`, 'success');
+  } catch (error) {
+    if ((error as { name?: string })?.name !== 'AbortError') {
+      voice.error = error instanceof Error ? error.message : String(error);
+    }
+  } finally {
+    voice.busy = '';
+    imageProgress.value = '';
+    busyController = null;
+  }
+}
+
+function openWork(id: string): void {
+  const work = voice.works.find(item => item.id === id);
+  if (!work) return;
+  stopVoice();
+  bgConfirm.value = false;
+  voice.currentId = work.id;
+  bgIndex.value = 0;
+  bindVoiceWork(work);
+  void nextTick(scrollActiveLine);
+}
+
+function backToLibrary(): void {
+  stopVoice();
+  bgConfirm.value = false;
+  voice.currentId = '';
+  mode.value = 'library';
+}
+
+function onToggle(): void {
+  const work = current.value;
+  if (!work) return;
+  if (player.workId !== work.id) bindVoiceWork(work);
+  toggleVoice();
+}
+
+function playLine(index: number): void {
+  const work = current.value;
+  if (!work) return;
+  if (player.workId !== work.id) bindVoiceWork(work);
+  void playVoice(index);
+}
+
+function scrollActiveLine(): void {
+  const box = linesEl.value;
+  if (!box) return;
+  const active = box.querySelector<HTMLElement>('.is-active');
+  active?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
+function confirmDelete(work: VoiceWork): void {
+  const ok = hostWindow.confirm(`删除「${work.title}」？背景图会保留在柏宝绘图库，可在那里手动删除。`);
+  if (!ok) return;
+  stopVoice();
+  void deleteVoiceWork(work.id);
+  showToast('作品已删除', 'info');
+}
+
+watch(
+  () => player.index,
+  () => {
+    void nextTick(scrollActiveLine);
+  },
+);
+
+watch(channel, value => {
+  settings.voiceChannel = value;
+});
+
+watch(
+  () => settings.voiceChannel,
+  value => {
+    if (channel.value !== value) channel.value = value;
+  },
+);
+
+watch(bgConfirm, open => {
+  if (open) refreshImageOptions();
+});
+
+watch(
+  () => current.value?.id,
+  id => {
+    if (id) bindVoiceWork(current.value!);
+  },
+);
+
+onMounted(async () => {
+  await loadVoiceWorks();
+  refreshTemplates();
+  refreshImageOptions();
+  if (voice.currentId && current.value) bindVoiceWork(current.value);
+  // 插件加载顺序不固定：柏宝绘晚到时，模板列表要能自己补上。
+  hostWindow.addEventListener('st-baibai-image:ready', refreshTemplates, { once: true });
+});
+
+onBeforeUnmount(() => {
+  hostWindow.removeEventListener('st-baibai-image:ready', refreshTemplates);
+  busyController?.abort();
+  stopVoice();
+});
+</script>
+
+<template>
+  <div class="bba-voice-view">
+    <!-- 没有打开作品：新建 / 作品库 -->
+    <div v-if="!current" class="bba-voice-home">
+      <div class="bba-voice-switch" role="tablist">
+        <button type="button" :class="{ 'is-on': mode === 'create' }" @click="mode = 'create'">新建</button>
+        <button type="button" :class="{ 'is-on': mode === 'library' }" @click="mode = 'library'">作品库 {{ voice.works.length }}</button>
+      </div>
+
+      <section v-if="mode === 'create'" class="bba-voice-create">
+        <header class="bba-voice-create-head">
+          <div>
+            <h2>想听一段什么？</h2>
+            <p>选一个模板，留一句要求；文稿由柏宝绘写，声音由小手机配，背景图从文稿里画。</p>
+          </div>
+          <button type="button" class="bba-voice-edit-presets" @click="editorOpen = true">
+            <Icon name="edit" :size="13" /> 编辑预设
+          </button>
+        </header>
+
+        <div v-if="templates.length" class="bba-voice-templates">
+          <button
+            v-for="item in templates"
+            :key="item.id"
+            type="button"
+            class="bba-voice-template"
+            :class="{ 'is-on': item.id === selectedPresetId }"
+            @click="selectedPresetId = item.id"
+          >
+            <strong>{{ item.name }}</strong>
+            <small>{{ item.output === 'json' ? '结构化文稿' : '纯文本' }}</small>
+          </button>
+        </div>
+        <p v-else class="bba-voice-hint">{{ templatesError }}</p>
+
+        <textarea
+          v-model="brief"
+          class="bba-voice-brief"
+          rows="4"
+          placeholder="临时要求，例如：雨夜便利店，两个人，十分钟；或者留空让模板自己挑场景。"
+        />
+
+        <div class="bba-voice-options">
+          <label class="bba-voice-field">
+            <span>种子</span>
+            <input v-model.number="seed" type="number" min="0" step="1" />
+            <button type="button" class="bba-voice-mini" @click="seed = randomSeed()">换一个</button>
+          </label>
+          <label class="bba-voice-field">
+            <span>文稿渠道</span>
+            <select v-model="channel">
+              <option value="sub">柏宝绘副 API</option>
+              <option value="main">酒馆主 API</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="bba-voice-actions">
+          <button v-if="voice.busy === 'text'" type="button" class="bba-voice-ghost" @click="cancelBusy">取消</button>
+          <button v-else type="button" class="bba-voice-primary" :disabled="!canGenerate" @click="generate">
+            <Icon name="sparkles" :size="15" /> 生成文稿
+          </button>
+          <span v-if="voice.busy === 'text'" class="bba-voice-hint">正在写稿，通常要十几秒…</span>
+        </div>
+
+        <p v-if="voice.error" class="bba-voice-error">{{ voice.error }}</p>
+        <p v-if="!textGenReady()" class="bba-voice-hint">
+          需要柏宝绘 0.6.0+（`generateText`）。更新后这里会自动出现模板。
+        </p>
+      </section>
+
+      <section v-else class="bba-voice-library">
+        <div v-if="voice.loading" class="bba-voice-hint">正在读作品库…</div>
+        <article v-for="work in voice.works" :key="work.id" class="bba-voice-work" @click="openWork(work.id)">
+          <div class="bba-voice-work-main">
+            <h3>{{ work.title }}</h3>
+            <p>
+              {{ work.script.lines.length }} 句 · {{ work.backgrounds.length }} 张背景 · {{ formatShortDate(work.createdAt) }}
+              <span v-if="work.script.summary"> · {{ work.script.summary }}</span>
+            </p>
+          </div>
+          <button type="button" class="bba-voice-work-del" @click.stop="confirmDelete(work)">删除</button>
+        </article>
+        <p v-if="!voice.works.length && !voice.loading" class="bba-voice-hint">还没有作品。先去「新建」生成一篇。</p>
+      </section>
+    </div>
+
+    <!-- 作品页 -->
+    <div v-else class="bba-voice-reader">
+      <div class="bba-voice-stage-wrap">
+        <VoiceStage ref="stageRef" :src="bgSrc" />
+        <div class="bba-voice-stage-top">
+          <button type="button" class="bba-voice-chip" @click="backToLibrary">
+            <Icon name="chevronLeft" :size="14" /> 返回
+          </button>
+          <strong class="bba-voice-stage-title">{{ current.title }}</strong>
+          <button
+            v-if="backgrounds.length < 3"
+            type="button"
+            class="bba-voice-chip"
+            :disabled="voice.busy === 'image'"
+            @click="bgConfirm = true"
+          >
+            <Icon name="imagePlus" :size="14" />
+            {{ voice.busy === 'image' ? '出图中' : '生成背景' }}
+          </button>
+        </div>
+
+        <div v-if="backgrounds.length > 1" class="bba-voice-bg-dots">
+          <button
+            v-for="(bg, i) in backgrounds"
+            :key="bg.path || i"
+            type="button"
+            :class="{ 'is-on': i === bgIndex }"
+            :aria-label="`第 ${i + 1} 张背景`"
+            @click="bgIndex = i"
+          />
+        </div>
+
+        <button v-if="bgSrc" type="button" class="bba-voice-reset" @click="stageRef?.reset()">重擦</button>
+
+        <div class="bba-voice-overlay">
+          <span class="bba-voice-speaker">{{ activeLine?.speaker || '旁白' }}</span>
+          <p class="bba-voice-text">{{ activeLine?.text || '点播放，从第一句开始。' }}</p>
+        </div>
+
+        <div v-if="bgConfirm" class="bba-voice-confirm" @click.self="bgConfirm = false">
+          <div class="bba-voice-confirm-card">
+            <strong>生成 {{ settings.voiceBgCount }} 张背景？</strong>
+            <p>用柏宝绘的图片预设和画师串出图，可能消耗额度；图会存进柏宝绘图库的「留声_{{ current.title }}」目录。</p>
+            <div class="bba-voice-confirm-options">
+              <label>
+                <span>图片预设</span>
+                <select v-model="settings.voicePresetId">
+                  <option value="">自动（当前后端第一个单图预设）</option>
+                  <option v-for="preset in imagePresets" :key="preset.id" :value="preset.id">{{ preset.name }}</option>
+                </select>
+              </label>
+              <label>
+                <span>画师串</span>
+                <select v-model="settings.voiceArtistId">
+                  <option value="">当前画师串</option>
+                  <option v-for="artist in artists" :key="artist.id" :value="artist.id">{{ artist.name }}</option>
+                </select>
+              </label>
+              <label>
+                <span>张数</span>
+                <select v-model.number="settings.voiceBgCount">
+                  <option :value="2">2 张</option>
+                  <option :value="3">3 张</option>
+                </select>
+              </label>
+            </div>
+            <div class="bba-voice-confirm-actions">
+              <button type="button" class="bba-voice-ghost" @click="bgConfirm = false">先不</button>
+              <button type="button" class="bba-voice-primary" @click="generateBackgrounds">开始出图</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="voice.busy === 'image'" class="bba-voice-progress">{{ imageProgress || '正在出图…' }}</div>
+
+      <div class="bba-voice-controls">
+        <button type="button" class="bba-voice-control" aria-label="上一句" @click="previousVoiceLine">
+          <Icon name="skipBack" :size="16" />
+        </button>
+        <button type="button" class="bba-voice-play" :aria-label="player.phase === 'playing' ? '暂停' : '播放'" @click="onToggle">
+          <Icon :name="player.phase === 'playing' ? 'pause' : 'play'" :size="18" />
+        </button>
+        <button type="button" class="bba-voice-control" aria-label="下一句" @click="nextVoiceLine">
+          <Icon name="skipForward" :size="16" />
+        </button>
+        <span class="bba-voice-count">{{ lines.length ? player.index + 1 : 0 }} / {{ lines.length }}</span>
+        <button type="button" class="bba-voice-control" aria-label="停止" @click="stopVoice">
+          <Icon name="close" :size="15" />
+        </button>
+      </div>
+
+      <div ref="linesEl" class="bba-voice-lines">
+        <button
+          v-for="(line, index) in lines"
+          :key="index"
+          type="button"
+          class="bba-voice-line"
+          :class="{ 'is-active': index === player.index }"
+          @click="playLine(index)"
+        >
+          <span>{{ line.speaker }}</span>
+          <p>{{ line.text }}</p>
+        </button>
+      </div>
+
+      <p v-if="player.error" class="bba-voice-error">{{ player.error }}</p>
+      <p v-if="voice.error" class="bba-voice-error">{{ voice.error }}</p>
+    </div>
+
+    <TextPresetEditor :open="editorOpen" @close="closePresetEditor" @saved="onPresetSaved" />
+  </div>
+</template>
+
+<style scoped>
+.bba-voice-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.bba-voice-home {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px 22px;
+}
+
+.bba-voice-switch {
+  display: inline-flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(var(--bba-ink-rgb), 0.06);
+  margin-bottom: 14px;
+}
+.bba-voice-switch button {
+  border: 0;
+  background: none;
+  color: var(--bba-dim);
+  font-size: 12px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.bba-voice-switch button.is-on {
+  background: var(--bba-accent);
+  color: var(--bba-strong-text);
+  font-weight: 600;
+}
+
+.bba-voice-create-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.bba-voice-create-head > div {
+  min-width: 0;
+}
+.bba-voice-edit-presets {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--bba-panel-border);
+  border-radius: 8px;
+  background: rgba(var(--bba-ink-rgb), 0.04);
+  color: var(--bba-text);
+  font: inherit;
+  font-size: 11px;
+  padding: 5px 9px;
+  cursor: pointer;
+}
+.bba-voice-create-head h2 {
+  margin: 0 0 4px;
+  font-size: 20px;
+  color: var(--bba-text-strong);
+}
+.bba-voice-create-head p {
+  margin: 0 0 14px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--bba-dim);
+}
+
+.bba-voice-templates {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.bba-voice-template {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  text-align: left;
+  padding: 10px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--bba-panel-border);
+  background: rgba(var(--bba-ink-rgb), 0.035);
+  color: var(--bba-text);
+  cursor: pointer;
+}
+.bba-voice-template strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.bba-voice-template small {
+  font-size: 10px;
+  color: var(--bba-dim);
+}
+.bba-voice-template.is-on {
+  border-color: var(--bba-accent-line);
+  background: var(--bba-accent-soft);
+}
+
+.bba-voice-brief {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 88px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--bba-panel-border);
+  background: rgba(var(--bba-ink-rgb), 0.035);
+  color: var(--bba-text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.bba-voice-brief:focus {
+  outline: none;
+  border-color: var(--bba-accent-line);
+}
+
+.bba-voice-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 12px 0;
+}
+.bba-voice-field {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  color: var(--bba-dim);
+}
+.bba-voice-field input,
+.bba-voice-field select {
+  width: 108px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  border: 1px solid var(--bba-panel-border);
+  background: var(--bba-panel-solid);
+  color: var(--bba-text);
+  font: inherit;
+  font-size: 12px;
+}
+.bba-voice-mini {
+  border: 0;
+  background: rgba(var(--bba-ink-rgb), 0.07);
+  color: var(--bba-text);
+  border-radius: 8px;
+  padding: 5px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.bba-voice-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.bba-voice-primary,
+.bba-voice-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 10px;
+  padding: 9px 16px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.bba-voice-primary {
+  background: var(--bba-accent);
+  color: var(--bba-strong-text);
+}
+.bba-voice-primary:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.bba-voice-ghost {
+  background: rgba(var(--bba-ink-rgb), 0.07);
+  color: var(--bba-text);
+}
+
+.bba-voice-hint {
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--bba-dim);
+}
+.bba-voice-error {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--bba-danger);
+}
+
+.bba-voice-library {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bba-voice-work {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 13px;
+  border-radius: 12px;
+  border: 1px solid var(--bba-panel-border);
+  background: rgba(var(--bba-ink-rgb), 0.035);
+  cursor: pointer;
+}
+.bba-voice-work-main {
+  flex: 1;
+  min-width: 0;
+}
+.bba-voice-work h3 {
+  margin: 0 0 3px;
+  font-size: 14px;
+  color: var(--bba-text-strong);
+}
+.bba-voice-work p {
+  margin: 0;
+  font-size: 11px;
+  color: var(--bba-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bba-voice-work-del {
+  flex: none;
+  border: 0;
+  background: none;
+  color: var(--bba-dim);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 4px 6px;
+}
+.bba-voice-work-del:hover {
+  color: var(--bba-danger);
+}
+
+/* —— 作品页 —— */
+.bba-voice-reader {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.bba-voice-stage-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 240px;
+  overflow: hidden;
+}
+.bba-voice-stage-top {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 3;
+}
+.bba-voice-stage-title {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+  font-size: 13px;
+  color: #fff;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bba-voice-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  border-radius: 999px;
+  padding: 6px 10px;
+  background: rgba(0, 0, 0, 0.42);
+  color: #fff;
+  font: inherit;
+  font-size: 11.5px;
+  backdrop-filter: blur(8px);
+  cursor: pointer;
+}
+.bba-voice-chip:disabled {
+  opacity: 0.6;
+}
+.bba-voice-bg-dots {
+  position: absolute;
+  top: 46px;
+  right: 12px;
+  display: flex;
+  gap: 5px;
+  z-index: 3;
+}
+.bba-voice-bg-dots button {
+  width: 7px;
+  height: 7px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.35);
+  cursor: pointer;
+}
+.bba-voice-bg-dots button.is-on {
+  background: #fff;
+}
+.bba-voice-reset {
+  position: absolute;
+  right: 12px;
+  bottom: 82px;
+  z-index: 3;
+  border: 0;
+  border-radius: 999px;
+  padding: 5px 10px;
+  background: rgba(0, 0, 0, 0.4);
+  color: rgba(255, 255, 255, 0.82);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.bba-voice-overlay {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 46px 20px 18px;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.68), rgba(0, 0, 0, 0));
+  pointer-events: none;
+  z-index: 2;
+}
+.bba-voice-speaker {
+  display: inline-block;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.62);
+  margin-bottom: 4px;
+}
+.bba-voice-text {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.6;
+  color: #fff;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.5);
+  max-height: 5.2em;
+  overflow: hidden;
+}
+.bba-voice-confirm {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.5);
+  padding: 20px;
+}
+.bba-voice-confirm-card {
+  width: min(360px, 100%);
+  border-radius: 14px;
+  padding: 16px;
+  background: var(--bba-panel-solid);
+  border: 1px solid var(--bba-panel-border);
+  box-shadow: var(--bba-shadow-panel);
+}
+.bba-voice-confirm-card strong {
+  font-size: 14px;
+  color: var(--bba-text-strong);
+}
+.bba-voice-confirm-card p {
+  margin: 8px 0 14px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--bba-dim);
+}
+.bba-voice-confirm-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.bba-voice-confirm-options label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--bba-dim);
+}
+.bba-voice-confirm-options span {
+  flex: none;
+  width: 54px;
+}
+.bba-voice-confirm-options select {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 7px;
+  border-radius: 8px;
+  border: 1px solid var(--bba-panel-border);
+  background: var(--bba-panel-solid);
+  color: var(--bba-text);
+  font: inherit;
+  font-size: 11.5px;
+}
+.bba-voice-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.bba-voice-progress {
+  flex: none;
+  padding: 6px 14px;
+  font-size: 11px;
+  color: var(--bba-dim);
+  background: rgba(var(--bba-ink-rgb), 0.03);
+}
+
+.bba-voice-controls {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--bba-line);
+  background: var(--bba-bar-bg);
+}
+.bba-voice-control,
+.bba-voice-play {
+  display: grid;
+  place-items: center;
+  border: 0;
+  cursor: pointer;
+}
+.bba-voice-control {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: rgba(var(--bba-ink-rgb), 0.06);
+  color: var(--bba-text);
+}
+.bba-voice-play {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--bba-accent);
+  color: var(--bba-strong-text);
+}
+.bba-voice-count {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--bba-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.bba-voice-lines {
+  flex: 0 0 34%;
+  min-height: 96px;
+  overflow-y: auto;
+  padding: 8px 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.bba-voice-line {
+  display: flex;
+  gap: 9px;
+  text-align: left;
+  border: 0;
+  border-radius: 9px;
+  padding: 7px 9px;
+  background: none;
+  color: var(--bba-text);
+  cursor: pointer;
+}
+.bba-voice-line span {
+  flex: none;
+  width: 54px;
+  font-size: 10.5px;
+  color: var(--bba-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bba-voice-line p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.bba-voice-line.is-active {
+  background: var(--bba-accent-soft);
+}
+.bba-voice-line.is-active span {
+  color: var(--bba-accent);
+}
+
+@media (max-width: 760px) {
+  .bba-voice-home {
+    padding: 12px 12px 20px;
+  }
+  .bba-voice-stage-wrap {
+    min-height: 200px;
+  }
+  .bba-voice-text {
+    font-size: 16px;
+  }
+  .bba-voice-lines {
+    flex-basis: 38%;
+  }
+}
+</style>

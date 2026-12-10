@@ -2,6 +2,8 @@
 import { computed } from 'vue';
 import { album } from '@/state/album';
 import { chapterPageCount, loadScrolls, scroll, totalUnseen } from '@/state/scroll';
+import { loadVoiceWorks, voice } from '@/state/voice';
+import { player } from '@/state/voicePlayer';
 import SealIcon from './SealIcon.vue';
 import Icon from './Icon.vue';
 import { setView, ui } from './uiState';
@@ -13,10 +15,11 @@ const scrollPages = computed(() =>
   ),
 );
 
-function go(view: 'album' | 'scroll'): void {
+function go(view: 'album' | 'scroll' | 'voice'): void {
   setView(view);
   ui.viewMenuOpen = false;
   if (view === 'scroll') void loadScrolls();
+  if (view === 'voice') void loadVoiceWorks();
 }
 </script>
 
@@ -47,6 +50,16 @@ function go(view: 'album' | 'scroll'): void {
         </span>
         <em v-if="totalUnseen" class="bba-view-new">{{ totalUnseen > 9 ? '9+' : totalUnseen }} 新</em>
         <em v-else-if="ui.view === 'scroll'">当前</em>
+      </button>
+
+      <button class="bba-view-item" :class="{ 'is-on': ui.view === 'voice' }" type="button" @click="go('voice')">
+        <Icon name="record" :size="16" />
+        <span>
+          <strong>留声</strong>
+          <small>{{ voice.works.length }} 篇 · 生成文稿与配音</small>
+        </span>
+        <em v-if="player.phase === 'playing' || player.phase === 'loading'" class="bba-view-new">播放中</em>
+        <em v-else-if="ui.view === 'voice'">当前</em>
       </button>
 
       <footer class="bba-view-card-foot">以后的新功能也从这里进</footer>
@@ -120,7 +133,8 @@ function go(view: 'album' | 'scroll'): void {
   background: var(--bba-accent-soft);
 }
 .bba-view-item > i,
-.bba-view-item > :deep(.bba-seal-icon) {
+.bba-view-item > :deep(.bba-seal-icon),
+.bba-view-item > :deep(.bba-icon) {
   width: 22px;
   flex: none;
   text-align: center;

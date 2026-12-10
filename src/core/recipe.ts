@@ -27,6 +27,8 @@ export interface RecipePage {
   width: number;
   height: number;
   charactersApplied: boolean;
+  /** 对应正文 P 编号；从文字稿出图时用来把背景绑回台词段落。 */
+  position?: string;
 }
 
 /**
@@ -43,6 +45,7 @@ export interface RecipePlanPage {
   characters?: Array<{ name: string; tag: string; nl: string }>;
   comic?: unknown;
   size?: 'portrait' | 'landscape';
+  position?: string;
 }
 
 /** 一话的出图计划：存下来就能不重跑 LLM 继续画。 */

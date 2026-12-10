@@ -10,7 +10,7 @@ import { allSkins, ensureSkin, registerSkin } from './theme/skins';
 import { album, refreshAlbum } from './state/album';
 import { exportScrollWorks } from './state/scroll';
 import { bindScrollFloorButtons } from './ui/floorAction';
-import { closeAlbum, openAlbum, openScroll, toggleAlbum, ui } from './ui/uiState';
+import { closeAlbum, openAlbum, openScroll, openVoice, toggleAlbum, ui } from './ui/uiState';
 
 declare global {
   interface Window {
@@ -73,8 +73,9 @@ function mount(): Runtime {
     apiVersion: 1,
     version: VERSION,
     build: BUILD_HASH,
-    open: (opts?: { character?: string; view?: 'album' | 'scroll' }) => openAlbum(opts),
+    open: (opts?: { character?: string; view?: 'album' | 'scroll' | 'voice' }) => openAlbum(opts),
     openScroll: (floor?: number) => openScroll(floor),
+    openVoice: () => openVoice(),
     close: closeAlbum,
     toggle: toggleAlbum,
     settings: () => {
@@ -102,7 +103,8 @@ function mount(): Runtime {
   };
 
   (hostWindow as any).STBaiBaiAlbum = api;
-  (hostWindow as any).__ST_BAI_BAI_ALBUM_OPEN__ = (opts?: { character?: string }) => openAlbum(opts);
+  (hostWindow as any).__ST_BAI_BAI_ALBUM_OPEN__ = (opts?: { character?: string; view?: 'album' | 'scroll' | 'voice' }) =>
+    openAlbum(opts);
 
   function dispose(): void {
     if (disposed) return;

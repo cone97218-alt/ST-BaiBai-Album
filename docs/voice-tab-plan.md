@@ -1,8 +1,10 @@
 # 第三个页签 · 留声：文本 → 配音 → 背景 → 互动
 
-> 状态：方案第二版，尚未写代码。
-> 已定：页签名 **留声**；首个背景样式 **A 毛玻璃擦拭**。
-> 待定：是否按 §3 给柏宝绘加两个公开接口；文字走副 API 还是主 API。
+> 状态：第一版已实现（2026-12-11）。
+> 已完成：留声页、柏宝绘「文字预设」编辑器、`generateText`、`generateFromRecipe` 的 `text` 入口、毛玻璃擦拭、作品库。
+> 已补：柏宝绘文字预设增删改查接口（`getTextPreset` / `saveTextPreset` / `createTextPreset` / `deleteTextPreset` / `resetTextPreset`），留声新建页里的「编辑预设」可直接改，数据仍存在柏宝绘。
+> 未完成：触摸热点、弹性涂抹、备份/恢复、逐句台词的音色手动指定。
+> 已定：页签名 **留声**；首个背景样式 **A 毛玻璃擦拭**；文稿默认走 **柏宝绘副 API**，可切 **酒馆主 API**；结果 **进作品库并保存**；两次调用、故事模板归柏宝绘文字预设、图片预设归柏宝绘图片预设。
 
 ---
 
@@ -130,7 +132,7 @@ const result = await phone.synthesize({
 
 **第 2 次：从文稿提炼画面**
 
-- 谁发：柏宝绘（留声调用 `STBaiBaiImage.generateFromText`）
+- 谁发：柏宝绘（留声调用 `STBaiBaiImage.generateFromRecipe({ text })`）
 - 提示词 = **柏宝绘的「图片 tag 预设」原文**——就是画卷现在用的那套，留声一个字不写；
 - 输入：第 1 次得到的文稿正文；
 - 输出：2–3 组图片 tag（带 P1/P2 位置）。
@@ -156,7 +158,7 @@ JSON 文稿（title / speakers / lines / layout）
    ├──► [留声] 逐句调小手机 synthesize → 播放 / 擦拭
    │
    ▼  text = 文稿正文, presetId = 图片预设, artistId = 画师串
-[柏宝绘 generateFromText] ── 复用现有 tag 流水线
+[柏宝绘 generateFromRecipe({ text })] ── 复用现有 tag 流水线
    │
    ▼
 2–3 张背景 + P1/P2 位置
@@ -235,7 +237,7 @@ generateText(request: {
 ```
 
 // 2) 从一段现成文字出图（和 generateFromRecipe 同一条流水线，只是正文不用读楼层）
-generateFromText(request: {
+generateFromRecipe({ text })(request: {
   text: string;                // §1.1 的文稿正文
   presetId: string;            // 提炼图片 tag 的提示词预设
   artistId?: string;           // 画师串；省略 = 用户当前，空串 = 不用
@@ -251,7 +253,7 @@ generateFromText(request: {
 }, options?: GenerateOptions): Promise<PublicRecipeResult>;
 ```
 
-`generateFromText` 内部**不复制** `generateFromRecipe` 的逻辑：把现有的
+`generateFromRecipe({ text })` 内部**不复制** `generateFromRecipe` 的逻辑：把现有的
 `buildTarget(floors)` 拆成 `buildTarget(floors)` 与 `buildTargetFromText(text, anchorFloor)`，
 两者产出同一个 `RecipeTarget { prepared, first, sourceText, label }`，之后共用
 `runRecipe(target, request, options)`。`buildAutoTagMessages`、解析、出图、落盘全部原样复用。
@@ -336,7 +338,7 @@ interface VoiceWork {
 
 | 阶段 | 内容 | 验收 |
 | --- | --- | --- |
-| P0 | 柏宝绘 `generateText` + `generateFromText`；留声模板 → 文稿 → 逐句配音 → 顺序播放 | 能听完一篇 |
+| P0 | 柏宝绘 `generateText` + `generateFromRecipe({ text })`；留声模板 → 文稿 → 逐句配音 → 顺序播放 | 能听完一篇 |
 | P1 | 背景 2–3 张 + 交叉淡入/缓慢推近 | 图和段落对得上 |
 | P2 | 样式 A：毛玻璃擦拭 | 手机上可擦、不卡 |
 | P3 | 样式 C：触摸热点（layout + position 映射 + 热区编辑） | 点哪句出哪句 |
@@ -355,20 +357,23 @@ interface VoiceWork {
 6. **iOS 自动播放限制**：必须点击开始；切后台暂停，回来续播。
 7. **画幅锁定**：柏宝绘渠道锁方向时横图会被改成竖图。
 8. **长文本**：按句提交 TTS，预取 2–3 句。
-9. **两张仓库的兼容**：`generateFromText` / `generateText` 是新接口，旧版柏宝绘要明确提示「先更新」。
+9. **两张仓库的兼容**：`generateFromRecipe({ text })` / `generateText` 是新接口，旧版柏宝绘要明确提示「先更新」。
 
 ---
 
-## 9. 待你拍板
+## 9. 已实现与后续
 
-已定：页签名 **留声**；背景先做 **A 毛玻璃擦拭**；结果 **进作品库并保存**；文稿默认走 **柏宝绘副 API**，可切 **酒馆主 API**；两次调用、故事模板归留声、图片预设归柏宝绘的顺序已确认。
+**已实现（第一版）**
 
-还需要你定：
+- 柏宝绘：`TextPromptPreset` 数据模型、4 套内置文字预设、设置持久化、`PromptManager` 的「图片 / 文字」切换、`listTextPresets()`、`generateText()`；`generateFromRecipe({ text })` 与 `pages[].position`。
+- 相册：第三个页签「留声」、模板选择、临时需求、种子、渠道切换、文稿生成与 JSON 宽容解析、作品库（IndexedDB）、逐句配音播放器（Web Audio / iOS 手势解锁）、2–3 张背景生成（可绑图片预设 / 画师串 / 张数）、毛玻璃擦拭与「重擦」。
+- 预览：`pnpm dev` 后 `?view=voice`（作品页）、`?view=voice&reader=1`（新建页）、`&menu=1`、`&bg=1`、`&wipe=1`、`&autogen=1`。
 
-1. **故事模板放哪？**
-   - A（推荐）：留声内置数据模板（几段文本 + 变量），今天就能开工；
-   - B：现在就接进柏宝绘的「提示词预设」管理器，新增 `mode: 'text'` 类型，以后所有提示词在一个地方改，但要多改柏宝绘的预设页；
-   - C：先 A，等模板多到需要用户自己加条目/排序时再升级到 B。
-2. **模板先做几个？**（建议 4 个：睡前故事、深夜电台、双人对话、独白）
-3. **B 的开源「涂抹笔」**具体是哪个效果/库？给个名字或链接即可。
-4. **说话人映射**：自动用角色卡名 / 手动选择 / 允许旁白用系统朗读？
+**还没做**
+
+1. **触摸热点**：数据已有 `layout` 与 `backgrounds[].position`，下一步是热区编辑与点击弹语音条。
+2. **弹性涂抹**：需要你确认参考的开源效果/库。
+3. **备份/恢复**：留声作品库还没纳入现有备份。
+4. **说话人映射**：目前默认 `speaker === 小手机角色名`，旁白要求有「旁白」角色；还没做手动映射 / 系统朗读旁白。
+5. **逐句重配 / 改情绪**：台词列表目前只能点播，不能编辑。
+6. **作品封面与列表排序**：作品库现在按创建时间倒序，没有封面图。

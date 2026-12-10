@@ -48,6 +48,21 @@ SillyTavern 酒馆助手（TavernHelper / JS-Slash-Runner）全局脚本，支�
 
 > 画卷需要柏宝绘 **v0.4.0+**（`listPromptPresets` / `listArtists` / `generateFromRecipe`）；「重画 / 版本」需要 **v0.4.1+**（`regeneratePage`）；画卷固定画幅 **704×1408** 需要 **v0.4.2+**（`width` / `height`）；逐页生成与续画需要 **v0.4.3+**（`onPlan` / `onPage` / `plan`）。旧版仍能画，但会按百宝绘自己的尺寸出图，且只能等整话画完。
 
+## 留声
+
+「留声」是相册里的第三个页签：不先有楼层正文，而是**先生成一段可朗读的文稿**，再配音、再配背景图，边听边看。
+
+- **链路**：选内置文字模板（深夜电台 / 睡前故事 / 双人对话 / 第一人称独白）→ 输入一句临时要求 → 柏宝绘用文字预设写稿 → 小手机按角色逐句配音 → 柏宝绘从文稿提炼 2–3 张背景 → 留声播放。
+- **文稿**：结构化 JSON（标题 / 说话人 / 逐句台词 / 情绪 / 停顿 / 构图）。提示词默认在柏宝绘「设置 → 自定义提示词 → 管理文字预设」里编辑；留声新建页右上角的「编辑预设」也能直接改，保存回柏宝绘（同一份数据，跨设备同步）。
+- **渠道**：默认走柏宝绘副 API；可切酒馆主 API。主 API 只借模型，不套聊天预设的状态栏/世界书（`generateRaw` 的行为）。
+- **配音**：调 ST-iPhonie（小手机）公开接口 `window.stIphonie.synthesize()`；只拿 `blob`，播放/暂停/跳句/预取由留声自己管。**不复制音频**，重播命中手机自己的缓存。
+- **背景**：调柏宝绘 `generateFromRecipe({ text })`，用当前单图提示词预设 + 画师串出 2–3 张横图，落到 `柏宝绘_留声_<标题>/`；留声只存路径与 P 编号。
+- **擦拭（第一版）**：两层同一张图，上层毛玻璃 + 压暗，手指/鼠标擦过的地方露出清晰图；轨迹会记住，转屏/窗口变化后重放。
+- **作品库**：文稿、背景路径、读到的第几句存在 IndexedDB `voice:works:v1`；删作品默认保留背景图（可在柏宝绘图库里删）。
+- **触摸热点 / 弹性涂抹**：后续样式，数据里已经留了 `layout` 与 `backgrounds[].position`，用来把热区绑回台词段落。
+
+> 留声需要柏宝绘 **v0.6.0+**（`listTextPresets` / `generateText` / `generateFromRecipe` 的 `text`），以及 **ST-iPhonie v0.9.76+**（`window.stIphonie` apiVersion 4）。旧版会在页面上明确提示先更新。
+
 ## 三种版式 + 昼夜配色
 
 「明暗」只负责配色；「皮肤」是**完全不同的版式**，不是同一套 UI 换色。
@@ -125,7 +140,9 @@ window.STBaiBaiAlbum = {
   apiVersion: 1,
   version: string,
   build: string,
-  open(opts?: { character?: string }): void,
+  open(opts?: { character?: string; view?: 'album' | 'scroll' | 'voice' }): void,
+  openScroll(floor?: number): void,
+  openVoice(): void,
   close(): void,
   toggle(): void,
   refresh(): Promise<void>,
@@ -161,10 +178,14 @@ pnpm typecheck
 ```
 src/
   main.ts              启动、dispose、菜单入口、window API
-  core/                宿主环境 / IndexedDB（仅设置收藏）/ 图片接口 / 提示词 / 设置 / 热更新桥
+  core/                宿主环境 / IndexedDB / 图片接口 / 提示词 / 设置 / 热更新桥
+                       voiceApi.ts: 文字预设与文稿；tts.ts: 小手机配音
   theme/skins.ts       版式皮肤注册表
   state/album.ts       目录扫描、按需 sidecar、收藏、筛选
+  state/voice.ts       留声作品库（IndexedDB voice:works:v1）
+  state/voicePlayer.ts 逐句配音播放器（预取 / 暂停 / 跳句）
   ui/                  App / 灯箱 / 卡片 / 角色封面 / 设置 / 图标
+                       VoiceView.vue + VoiceStage.vue: 留声页与毛玻璃擦拭
   styles/main.css      明暗调色板 + 三套版式
 loader/                热更新 loader + 可导入 JSON
 dist/                  单文件产物
@@ -178,4 +199,5 @@ dist/                  单文件产物
 - 删除会调柏宝绘的接口，删掉图片和侧写；聊天里的 extra 指针不会自动清（和柏宝绘图库删除的行为一致）。
 - 参考图、局部重绘属于柏宝绘本体，相册不做。
 - 备份只含画卷目录与收藏，不含图片字节；恢复后如果图库目录被手动删过，页面会提示缺图而不是自动补图。
-- 阅读器暂时没有缩放/双页跨页；TTS 朗读尚未实现。
+- 画卷阅读器暂时没有缩放/双页跨页；画卷朗读还没接。
+- 留声目前只做了「毛玻璃擦拭」；触摸热点与弹性涂抹还没做。留声作品库暂未纳入备份/恢复。

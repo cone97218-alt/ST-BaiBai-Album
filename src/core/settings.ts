@@ -36,6 +36,14 @@ export interface AlbumSettings {
   readerMode: ReaderMode;
   /** 条漫页间留白（px，0 = 完全接缝）。只对条漫生效。 */
   stripGap: number;
+  /** 留声：默认文稿渠道。 */
+  voiceChannel: 'sub' | 'main';
+  /** 留声：背景图使用的柏宝绘单图预设 id；空串 = 自动挑当前后端的第一个。 */
+  voicePresetId: string;
+  /** 留声：背景图画师串 id；空串 = 用用户当前画师串。 */
+  voiceArtistId: string;
+  /** 留声：背景图张数。 */
+  voiceBgCount: number;
 }
 
 export const DEFAULT_SETTINGS: AlbumSettings = {
@@ -50,6 +58,10 @@ export const DEFAULT_SETTINGS: AlbumSettings = {
   scrollSkin: 'grid',
   readerMode: 'flip',
   stripGap: 6,
+  voiceChannel: 'sub',
+  voicePresetId: '',
+  voiceArtistId: '',
+  voiceBgCount: 3,
 };
 
 const KEY = 'album:settings:v2';
@@ -90,6 +102,12 @@ export async function loadSettings(): Promise<void> {
     // 页间留白：0~24 的偶数，脏值一律回默认 6。
     const gap = Number(settings.stripGap);
     settings.stripGap = Number.isFinite(gap) && gap >= 0 && gap <= 24 ? Math.round(gap) : DEFAULT_SETTINGS.stripGap;
+    if (settings.voiceChannel !== 'main' && settings.voiceChannel !== 'sub') {
+      settings.voiceChannel = DEFAULT_SETTINGS.voiceChannel;
+    }
+    settings.voicePresetId = typeof settings.voicePresetId === 'string' ? settings.voicePresetId : '';
+    settings.voiceArtistId = typeof settings.voiceArtistId === 'string' ? settings.voiceArtistId : '';
+    settings.voiceBgCount = settings.voiceBgCount === 2 ? 2 : 3;
   }
 }
 

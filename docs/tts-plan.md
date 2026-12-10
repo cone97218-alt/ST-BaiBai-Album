@@ -1,6 +1,10 @@
-# TTS 朗读方案（待实现）
+# TTS 朗读方案（历史稿）
 
-> 现状：画卷只有图，没有文字层。要朗读的文本来自「这一话对应的来源楼层」正文
+> 现状（2026-12-11）：「留声」第三个页签已按本目录的 [voice-tab-plan.md](voice-tab-plan.md) 实现，
+> 用 ST-iPhonie 小手机的 `window.stIphonie.synthesize()` 逐句配音，不再走 WebSpeech。
+> 本文只保留当初对画卷朗读的调研，留作参考。
+
+> 原现状：画卷只有图，没有文字层。要朗读的文本来自「这一话对应的来源楼层」正文
 > （`SillyTavern.getContext().chat[floor].mes`），不是柏宝绘侧写里的提示词。
 
 ## 一、提示词侧要做的工作

@@ -5,8 +5,8 @@ const LAST_VIEW_KEY = 'bba:last-view';
 
 export const ui = reactive({
   open: false,
-  /** 顶层视图：相册 / 画卷 */
-  view: 'album' as 'album' | 'scroll',
+  /** 顶层视图：相册 / 画卷 / 留声 */
+  view: 'album' as 'album' | 'scroll' | 'voice',
   /** 左上角图标点开的视图菜单 */
   viewMenuOpen: false,
   /** 从楼层按钮点开时，记录待画楼层；null = 没有待确认的楼层 */
@@ -24,12 +24,12 @@ export const ui = reactive({
 
 try {
   const last = hostWindow.localStorage.getItem(LAST_VIEW_KEY);
-  if (last === 'scroll' || last === 'album') ui.view = last;
+  if (last === 'scroll' || last === 'album' || last === 'voice') ui.view = last;
 } catch {
   /* 隐私模式不阻断 */
 }
 
-export function setView(view: 'album' | 'scroll'): void {
+export function setView(view: 'album' | 'scroll' | 'voice'): void {
   ui.view = view;
   try {
     hostWindow.localStorage.setItem(LAST_VIEW_KEY, view);
@@ -54,12 +54,17 @@ export function showToast(
   }, duration);
 }
 
-export function openAlbum(opts?: { character?: string; view?: 'album' | 'scroll' }): void {
+export function openAlbum(opts?: { character?: string; view?: 'album' | 'scroll' | 'voice' }): void {
   ui.open = true;
   if (opts?.character) ui.pendingCharacter = opts.character;
   // 魔法棒菜单是“记忆”入口：没指定 view 就回到上一次看的视图。
   if (opts?.view) setView(opts.view);
-  else if (ui.view !== 'album' && ui.view !== 'scroll') setView('album');
+  else if (ui.view !== 'album' && ui.view !== 'scroll' && ui.view !== 'voice') setView('album');
+}
+
+export function openVoice(): void {
+  ui.open = true;
+  setView('voice');
 }
 
 export function openScroll(floor?: number): void {

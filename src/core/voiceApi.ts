@@ -1,0 +1,334 @@
+import { hostWindow } from './env';
+import type { RecipeArtist, RecipePage, RecipePreset } from './recipe';
+
+/**
+ * 留声的数据层：文字预设 / 生成文稿 / 从文稿出背景图。
+ *
+ * 所有模型调用都在柏宝绘里（它是唯一知道副 API、上下文和图片预设的地方）；
+ * 相册这里只做参数转接与结构校验，不自己拼提示词。
+ */
+
+export interface VoiceTemplate {
+  id: string;
+  name: string;
+  builtin: boolean;
+  output: 'json' | 'text';
+  active?: boolean;
+}
+
+export interface VoicePresetVariant {
+  id: string;
+  label: string;
+  content: string;
+}
+
+export interface VoicePresetEntry {
+  id: string;
+  name: string;
+  enabled: boolean;
+  role: 'system' | 'user' | 'assistant';
+  kind: 'text' | 'marker' | 'variant';
+  builtin?: boolean;
+  content?: string;
+  markerKey?: string;
+  variantKey?: string;
+  activeVariantId?: string;
+  variants?: VoicePresetVariant[];
+}
+
+export interface VoicePresetDetail extends VoiceTemplate {
+  entries: VoicePresetEntry[];
+}
+
+export interface VoiceScriptLine {
+  speaker: string;
+  text: string;
+  emotion?: string;
+  pauseAfter?: number;
+}
+
+export interface VoiceScriptSpeaker {
+  name: string;
+  voiceRole: string;
+}
+
+export type VoiceLayout = 'right-third' | 'left-third' | 'center-back' | 'top-down';
+
+export interface VoiceScript {
+  title: string;
+  summary: string;
+  layout: VoiceLayout;
+  speakers: VoiceScriptSpeaker[];
+  lines: VoiceScriptLine[];
+}
+
+export interface VoiceBackground {
+  path: string | null;
+  seed: number;
+  width: number;
+  height: number;
+  position: string;
+}
+
+interface TextResult {
+  text: string;
+  channel: 'sub' | 'main';
+  model: string;
+}
+
+interface TextApi {
+  capabilities?: { textGen?: boolean };
+  listTextPresets?: () => VoiceTemplate[];
+  getTextPreset?: (id: string) => VoicePresetDetail | null;
+  saveTextPreset?: (preset: VoicePresetDetail, options?: { activate?: boolean }) => VoicePresetDetail;
+  createTextPreset?: (name?: string, baseId?: string) => VoicePresetDetail;
+  deleteTextPreset?: (id: string) => boolean;
+  resetTextPreset?: (id: string) => VoicePresetDetail | null;
+  generateText?: (
+    request: {
+      presetId: string;
+      brief: string;
+      seed?: number;
+      channel?: 'sub' | 'main';
+    },
+    options?: { signal?: AbortSignal },
+  ) => Promise<TextResult>;
+  listPromptPresets?: () => RecipePreset[];
+  listArtists?: () => RecipeArtist[];
+  generateFromRecipe?: (
+    request: {
+      text: string;
+      presetId: string;
+      artistId?: string;
+      minPages?: number;
+      maxPages?: number;
+      size?: 'portrait' | 'landscape';
+      group?: string;
+      note?: string;
+      save?: boolean;
+      anchorFloor?: number;
+    },
+    options?: {
+      signal?: AbortSignal;
+      onProgress?: (progress: { phase: string; page?: number; pages?: number }) => void;
+    },
+  ) => Promise<{ pages: RecipePage[]; plan?: { pages: Array<{ position?: string }> } }>;
+}
+
+function api(): TextApi {
+  const found = (hostWindow as any).STBaiBaiImage as TextApi | undefined;
+  if (!found) throw new Error('没有找到柏宝绘：请先启用柏宝绘插件');
+  return found;
+}
+
+export function textGenReady(): boolean {
+  return typeof (hostWindow as any).STBaiBaiImage?.generateText === 'function';
+}
+
+export function imageRecipeReady(): boolean {
+  const found = (hostWindow as any).STBaiBaiImage as TextApi | undefined;
+  return Boolean(
+    typeof found?.generateFromRecipe === 'function' && found?.capabilities?.textGen === true,
+  );
+}
+
+export function listVoiceTemplates(): VoiceTemplate[] {
+  const fn = api().listTextPresets;
+  if (typeof fn !== 'function') return [];
+  try {
+    return fn();
+  } catch {
+    return [];
+  }
+}
+
+export function getVoicePreset(id: string): VoicePresetDetail | null {
+  const fn = api().getTextPreset;
+  if (typeof fn !== 'function') return null;
+  return fn(id);
+}
+
+export function saveVoicePreset(preset: VoicePresetDetail, activate = true): VoicePresetDetail {
+  const fn = api().saveTextPreset;
+  if (typeof fn !== 'function') throw new Error('柏宝绘还没有文字预设编辑接口，请先更新到 0.6.0+');
+  return fn(preset, { activate });
+}
+
+export function createVoicePreset(name?: string, baseId?: string): VoicePresetDetail {
+  const fn = api().createTextPreset;
+  if (typeof fn !== 'function') throw new Error('柏宝绘还没有文字预设编辑接口，请先更新到 0.6.0+');
+  return fn(name, baseId);
+}
+
+export function deleteVoicePreset(id: string): boolean {
+  const fn = api().deleteTextPreset;
+  if (typeof fn !== 'function') return false;
+  return fn(id);
+}
+
+export function resetVoicePreset(id: string): VoicePresetDetail | null {
+  const fn = api().resetTextPreset;
+  if (typeof fn !== 'function') return null;
+  return fn(id);
+}
+
+export function listImagePresets(): RecipePreset[] {
+  const fn = api().listPromptPresets;
+  if (typeof fn !== 'function') return [];
+  try {
+    return fn();
+  } catch {
+    return [];
+  }
+}
+
+export function listVoiceArtists(): RecipeArtist[] {
+  const fn = api().listArtists;
+  if (typeof fn !== 'function') return [];
+  try {
+    return fn();
+  } catch {
+    return [];
+  }
+}
+
+const LAYOUTS: VoiceLayout[] = ['right-third', 'left-third', 'center-back', 'top-down'];
+
+function asLayout(value: unknown): VoiceLayout {
+  return LAYOUTS.includes(value as VoiceLayout) ? (value as VoiceLayout) : 'right-third';
+}
+
+function extractJson(raw: string): unknown {
+  const text = String(raw ?? '').trim();
+  if (!text) throw new Error('模型没有返回内容');
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const body = fenced ? fenced[1] : text;
+  const start = body.indexOf('{');
+  const end = body.lastIndexOf('}');
+  if (start < 0 || end <= start) throw new Error('模型返回的不是 JSON 文稿');
+  return JSON.parse(body.slice(start, end + 1));
+}
+
+/** 宽容解析：模型偶尔多写解释、少写字段，这里统一补齐与截断。 */
+export function parseVoiceScript(raw: string): VoiceScript {
+  const data = extractJson(raw) as Record<string, unknown>;
+  const linesRaw = Array.isArray(data.lines) ? data.lines : [];
+  const lines: VoiceScriptLine[] = [];
+  for (const item of linesRaw) {
+    if (!item || typeof item !== 'object') continue;
+    const o = item as Record<string, unknown>;
+    const text = String(o.text ?? '').replace(/\s+/g, ' ').trim();
+    if (!text) continue;
+    const speaker = String(o.speaker ?? '旁白').trim() || '旁白';
+    const emotion = String(o.emotion ?? '').trim().slice(0, 20);
+    const pause = Number(o.pauseAfter);
+    lines.push({
+      speaker,
+      text: text.slice(0, 400),
+      ...(emotion ? { emotion } : {}),
+      ...(Number.isFinite(pause) ? { pauseAfter: Math.max(0, Math.min(3000, Math.round(pause))) } : {}),
+    });
+    if (lines.length >= 120) break;
+  }
+  if (!lines.length) throw new Error('文稿里没有可朗读的台词');
+
+  const speakersRaw = Array.isArray(data.speakers) ? data.speakers : [];
+  const byName = new Map<string, VoiceScriptSpeaker>();
+  for (const item of speakersRaw) {
+    if (!item || typeof item !== 'object') continue;
+    const o = item as Record<string, unknown>;
+    const name = String(o.name ?? '').trim();
+    if (!name) continue;
+    const voiceRole = String(o.voiceRole ?? name).trim() || name;
+    byName.set(name, { name, voiceRole });
+  }
+  for (const line of lines) {
+    if (!byName.has(line.speaker)) byName.set(line.speaker, { name: line.speaker, voiceRole: line.speaker });
+  }
+
+  const title = String(data.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  const summary = String(data.summary ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+
+  return {
+    title: title || '未命名',
+    summary,
+    layout: asLayout(data.layout),
+    speakers: [...byName.values()],
+    lines,
+  };
+}
+
+/** 一次文稿生成。返回解析后的结构，调用方直接存作品。 */
+export async function generateVoiceScript(options: {
+  presetId: string;
+  brief: string;
+  seed: number;
+  channel: 'sub' | 'main';
+  signal?: AbortSignal;
+}): Promise<{ script: VoiceScript; channel: 'sub' | 'main'; model: string }> {
+  const fn = api().generateText;
+  if (typeof fn !== 'function') throw new Error('柏宝绘还没有文字生成接口，请先更新到 0.6.0+');
+  const result = await fn(
+    {
+      presetId: options.presetId,
+      brief: options.brief,
+      seed: options.seed,
+      channel: options.channel,
+    },
+    { signal: options.signal },
+  );
+  return {
+    script: parseVoiceScript(result.text),
+    channel: result.channel,
+    model: result.model,
+  };
+}
+
+const LAYOUT_NOTE: Record<VoiceLayout, string> = {
+  'right-third': '人物位于画面右侧三分之一，左侧留出环境与光线；不要文字、不要对白框。',
+  'left-third': '人物位于画面左侧三分之一，右侧留出环境与光线；不要文字、不要对白框。',
+  'center-back': '人物在画面中央偏后，背影或侧影，前景留出桌面/窗台；不要文字、不要对白框。',
+  'top-down': '俯视视角，桌面/床面占满画面，人物局部入画；不要文字、不要对白框。',
+};
+
+/** 从文稿出 2–3 张背景图。预设与画师串都由柏宝绘设置决定，这里只给构图备注。 */
+export async function generateVoiceBackgrounds(options: {
+  text: string;
+  title: string;
+  layout: VoiceLayout;
+  presetId: string;
+  artistId?: string;
+  /** 2 或 3；缺省 3。 */
+  pages?: number;
+  signal?: AbortSignal;
+  onProgress?: (progress: { phase: string; page?: number; pages?: number }) => void;
+}): Promise<VoiceBackground[]> {
+  const fn = api().generateFromRecipe;
+  if (typeof fn !== 'function') throw new Error('柏宝绘还没有“从文字出图”的接口，请先更新到 0.6.0+');
+  const group = `留声_${String(options.title || '未命名').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40)}`;
+  const count = options.pages === 2 ? 2 : 3;
+  const result = await fn(
+    {
+      text: options.text,
+      presetId: options.presetId,
+      ...(options.artistId ? { artistId: options.artistId } : {}),
+      minPages: count,
+      maxPages: count,
+      size: 'landscape',
+      group,
+      note: `【留声背景】${LAYOUT_NOTE[options.layout]}`,
+      save: true,
+    },
+    {
+      signal: options.signal,
+      onProgress: options.onProgress,
+    },
+  );
+  return result.pages.map((page, index) => ({
+    path: page.path,
+    seed: page.seed,
+    width: page.width,
+    height: page.height,
+    position: page.position || result.plan?.pages?.[index]?.position || '',
+  }));
+}

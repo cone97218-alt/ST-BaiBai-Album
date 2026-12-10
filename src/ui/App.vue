@@ -24,7 +24,10 @@ import SealIcon from './SealIcon.vue';
 import SettingsSheet from './SettingsSheet.vue';
 import Tile from './Tile.vue';
 import ViewMenu from './ViewMenu.vue';
+import VoiceView from './VoiceView.vue';
 import { loadScrolls, totalUnseen } from '@/state/scroll';
+import { loadVoiceWorks, voice } from '@/state/voice';
+import { player } from '@/state/voicePlayer';
 
 const scrollEl = ref<HTMLElement>();
 const searchEl = ref<HTMLInputElement>();
@@ -181,9 +184,15 @@ async function doRefreshCurrent(): Promise<void> {
       ok ? 'success' : 'warning',
       5000,
     );
-  } else {
-    await doRefresh();
+    return;
   }
+  if (ui.view === 'voice') {
+    voice.loaded = false;
+    await loadVoiceWorks();
+    showToast('留声作品库已重新读取', 'success');
+    return;
+  }
+  await doRefresh();
 }
 
 /** 一次最多渲染这么多张；大相册靠「加载更多」递增，避免上千个节点拖垮滚动。 */
@@ -437,6 +446,9 @@ watch(
     if (view === 'scroll') {
       stopHero();
       void loadScrolls();
+    } else if (view === 'voice') {
+      stopHero();
+      void loadVoiceWorks();
     } else {
       startHero();
     }
@@ -518,16 +530,20 @@ onBeforeUnmount(() => {
               class="bba-logo"
               type="button"
               aria-label="切换视图"
-              title="切换相册 / 画卷"
+              title="切换相册 / 画卷 / 留声"
               @click="ui.viewMenuOpen = !ui.viewMenuOpen"
             >
               <i v-if="ui.view === 'album'" class="fa-solid fa-images" aria-hidden="true" />
-              <SealIcon v-else :size="18" />
+              <SealIcon v-else-if="ui.view === 'scroll'" :size="18" />
+              <Icon v-else name="record" :size="18" />
               <i v-if="totalUnseen" class="bba-logo-badge">{{ totalUnseen > 9 ? '9+' : totalUnseen }}</i>
             </button>
             <div class="bba-brand-text">
-              <strong>{{ ui.view === 'scroll' ? '画卷' : '相册' }}</strong>
+              <strong>{{ ui.view === 'scroll' ? '画卷' : ui.view === 'voice' ? '留声' : '相册' }}</strong>
               <small v-if="ui.view === 'album'">{{ album.items.length }} 张 · {{ totalChars }} 个角色</small>
+              <small v-else-if="ui.view === 'voice'">
+                {{ voice.works.length }} 篇 · {{ player.phase === 'playing' ? '播放中' : '生成文稿与配音' }}
+              </small>
             </div>
           </div>
           <div class="bba-head-actions">
@@ -715,7 +731,8 @@ onBeforeUnmount(() => {
             <span>只读取图片，不改动聊天</span>
           </footer>
         </div>
-        <ScrollView v-else />
+        <ScrollView v-else-if="ui.view === 'scroll'" />
+        <VoiceView v-else />
       </section>
     </Transition>
 
@@ -824,6 +841,17 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 11px;
   min-width: 0;
+  flex: 1;
+}
+.bba-brand-text {
+  min-width: 0;
+  overflow: hidden;
+}
+.bba-brand-text strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .bba-logo {
   position: relative;
