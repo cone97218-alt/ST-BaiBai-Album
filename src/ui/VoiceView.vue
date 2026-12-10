@@ -596,7 +596,7 @@ onBeforeUnmount(() => {
         <p v-if="voice.busy === 'text'" class="bba-voice-hint">正在写稿，通常要十几秒…</p>
         <p v-if="voice.error" class="bba-voice-error">{{ voice.error }}</p>
         <p v-if="!textGenReady()" class="bba-voice-hint">
-          需要柏宝绘 0.6.2+（`generateText`）。更新后这里会自动出现模板。
+          需要柏宝绘 0.6.4+（`generateText`）。更新后这里会自动出现模板。
         </p>
       </section>
 
@@ -672,7 +672,8 @@ onBeforeUnmount(() => {
 
         <div v-if="chromeVisible || subtitleOn" class="bba-voice-overlay">
           <span class="bba-voice-speaker">{{ activeLine?.speaker || '旁白' }}</span>
-          <p class="bba-voice-text">{{ activeLine?.text || '点播放，从第一句开始。' }}</p>
+          <p class="bba-voice-text">{{ activeLine?.translation || activeLine?.text || '点播放，从第一句开始。' }}</p>
+          <small v-if="activeLine?.translation" class="bba-voice-original">{{ activeLine?.text }}</small>
         </div>
 
         <button
@@ -800,7 +801,10 @@ onBeforeUnmount(() => {
           @click="playLine(index)"
         >
           <span>{{ line.speaker }}</span>
-          <p>{{ line.text }}</p>
+          <div class="bba-voice-line-body">
+            <p>{{ line.translation || line.text }}</p>
+            <small v-if="line.translation">{{ line.text }}</small>
+          </div>
         </button>
       </div>
 
@@ -1381,6 +1385,16 @@ onBeforeUnmount(() => {
   max-height: 5.2em;
   overflow: hidden;
 }
+.bba-voice-original {
+  display: block;
+  margin-top: 3px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.62);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.5);
+  max-height: 3em;
+  overflow: hidden;
+}
 .bba-voice-confirm {
   position: absolute;
   inset: 0;
@@ -1597,10 +1611,21 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.bba-voice-line-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
 .bba-voice-line p {
   margin: 0;
   font-size: 12.5px;
   line-height: 1.55;
+}
+.bba-voice-line-body small {
+  font-size: 10px;
+  line-height: 1.45;
+  color: var(--bba-dim);
 }
 .bba-voice-line.is-active {
   background: var(--bba-accent-soft);

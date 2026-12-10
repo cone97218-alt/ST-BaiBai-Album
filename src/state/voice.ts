@@ -64,6 +64,7 @@ function normalizeWork(raw: unknown): VoiceWork | null {
       .map(line => ({
         speaker: String(line.speaker || '旁白'),
         text: String(line.text).slice(0, 400),
+        ...(line.translation ? { translation: String(line.translation).slice(0, 400) } : {}),
         ...(line.emotion ? { emotion: String(line.emotion).slice(0, 20) } : {}),
         ...(Number.isFinite(line.pauseAfter) ? { pauseAfter: Number(line.pauseAfter) } : {}),
       })),

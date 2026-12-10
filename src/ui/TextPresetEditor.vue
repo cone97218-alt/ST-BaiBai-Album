@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { hostWindow } from '@/core/env';
+import { hostDocument, hostWindow } from '@/core/env';
 import {
   createVoicePreset,
   deleteVoicePreset,
@@ -26,6 +26,13 @@ const presets = ref<VoiceTemplate[]>([]);
 const activeId = ref('');
 const detail = ref<VoicePresetDetail | null>(null);
 const expanded = ref<Set<string>>(new Set());
+const listEl = ref<HTMLElement>();
+const dragId = ref('');
+const dragIndex = ref(-1);
+const dragOver = ref(-1);
+const dragOffset = ref(0);
+const dragHeight = ref(0);
+let dragStartY = 0;
 const renamingId = ref('');
 const renameDraft = ref('');
 const error = ref('');
@@ -159,13 +166,77 @@ function removeEntry(index: number): void {
   dirty.value = true;
 }
 
-function moveEntry(index: number, direction: -1 | 1): void {
+function entryElement(id: string): HTMLElement | null {
+  return listEl.value?.querySelector<HTMLElement>(`[data-entry-id="${id}"]`) ?? null;
+}
+
+function startDrag(entry: VoicePresetEntry, index: number, event: PointerEvent): void {
   if (!detail.value) return;
-  const target = index + direction;
-  if (target < 0 || target >= detail.value.entries.length) return;
-  const [entry] = detail.value.entries.splice(index, 1);
-  detail.value.entries.splice(target, 0, entry);
-  dirty.value = true;
+  dragId.value = entry.id;
+  dragIndex.value = index;
+  dragOver.value = index;
+  dragStartY = event.clientY;
+  dragOffset.value = 0;
+  dragHeight.value = entryElement(entry.id)?.getBoundingClientRect().height ?? 0;
+  listEl.value?.classList.add('is-dragging');
+  hostWindow.addEventListener('pointermove', onDragMove);
+  hostWindow.addEventListener('pointerup', endDrag, { once: true });
+  hostWindow.addEventListener('pointercancel', endDrag, { once: true });
+}
+
+function onDragMove(event: PointerEvent): void {
+  if (!dragId.value || !detail.value) return;
+  event.preventDefault();
+  dragOffset.value = event.clientY - dragStartY;
+  const list = listEl.value;
+  if (list) {
+    const rect = list.getBoundingClientRect();
+    const edge = 44;
+    if (event.clientY < rect.top + edge) list.scrollTop -= 10;
+    else if (event.clientY > rect.bottom - edge) list.scrollTop += 10;
+  }
+  const hit = hostDocument
+    .elementFromPoint(event.clientX, event.clientY)
+    ?.closest<HTMLElement>('[data-entry-id]');
+  const id = hit?.dataset.entryId;
+  if (!id) return;
+  const index = detail.value.entries.findIndex(entry => entry.id === id);
+  if (index >= 0) dragOver.value = index;
+}
+
+function endDrag(): void {
+  hostWindow.removeEventListener('pointermove', onDragMove);
+  listEl.value?.classList.remove('is-dragging');
+  if (detail.value && dragIndex.value >= 0 && dragOver.value >= 0 && dragIndex.value !== dragOver.value) {
+    const [moved] = detail.value.entries.splice(dragIndex.value, 1);
+    detail.value.entries.splice(dragOver.value, 0, moved);
+    dirty.value = true;
+  }
+  dragId.value = '';
+  dragIndex.value = -1;
+  dragOver.value = -1;
+  dragOffset.value = 0;
+  dragHeight.value = 0;
+}
+
+function entryStyle(entry: VoicePresetEntry, index: number): Record<string, string> | undefined {
+  if (entry.id === dragId.value) {
+    return {
+      transform: `translateY(${dragOffset.value}px)`,
+      zIndex: '6',
+      opacity: '0.98',
+      transition: 'none',
+    };
+  }
+  if (dragIndex.value < 0) return undefined;
+  const step = dragHeight.value + 6;
+  if (dragIndex.value < dragOver.value && index > dragIndex.value && index <= dragOver.value) {
+    return { transform: `translateY(-${step}px)` };
+  }
+  if (dragIndex.value > dragOver.value && index >= dragOver.value && index < dragIndex.value) {
+    return { transform: `translateY(${step}px)` };
+  }
+  return undefined;
 }
 
 function toggleExpanded(id: string): void {
@@ -353,14 +424,26 @@ function close(): void {
         <span v-else class="bba-tpe-badge is-custom">自定义</span>
       </div>
 
-      <div v-if="detail" class="bba-tpe-list">
+      <div v-if="detail" ref="listEl" class="bba-tpe-list">
         <article
           v-for="(entry, index) in detail.entries"
           :key="entry.id"
+          :data-entry-id="entry.id"
           class="bba-tpe-entry"
-          :class="{ 'is-off': !entry.enabled }"
+          :class="{ 'is-off': !entry.enabled, 'is-dragging': dragId === entry.id }"
+          :style="entryStyle(entry, index)"
         >
           <div class="bba-tpe-entry-head" @click="toggleExpanded(entry.id)">
+            <button
+              type="button"
+              class="bba-tpe-drag"
+              aria-label="拖动排序"
+              title="按住拖动排序"
+              @pointerdown.stop.prevent="startDrag(entry, index, $event)"
+              @click.stop
+            >
+              <Icon name="drag" :size="13" />
+            </button>
             <input v-model="entry.enabled" type="checkbox" class="bba-tpe-check" @click.stop @change="markDirty" />
 
             <div class="bba-tpe-entry-title">
@@ -394,18 +477,6 @@ function close(): void {
             </span>
 
             <div class="bba-tpe-entry-actions" @click.stop>
-              <button type="button" class="bba-tpe-mini" :disabled="index === 0" aria-label="上移" @click="moveEntry(index, -1)">
-                <Icon name="chevronUp" :size="12" />
-              </button>
-              <button
-                type="button"
-                class="bba-tpe-mini"
-                :disabled="index === detail.entries.length - 1"
-                aria-label="下移"
-                @click="moveEntry(index, 1)"
-              >
-                <Icon name="chevronDown" :size="12" />
-              </button>
               <button
                 v-if="!entry.builtin"
                 type="button"
@@ -523,6 +594,7 @@ function close(): void {
 }
 .bba-tpe {
   width: min(880px, 100%);
+  height: min(86vh, 900px);
   max-height: min(86vh, 900px);
   display: flex;
   flex-direction: column;
@@ -672,10 +744,40 @@ function close(): void {
   gap: 6px;
 }
 .bba-tpe-entry {
+  flex: none;
   border: 1px solid var(--bba-panel-border);
   border-radius: 10px;
   background: rgba(var(--bba-ink-rgb), 0.025);
   overflow: hidden;
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+.bba-tpe-entry.is-dragging {
+  border-color: var(--bba-accent-line);
+  box-shadow: 0 18px 40px -18px rgba(0, 0, 0, 0.6);
+}
+.bba-tpe-list.is-dragging {
+  cursor: grabbing;
+  user-select: none;
+}
+.bba-tpe-drag {
+  flex: none;
+  width: 20px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: rgba(var(--bba-ink-rgb), 0.32);
+  cursor: grab;
+  touch-action: none;
+}
+.bba-tpe-drag:hover {
+  background: rgba(var(--bba-ink-rgb), 0.07);
+  color: var(--bba-text);
+}
+.bba-tpe-drag:active {
+  cursor: grabbing;
 }
 .bba-tpe-entry.is-off {
   opacity: 0.55;
