@@ -90,6 +90,33 @@ function chooseSkin(id: string, name: string): void {
           </section>
 
           <section class="bba-set-group">
+            <h3>画卷</h3>
+            <div class="bba-set-row is-column">
+              <div class="bba-set-text">
+                <span>自定义 CSS</span>
+                <small>只作用于画卷；留空即使用内置样式。建议每条选择器都以 .bba-scroll-view 开头。</small>
+              </div>
+              <textarea
+                v-model="settings.scrollCss"
+                class="bba-css-input"
+                rows="5"
+                spellcheck="false"
+                placeholder=".bba-scroll-view { --bba-accent: #c8613a; }"
+              />
+            </div>
+            <div class="bba-set-row">
+              <div class="bba-set-text"><span>阅读方向</span><small>日漫从右往左；条漫/国漫从左往右</small></div>
+              <div class="bba-seg">
+                <button type="button" :class="{ 'is-on': !settings.scrollRtl }" @click="settings.scrollRtl = false">左 → 右</button>
+                <button type="button" :class="{ 'is-on': settings.scrollRtl }" @click="settings.scrollRtl = true">右 → 左</button>
+              </div>
+            </div>
+            <div class="bba-set-row">
+              <div class="bba-set-text"><span>阅读器</span><small>深色沉浸式阅读，单击左右或滑动翻页；提示词按需读取侧写</small></div>
+            </div>
+          </section>
+
+          <section class="bba-set-group">
             <h3>大图</h3>
             <div class="bba-set-row">
               <div class="bba-set-text"><span>信息呈现</span><small>精简：底部一条；隐藏：纯大图；完整：常驻侧栏</small></div>
@@ -354,6 +381,23 @@ function chooseSkin(id: string, name: string): void {
   font-size: 10.5px;
   color: rgba(var(--bba-ink-rgb), 0.36);
   line-height: 1.5;
+}
+.bba-css-input {
+  width: 100%;
+  min-height: 92px;
+  resize: vertical;
+  border: 1px solid rgba(var(--bba-ink-rgb), 0.1);
+  border-radius: 9px;
+  background: rgba(var(--bba-ink-rgb), 0.04);
+  color: var(--bba-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  line-height: 1.6;
+  padding: 8px 10px;
+  outline: none;
+}
+.bba-css-input:focus {
+  border-color: var(--bba-accent-line);
 }
 .bba-seg {
   display: inline-flex;

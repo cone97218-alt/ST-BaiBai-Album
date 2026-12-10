@@ -1,0 +1,309 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import {
+  activeWork,
+  cancelScrollGeneration,
+  generateScrollChapter,
+  scroll,
+  scrollGen,
+} from '@/state/scroll';
+import Icon from './Icon.vue';
+import { ui } from './uiState';
+
+const props = defineProps<{ floor: number }>();
+
+const work = computed(() => activeWork.value);
+const progress = computed(() => {
+  if (!scrollGen.pages) return 0;
+  return Math.min(100, (scrollGen.page / scrollGen.pages) * 100);
+});
+
+function close(): void {
+  ui.floorPrompt = null;
+}
+
+function openScrollPanel(): void {
+  ui.floorPrompt = null;
+  ui.view = 'scroll';
+}
+
+async function start(): Promise<void> {
+  if (!work.value || scrollGen.running) return;
+  const chapter = await generateScrollChapter(work.value, [props.floor]);
+  if (chapter) {
+    ui.floorPrompt = null;
+    ui.view = 'scroll';
+  }
+}
+
+function cancel(): void {
+  if (scrollGen.running) cancelScrollGeneration();
+  else close();
+}
+</script>
+
+<template>
+  <div class="bba-floor-prompt" @click.self="close">
+    <section class="bba-floor-card" role="dialog" aria-label="画卷">
+      <header class="bba-floor-head">
+        <span class="bba-floor-seal"><Icon name="seal" :size="22" /></span>
+        <div>
+          <h2>画这一话</h2>
+          <p>来源：第 {{ floor + 1 }} 楼</p>
+        </div>
+        <button class="bba-floor-x" type="button" aria-label="关闭" @click="close">
+          <Icon name="close" :size="16" />
+        </button>
+      </header>
+
+      <div v-if="!work" class="bba-floor-empty">
+        <p>还没有选中的画卷。</p>
+        <button class="bba-floor-primary" type="button" @click="openScrollPanel">先去画卷里新建或选一本</button>
+      </div>
+
+      <template v-else>
+        <div class="bba-floor-work">
+          <div class="bba-floor-cover">
+            <img v-if="work.cover" :src="work.cover" alt="" />
+            <Icon v-else name="seal" :size="24" />
+          </div>
+          <div class="bba-floor-meta">
+            <h3>{{ work.title }}</h3>
+            <p>{{ work.character }} · 第 {{ work.chapters.length + 1 }} 话</p>
+            <div class="bba-floor-chips">
+              <span>{{ work.recipe.presetName }}</span>
+              <span>{{ work.recipe.artistName || '无画师串' }}</span>
+              <span>{{ work.recipe.minPages }}{{ work.recipe.maxPages !== work.recipe.minPages ? `-${work.recipe.maxPages}` : '' }} 页</span>
+              <span>{{ work.recipe.size === 'auto' ? '自动画幅' : work.recipe.size === 'landscape' ? '横屏' : '竖屏' }}</span>
+            </div>
+          </div>
+        </div>
+
+        <p v-if="work.note" class="bba-floor-note">{{ work.note }}</p>
+
+        <div v-if="scrollGen.running" class="bba-floor-progress">
+          <div class="bba-floor-progress-top">
+            <span><i />{{ scrollGen.phase || '正在生成…' }}</span>
+            <button type="button" @click="cancelScrollGeneration">取消</button>
+          </div>
+          <div class="bba-floor-bar"><i :style="{ width: `${progress}%` }" /></div>
+        </div>
+
+        <div class="bba-floor-actions">
+          <button class="bba-floor-quiet" type="button" @click="openScrollPanel">换作品 / 设置</button>
+          <button class="bba-floor-primary" type="button" :disabled="scrollGen.running" @click="start">
+            {{ scrollGen.running ? '正在画…' : '开始画这一话' }}
+          </button>
+        </div>
+      </template>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.bba-floor-prompt {
+  position: fixed;
+  inset: 0;
+  z-index: 100020;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.46);
+}
+.bba-floor-card {
+  width: min(440px, 100%);
+  max-height: 86%;
+  overflow: auto;
+  border-radius: 20px;
+  padding: 18px;
+  background: var(--bba-panel-solid);
+  border: 1px solid var(--bba-panel-border);
+  box-shadow: var(--bba-shadow-panel);
+  color: var(--bba-text);
+}
+.bba-floor-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.bba-floor-seal {
+  width: 38px;
+  height: 38px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+  color: var(--bba-accent);
+  background: var(--bba-accent-soft);
+  border: 1px solid var(--bba-accent-line);
+}
+.bba-floor-head > div {
+  flex: 1;
+  min-width: 0;
+}
+.bba-floor-head h2 {
+  margin: 0;
+  font-family: var(--bba-serif);
+  font-size: 20px;
+  font-weight: 600;
+}
+.bba-floor-head p {
+  margin: 2px 0 0;
+  font-size: 10.5px;
+  color: var(--bba-dim);
+}
+.bba-floor-x {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(var(--bba-ink-rgb), 0.06);
+  color: var(--bba-text);
+  cursor: pointer;
+}
+.bba-floor-empty {
+  padding: 28px 4px 8px;
+  text-align: center;
+  color: var(--bba-dim);
+  font-size: 12px;
+}
+.bba-floor-empty p {
+  margin: 0 0 14px;
+}
+.bba-floor-work {
+  display: flex;
+  gap: 12px;
+  margin-top: 16px;
+}
+.bba-floor-cover {
+  width: 78px;
+  aspect-ratio: 3 / 4;
+  flex: none;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 9px;
+  background: rgba(var(--bba-ink-rgb), 0.06);
+  color: rgba(var(--bba-ink-rgb), 0.3);
+}
+.bba-floor-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.bba-floor-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.bba-floor-meta h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.bba-floor-meta p {
+  margin: 2px 0 7px;
+  font-size: 10px;
+  color: var(--bba-dim);
+}
+.bba-floor-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.bba-floor-chips span {
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(var(--bba-ink-rgb), 0.055);
+  color: var(--bba-dim);
+  font-size: 9px;
+}
+.bba-floor-note {
+  margin: 12px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(var(--bba-ink-rgb), 0.04);
+  color: var(--bba-dim);
+  font-size: 10px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+.bba-floor-progress {
+  margin-top: 14px;
+}
+.bba-floor-progress-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--bba-text);
+}
+.bba-floor-progress-top span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.bba-floor-progress-top i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--bba-accent);
+  animation: bba-floor-pulse 1s ease-in-out infinite;
+}
+@keyframes bba-floor-pulse {
+  50% { opacity: 0.3; }
+}
+.bba-floor-progress-top button {
+  border: 0;
+  background: none;
+  color: var(--bba-dim);
+  font-size: 10px;
+  cursor: pointer;
+}
+.bba-floor-bar {
+  height: 2px;
+  margin-top: 7px;
+  border-radius: 2px;
+  background: rgba(var(--bba-ink-rgb), 0.1);
+  overflow: hidden;
+}
+.bba-floor-bar i {
+  display: block;
+  height: 100%;
+  background: var(--bba-accent);
+  transition: width 0.25s ease;
+}
+.bba-floor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 7px;
+  margin-top: 18px;
+}
+.bba-floor-primary,
+.bba-floor-quiet {
+  height: 33px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: var(--bba-strong-bg);
+  color: var(--bba-strong-text);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.bba-floor-quiet {
+  background: rgba(var(--bba-ink-rgb), 0.05);
+  color: var(--bba-dim);
+  border-color: rgba(var(--bba-ink-rgb), 0.08);
+  font-weight: 400;
+}
+.bba-floor-primary:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+</style>

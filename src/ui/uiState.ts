@@ -2,6 +2,10 @@ import { reactive } from 'vue';
 
 export const ui = reactive({
   open: false,
+  /** 顶层视图：相册 / 画卷 */
+  view: 'album' as 'album' | 'scroll',
+  /** 从楼层按钮点开时，记录待画楼层；null = 没有待确认的楼层 */
+  floorPrompt: null as number | null,
   settingsOpen: false,
   toast: '',
   toastKind: 'info' as 'info' | 'success' | 'warning' | 'error',
@@ -25,15 +29,23 @@ export function showToast(message: string, kind: 'info' | 'success' | 'warning' 
   }, 2600);
 }
 
-export function openAlbum(opts?: { character?: string }): void {
+export function openAlbum(opts?: { character?: string; view?: 'album' | 'scroll' }): void {
   ui.open = true;
   if (opts?.character) ui.pendingCharacter = opts.character;
+  ui.view = opts?.view ?? 'album';
+}
+
+export function openScroll(floor?: number): void {
+  ui.open = true;
+  ui.view = 'scroll';
+  ui.floorPrompt = floor ?? null;
 }
 
 export function closeAlbum(): void {
   ui.open = false;
   ui.lightboxId = '';
   ui.settingsOpen = false;
+  ui.floorPrompt = null;
 }
 
 export function toggleAlbum(): void {

@@ -1,0 +1,109 @@
+import { hostWindow } from './env';
+
+/**
+ * 画卷只调百宝汇的“配方”接口：
+ * - 预设、画师串、正文清洗、tag 生成、出图、落盘全在百宝汇；
+ * - 相册不拼提示词、不解析分镜、不存图片二进制。
+ */
+
+export interface RecipePreset {
+  id: string;
+  name: string;
+  backend: 'nai' | 'comfyui';
+  mode: 'single' | 'comic';
+}
+
+export interface RecipeArtist {
+  id: string;
+  name: string;
+  prompt: string;
+  previewPath?: string;
+}
+
+export interface RecipePage {
+  path: string | null;
+  prompt: string;
+  seed: number;
+  width: number;
+  height: number;
+  charactersApplied: boolean;
+}
+
+export interface RecipeRequest {
+  floors: number[];
+  presetId: string;
+  artistId?: string;
+  size?: 'portrait' | 'landscape';
+  minPages?: number;
+  maxPages?: number;
+  contextMessages?: number;
+  group?: string;
+  note?: string;
+  save?: boolean;
+}
+
+export interface RecipeProgress {
+  phase: 'queued' | 'generating' | 'queued-remote' | 'retrying' | 'saving' | 'tagging';
+  ahead?: number | null;
+  attempt?: number;
+  max?: number;
+  page?: number;
+  pages?: number;
+}
+
+export interface RecipeResult {
+  pages: RecipePage[];
+  backend: 'nai' | 'comfyui';
+  presetId: string;
+  artistId: string;
+}
+
+export interface RecipeBackendStatus {
+  backend: 'nai' | 'comfyui' | 'webui';
+  configured: boolean;
+  model: string;
+  supportsCharacters: boolean;
+  reason: string;
+}
+
+interface RecipeApi {
+  capabilities?: { recipe?: boolean };
+  getBackendStatus?: () => RecipeBackendStatus;
+  listPromptPresets?: () => RecipePreset[];
+  listArtists?: () => RecipeArtist[];
+  generateFromRecipe?: (
+    request: RecipeRequest,
+    options?: { signal?: AbortSignal; onProgress?: (progress: RecipeProgress) => void },
+  ) => Promise<RecipeResult>;
+}
+
+function api(): RecipeApi {
+  const found = (hostWindow as any).STBaiBaiImage as RecipeApi | undefined;
+  if (!found?.generateFromRecipe) {
+    throw new Error('请先把柏宝绘更新到带画卷接口的版本');
+  }
+  return found;
+}
+
+export function recipeReady(): boolean {
+  return Boolean((hostWindow as any).STBaiBaiImage?.generateFromRecipe);
+}
+
+export function getRecipeBackendStatus(): RecipeBackendStatus | null {
+  return api().getBackendStatus?.() ?? null;
+}
+
+export function listRecipePresets(): RecipePreset[] {
+  return api().listPromptPresets?.() ?? [];
+}
+
+export function listRecipeArtists(): RecipeArtist[] {
+  return api().listArtists?.() ?? [];
+}
+
+export async function generateFromRecipe(
+  request: RecipeRequest,
+  options: { signal?: AbortSignal; onProgress?: (progress: RecipeProgress) => void } = {},
+): Promise<RecipeResult> {
+  return api().generateFromRecipe!(request, options);
+}

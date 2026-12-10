@@ -15,10 +15,13 @@ import { formatDate, formatClock } from './format';
 import { showToast, ui } from './uiState';
 import Cover from './Cover.vue';
 import CharacterMenu from './CharacterMenu.vue';
+import FloorPrompt from './FloorPrompt.vue';
 import Icon from './Icon.vue';
 import Lightbox from './Lightbox.vue';
+import ScrollView from './ScrollView.vue';
 import SettingsSheet from './SettingsSheet.vue';
 import Tile from './Tile.vue';
+import { loadScrolls } from '@/state/scroll';
 
 const scrollEl = ref<HTMLElement>();
 const searchEl = ref<HTMLInputElement>();
@@ -165,6 +168,20 @@ const totalChars = computed(() => characters.value.length);
 /** “全部”头像用最新四张图拼成 2×2 */
 const allCovers = computed(() => characters.value.slice(0, 4));
 
+function switchView(view: 'album' | 'scroll'): void {
+  ui.view = view;
+  if (view === 'scroll') void loadScrolls();
+}
+
+async function doRefreshCurrent(): Promise<void> {
+  if (ui.view === 'scroll') {
+    await loadScrolls();
+    showToast('画卷目录已重新读取', 'success');
+  } else {
+    await doRefresh();
+  }
+}
+
 /** 一次最多渲染这么多张；大相册靠「加载更多」递增，避免上千个节点拖垮滚动。 */
 const PAGE = 240;
 const limit = ref(PAGE);
@@ -289,6 +306,7 @@ function close(): void {
   ui.open = false;
   ui.lightboxId = '';
   ui.settingsOpen = false;
+  ui.floorPrompt = null;
   if (refreshTimer) {
     clearTimeout(refreshTimer);
     refreshTimer = null;
@@ -297,6 +315,13 @@ function close(): void {
 
 function onKey(e: KeyboardEvent): void {
   if (!ui.open) return;
+  if (ui.view !== 'album') {
+    if (e.key === 'Escape') {
+      if (ui.floorPrompt !== null) ui.floorPrompt = null;
+      else if (!hostDocument.querySelector('.bba-reader')) close();
+    }
+    return;
+  }
   if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
     const target = e.target as HTMLElement | null;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
@@ -377,6 +402,7 @@ watch(
         ui.pendingCharacter = '';
       }
       await refreshAlbum();
+      if (ui.view === 'scroll' || ui.floorPrompt !== null) await loadScrolls();
       resetHero();
       startHero();
     } else {
@@ -384,6 +410,18 @@ watch(
     }
   },
   { immediate: true },
+);
+
+watch(
+  () => ui.view,
+  (view) => {
+    if (view === 'scroll') {
+      stopHero();
+      void loadScrolls();
+    } else {
+      startHero();
+    }
+  },
 );
 
 watch([() => album.character, () => album.query, () => album.favoritesOnly], () => {
@@ -457,12 +495,16 @@ onBeforeUnmount(() => {
 
         <header class="bba-head">
           <div class="bba-brand">
-            <span class="bba-logo"><Icon name="photos" :size="20" /></span>
+            <span class="bba-logo"><Icon :name="ui.view === 'scroll' ? 'seal' : 'photos'" :size="20" /></span>
             <div class="bba-brand-text">
-              <strong>相册</strong>
-              <small>{{ album.items.length }} 张 · {{ totalChars }} 个角色</small>
+              <strong>{{ ui.view === 'scroll' ? '画卷' : '相册' }}</strong>
+              <small v-if="ui.view === 'album'">{{ album.items.length }} 张 · {{ totalChars }} 个角色</small>
             </div>
           </div>
+          <nav class="bba-view-tabs" aria-label="切换视图">
+            <button type="button" :class="{ 'is-on': ui.view === 'album' }" @click="switchView('album')">相册</button>
+            <button type="button" :class="{ 'is-on': ui.view === 'scroll' }" @click="switchView('scroll')">画卷</button>
+          </nav>
           <div class="bba-head-actions">
             <button
               class="bba-round-btn"
@@ -473,7 +515,7 @@ onBeforeUnmount(() => {
             >
               <Icon :name="resolvedMode === 'dark' ? 'sun' : 'moon'" :size="17" />
             </button>
-            <button class="bba-round-btn" type="button" aria-label="刷新" @click="doRefresh">
+            <button class="bba-round-btn" type="button" aria-label="刷新" @click="doRefreshCurrent">
               <Icon name="refresh" :size="17" />
             </button>
             <button class="bba-round-btn" type="button" aria-label="设置" @click="ui.settingsOpen = true">
@@ -485,7 +527,7 @@ onBeforeUnmount(() => {
           </div>
         </header>
 
-        <div ref="scrollEl" class="bba-scroll" :class="{ 'bba-hide-scrollbar': settings.hideScrollbar }">
+        <div v-if="ui.view === 'album'" ref="scrollEl" class="bba-scroll" :class="{ 'bba-hide-scrollbar': settings.hideScrollbar }">
           <div
             v-if="heroItem && !album.query.trim() && !album.favoritesOnly"
             class="bba-hero"
@@ -637,8 +679,11 @@ onBeforeUnmount(() => {
             <span>只读取图片，不改动聊天</span>
           </footer>
         </div>
+        <ScrollView v-else />
       </section>
     </Transition>
+
+    <FloorPrompt v-if="ui.floorPrompt !== null" :floor="ui.floorPrompt" />
 
     <Lightbox
       v-if="ui.lightboxId && lightboxIndex >= 0"
@@ -766,6 +811,29 @@ onBeforeUnmount(() => {
   font-size: 10.5px;
   color: var(--bba-dim);
   letter-spacing: 0.04em;
+}
+.bba-view-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(var(--bba-ink-rgb), 0.055);
+  flex: none;
+}
+.bba-view-tabs button {
+  height: 25px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: rgba(var(--bba-ink-rgb), 0.5);
+  font-size: 10.5px;
+  cursor: pointer;
+  transition: background 0.18s ease, color 0.18s ease;
+}
+.bba-view-tabs button.is-on {
+  background: rgba(var(--bba-ink-rgb), 0.12);
+  color: var(--bba-text-strong);
 }
 .bba-head-actions {
   display: flex;
@@ -1355,6 +1423,19 @@ onBeforeUnmount(() => {
   }
   .bba-filter-count {
     display: none;
+  }
+  .bba-brand-text small {
+    display: none;
+  }
+  .bba-view-tabs button {
+    padding: 0 8px;
+  }
+  .bba-head-actions {
+    gap: 4px;
+  }
+  .bba-head-actions .bba-round-btn {
+    width: 30px;
+    height: 30px;
   }
   .bba-foot {
     padding-bottom: max(22px, env(safe-area-inset-bottom));

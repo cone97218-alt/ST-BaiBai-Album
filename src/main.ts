@@ -8,7 +8,8 @@ import { clearLegacyThumbs, kvDel, kvGet, kvSet } from './core/db';
 import { checkForUpdate } from './core/update';
 import { allSkins, ensureSkin, registerSkin } from './theme/skins';
 import { album, refreshAlbum } from './state/album';
-import { closeAlbum, openAlbum, toggleAlbum, ui } from './ui/uiState';
+import { bindScrollFloorButtons } from './ui/floorAction';
+import { closeAlbum, openAlbum, openScroll, toggleAlbum, ui } from './ui/uiState';
 
 declare global {
   interface Window {
@@ -51,6 +52,13 @@ function mount(): Runtime {
   const app = createApp(App);
   app.mount(container);
 
+  let floorButtonsDispose: (() => void) | null = null;
+  try {
+    floorButtonsDispose = bindScrollFloorButtons();
+  } catch (error) {
+    console.warn('[柏宝绘相册] 画卷楼层按钮注入失败', error);
+  }
+
   // 热更新时旧实例会先把面板状态留在宿主上，新实例接着打开，用户几乎无感。
   if ((hostWindow as any).__ST_BAI_BAI_ALBUM_WAS_OPEN__) {
     (hostWindow as any).__ST_BAI_BAI_ALBUM_WAS_OPEN__ = false;
@@ -64,7 +72,8 @@ function mount(): Runtime {
     apiVersion: 1,
     version: VERSION,
     build: BUILD_HASH,
-    open: (opts?: { character?: string }) => openAlbum(opts),
+    open: (opts?: { character?: string; view?: 'album' | 'scroll' }) => openAlbum(opts),
+    openScroll: (floor?: number) => openScroll(floor),
     close: closeAlbum,
     toggle: toggleAlbum,
     settings: () => {
@@ -93,6 +102,8 @@ function mount(): Runtime {
       /* ignore */
     }
     container.remove();
+    floorButtonsDispose?.();
+    floorButtonsDispose = null;
     menuDispose?.();
     if ((hostWindow as any).STBaiBaiAlbum === api) delete (hostWindow as any).STBaiBaiAlbum;
     if ((hostWindow as any)[RT_KEY] === dispose) delete (hostWindow as any)[RT_KEY];
@@ -226,7 +237,12 @@ function mount(): Runtime {
   return { dispose };
 }
 
-void loadSettings().then(async () => {
+// IndexedDB 在某些 iframe/隐私模式里会一直不回调；界面不能因此永远不出现。
+// 设置读取最多等 1.5s，超时先用默认值挂载，读到了再照常生效。
+void Promise.race([
+  loadSettings(),
+  new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+]).then(async () => {
   settings.skin = ensureSkin(settings.skin);
   mount();
   // 0.2.x 曾把缩略图与全库索引抄进 IndexedDB；现在只保留“原数据在哪读哪”，一次性清掉。

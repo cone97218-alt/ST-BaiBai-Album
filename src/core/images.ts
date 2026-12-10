@@ -8,6 +8,8 @@ import { hostWindow } from './env';
 
 export const FOLDER_PREFIX = '柏宝绘_';
 export const ARTIST_FOLDER = '画师串预览';
+/** 画卷生成的图也放在柏宝绘图库，但不混进普通相册流。 */
+export const SCROLL_FOLDER_PREFIX = '柏宝绘_画卷_';
 
 export interface GalleryImage {
   file: string;

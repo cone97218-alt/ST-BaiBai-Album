@@ -6,6 +6,16 @@ import { buildChat, installFetch } from './mock-api';
 
 installFetch(window);
 
+// 给画卷楼层按钮一个最小可注入的聊天 DOM：AI 剧情楼 + extraMesButtons。
+const fakeChat = document.getElementById('fake-chat')!;
+fakeChat.id = 'chat';
+fakeChat.innerHTML = Array.from({ length: 6 }, (_, index) => `
+  <div class="mes" mesid="${index}">
+    <div class="mes_text">第 ${index + 1} 楼</div>
+    <div class="extraMesButtons"></div>
+  </div>
+`).join('');
+
 (window as any).SillyTavern = {
   getContext: () => ({
     chat: (() => { const chat = buildChat(new URLSearchParams(location.search).get('slow') === '1'); if (new URLSearchParams(location.search).get('noprompt') === '1') { for (const m of chat) { const store = m?.extra?.bbiImage; if (!store) continue; for (const b of Object.values(store)) for (const list of Object.values(b as any)) for (const e of list as any[]) delete e.prompt; } } return chat; })(),
@@ -28,6 +38,15 @@ installFetch(window);
 const result = document.getElementById('result')!;
 const checks: string[] = [];
 
+window.addEventListener('error', (event) => {
+  checks.push(`✗ 运行时错误 — ${event.message}`);
+  result.textContent = checks.join('\n');
+});
+window.addEventListener('unhandledrejection', (event) => {
+  checks.push(`✗ Promise 错误 — ${String(event.reason)}`);
+  result.textContent = checks.join('\n');
+});
+
 function check(name: string, ok: boolean, detail = ''): void {
   checks.push(`${ok ? '✓' : '✗'} ${name}${detail ? ` — ${detail}` : ''}`);
   result.textContent = checks.join('\n');
@@ -41,7 +60,7 @@ await new Promise<void>((resolve, reject) => {
   document.head.appendChild(script);
 });
 
-await new Promise((r) => setTimeout(r, 1200));
+await new Promise((r) => setTimeout(r, 4000));
 
 const api = (window as any).STBaiBaiAlbum;
 check('window.STBaiBaiAlbum 存在', Boolean(api), api ? `v${api.version}` : '');
@@ -56,6 +75,49 @@ check('图片卡片渲染', tiles.length > 0, `${tiles.length} 张`);
 const hero = document.querySelector('.bba-hero-title');
 check('最近生成 Hero', Boolean(hero), hero?.textContent?.trim() || '');
 check('角色筛选条', document.querySelectorAll('.bba-char').length > 1, `${document.querySelectorAll('.bba-char').length} 个`);
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function waitFor<T extends Element>(selector: string, timeout = 6000): Promise<T | null> {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    const found = document.querySelector<T>(selector);
+    if (found) return found;
+    await wait(100);
+  }
+  return null;
+}
+
+api?.openScroll();
+await waitFor('.bba-scroll-view');
+await waitFor('.bba-scroll-empty, .bba-work-grid');
+check('画卷视图渲染', Boolean(document.querySelector('.bba-scroll-view')));
+check('画卷空状态/书架可见', Boolean(document.querySelector('.bba-scroll-empty, .bba-work-grid')));
+check('楼层画卷按钮注入', Boolean(document.querySelector('.bba-scroll-action')));
+
+// 新建 → 保存 → 楼层按钮 → 生成 → 阅读
+(await waitFor<HTMLButtonElement>('.bba-scroll-primary.is-large'))?.click();
+check('新建画卷编辑器打开', Boolean(await waitFor('.bba-editor-panel')));
+const titleInput = document.querySelector<HTMLInputElement>('.bba-editor-panel input[type="text"]');
+if (titleInput) {
+  titleInput.value = '测试画卷';
+  titleInput.dispatchEvent(new Event('input', { bubbles: true }));
+}
+(await waitFor<HTMLButtonElement>('.bba-editor-foot .bba-mini-btn.is-primary'))?.click();
+check('画卷已创建并进入详情', Boolean(await waitFor('.bba-detail-hero')));
+
+(await waitFor<HTMLButtonElement>('.bba-scroll-action'))?.click();
+check('楼层画卷确认面板', Boolean(await waitFor('.bba-floor-card')));
+(await waitFor<HTMLButtonElement>('.bba-floor-actions .bba-floor-primary'))?.click();
+check('生成后详情有话', Boolean(await waitFor('.bba-chapter', 8000)));
+
+const stage = new URLSearchParams(location.search).get('stage');
+if (stage === 'shelf') {
+  (await waitFor<HTMLButtonElement>('.bba-scroll-icon-btn'))?.click();
+  await wait(300);
+} else if (stage !== 'detail') {
+  (await waitFor<HTMLButtonElement>('.bba-page-thumb'))?.click();
+  check('阅读器打开并有图', Boolean(await waitFor('.bba-reader-page')));
+}
 
 (window as any).__TEST__ = { api, tiles: tiles.length, checks };
 console.log('[st-mock]', checks.join(' | '));

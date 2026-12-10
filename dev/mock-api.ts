@@ -19,6 +19,7 @@ export function buildChat(stripTimes = false): any[] {
       return {
         name: character,
         is_user: false,
+        mes: `第 ${i + 1} 条消息：窗外的光落在桌面上，角色抬头看向门口。`,
         message: `第 ${i + 1} 条消息`,
         message_id: fi * 10 + i,
         extra: {
@@ -72,6 +73,45 @@ export function installFetch(target: Window): void {
       meta: { backend: 'nai', model: 'nai-diffusion-4-5-full', width: 1216, height: 832 },
     }),
     deleteImage: async () => true,
+    getBackendStatus: () => ({
+      backend: 'nai',
+      configured: true,
+      model: 'nai-diffusion-4-5-full',
+      supportsCharacters: true,
+      reason: '',
+    }),
+    listPromptPresets: () => [
+      { id: 'mock_single', name: '模拟单图预设', backend: 'nai', mode: 'single' },
+      { id: 'mock_comic', name: '模拟漫画导演预设', backend: 'nai', mode: 'comic' },
+    ],
+    listArtists: () => [
+      { id: 'mock_artist', name: '模拟画师串', prompt: 'artist:test' },
+    ],
+    generateFromRecipe: async (request: any, options: any = {}) => {
+      const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+      options.onProgress?.({ phase: 'tagging' });
+      await wait(500);
+      const pages = ['01.jpg', '02.jpg'].map((file, index) => ({
+        path: `/mock/${file}`,
+        prompt: PROMPT,
+        seed: 100 + index,
+        width: 832,
+        height: 1216,
+        charactersApplied: true,
+      }));
+      for (let index = 0; index < pages.length; index += 1) {
+        options.onProgress?.({ phase: 'generating', page: index + 1, pages: pages.length });
+        await wait(450);
+      }
+      options.onProgress?.({ phase: 'saving', page: pages.length, pages: pages.length });
+      await wait(200);
+      return {
+        pages,
+        backend: 'nai',
+        presetId: request.presetId,
+        artistId: request.artistId ?? '',
+      };
+    },
   };
 
   const originalFetch = target.fetch.bind(target);

@@ -43,6 +43,8 @@ const icons: Record<string, string[]> = {
     'M17.7 6.3l1.4-1.4',
   ],
   moon: ['M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z'],
+  // 画卷的标识：一枚印章，不是画笔/调色板/书本。
+  seal: ['M7 3h10v4H7z', 'M5 7h14v14H5z', 'M9 12h6', 'M9 16h4'],
 };
 
 const paths = (name: string): string[] => icons[name] || icons.image;
