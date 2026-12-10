@@ -1,5 +1,6 @@
 import { computed, reactive } from 'vue';
 import { kvGetStrict, kvSetStrict } from '@/core/db';
+import { currentCharacterName, currentChatId } from '@/core/env';
 import { deleteImage } from '@/core/images';
 import type { VoiceBackground, VoiceScript } from '@/core/voiceApi';
 
@@ -23,6 +24,10 @@ export interface VoiceWork {
   brief: string;
   seed: number;
   createdAt: number;
+  /** 角色档名（生成时当前聊天角色），作品库按它分组。 */
+  character?: string;
+  /** 聊天档 id（生成时当前聊天）。 */
+  chatId?: string;
   script: VoiceScript;
   backgrounds: VoiceBackground[];
   style: VoiceStyle;
@@ -78,6 +83,8 @@ function normalizeWork(raw: unknown): VoiceWork | null {
     brief: String(o.brief || '').slice(0, 4000),
     seed: Number.isFinite(o.seed) ? Number(o.seed) : 0,
     createdAt: Number.isFinite(o.createdAt) ? Number(o.createdAt) : Date.now(),
+    character: typeof o.character === 'string' ? o.character : '',
+    chatId: typeof o.chatId === 'string' ? o.chatId : '',
     script,
     backgrounds: Array.isArray(o.backgrounds)
       ? o.backgrounds
@@ -151,6 +158,8 @@ export function createVoiceWork(input: {
     brief: input.brief,
     seed: input.seed,
     createdAt: Date.now(),
+    character: currentCharacterName(),
+    chatId: currentChatId(),
     script: input.script,
     backgrounds: [],
     style: 'wipe',

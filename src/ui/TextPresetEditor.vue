@@ -754,6 +754,7 @@ function close(): void {
 .bba-tpe-entry.is-dragging {
   border-color: var(--bba-accent-line);
   box-shadow: 0 18px 40px -18px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
 }
 .bba-tpe-list.is-dragging {
   cursor: grabbing;

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { imageSrc } from '@/core/cover';
-import { hostWindow } from '@/core/env';
+import { currentChatId, hostWindow } from '@/core/env';
 import { getRecipeBackendStatus } from '@/core/recipe';
 import { settings } from '@/core/settings';
 import { voiceStatus } from '@/core/tts';
@@ -33,7 +33,7 @@ import {
   stopVoice,
   toggleVoice,
 } from '@/state/voicePlayer';
-import { cancelPrepare, prepare, prepareVoices } from '@/state/voicePrepare';
+import { prepare, prepareVoices } from '@/state/voicePrepare';
 import { formatShortDate } from './format';
 import Icon from './Icon.vue';
 import SelectMenu from './SelectMenu.vue';
@@ -118,8 +118,9 @@ function refreshImageOptions(): void {
   } catch {
     backend = null;
   }
+  const matchBackend = backend === 'nai' || backend === 'comfyui' ? backend : null;
   imagePresets.value = listImagePresets().filter(
-    item => item.mode === 'single' && (!backend || item.backend === backend),
+    item => item.mode === 'single' && (!matchBackend || item.backend === matchBackend),
   );
   artists.value = listVoiceArtists();
   if (settings.voicePresetId && !imagePresets.value.some(item => item.id === settings.voicePresetId)) {
@@ -138,6 +139,7 @@ const editorOpen = ref(false);
 const chromeVisible = ref(false);
 const linesOpen = ref(false);
 const subtitleOn = ref(false);
+const autoBg = ref(true);
 let chromeTimer: ReturnType<typeof setTimeout> | null = null;
 let busyController: AbortController | null = null;
 
@@ -145,6 +147,21 @@ const current = computed(() => currentVoiceWork.value);
 const lines = computed(() => current.value?.script.lines ?? []);
 const activeLine = computed(() => lines.value[player.index] ?? null);
 const backgrounds = computed(() => current.value?.backgrounds ?? []);
+const workGroups = computed(() => {
+  const groups = new Map<string, VoiceWork[]>();
+  for (const work of voice.works) {
+    const key = work.character?.trim() || '未分组';
+    const list = groups.get(key);
+    if (list) list.push(work);
+    else groups.set(key, [work]);
+  }
+  return [...groups.entries()].map(([character, works]) => ({ character, works }));
+});
+
+function chatLabel(work: VoiceWork): string {
+  if (!work.chatId) return '';
+  return work.chatId === currentChatId() ? '本聊天' : '历史聊天';
+}
 const bgSrc = computed(() => {
   const bg = backgrounds.value[bgIndex.value] || backgrounds.value[0];
   return bg?.path ? imageSrc(bg.path) : '';
@@ -235,7 +252,7 @@ async function generate(): Promise<void> {
     if (settings.voiceAutoTts) void prepareVoices(work);
     // 等 generate 的 finally 把「写稿中」清掉，再切到「出图中」，否则 busy 会被覆盖。
     if (settings.voiceAutoBackground && imageRecipeReady()) {
-      queueMicrotask(() => void runBackgrounds(work, true));
+      setTimeout(() => void runBackgrounds(work, true), 60);
     }
   } catch (error) {
     if ((error as { name?: string })?.name !== 'AbortError') {
@@ -254,6 +271,8 @@ async function runBackgrounds(work: VoiceWork, auto = false): Promise<void> {
     showToast('请先把柏宝绘更新到带「从文字出图」接口的版本', 'warning');
     return;
   }
+  // 自动出图可能在柏宝绘就绪前就触发，先补一次列表，避免空预设直接跳过。
+  refreshImageOptions();
   let backend: string | null = null;
   try {
     backend = getRecipeBackendStatus()?.backend ?? null;
@@ -273,6 +292,7 @@ async function runBackgrounds(work: VoiceWork, auto = false): Promise<void> {
   voice.error = '';
   imageProgress.value = '准备中…';
   busyController = new AbortController();
+  if (auto) showToast('文稿已生成，正在后台出背景…', 'info');
   try {
     const text = work.script.lines.map(line => `${line.speaker}：${line.text}`).join('\n');
     const backgrounds = await generateVoiceBackgrounds({
@@ -299,7 +319,9 @@ async function runBackgrounds(work: VoiceWork, auto = false): Promise<void> {
     showToast(`背景图已生成 ${backgrounds.length} 张`, 'success');
   } catch (error) {
     if ((error as { name?: string })?.name !== 'AbortError') {
-      voice.error = error instanceof Error ? error.message : String(error);
+      const message = error instanceof Error ? error.message : String(error);
+      voice.error = message;
+      if (auto) showToast(`自动出图失败：${message}`, 'error', 8000);
     }
   } finally {
     voice.busy = '';
@@ -346,11 +368,17 @@ function toggleChrome(): void {
   else showChrome();
 }
 
+function cycleBg(delta: number): void {
+  const total = backgrounds.value.length;
+  if (!total) return;
+  autoBg.value = false;
+  bgIndex.value = (bgIndex.value + delta + total) % total;
+}
+
 function openWork(id: string): void {
   const work = voice.works.find(item => item.id === id);
   if (!work) return;
   stopVoice();
-  cancelPrepare();
   hideChrome();
   bgConfirm.value = false;
   voice.currentId = work.id;
@@ -362,7 +390,6 @@ function openWork(id: string): void {
 
 function backToLibrary(): void {
   stopVoice();
-  cancelPrepare();
   hideChrome();
   bgConfirm.value = false;
   voice.currentId = '';
@@ -401,7 +428,11 @@ function confirmDelete(work: VoiceWork): void {
 
 watch(
   () => player.index,
-  () => {
+  index => {
+    if (autoBg.value && backgrounds.value.length > 1 && lines.value.length) {
+      const per = Math.max(1, Math.ceil(lines.value.length / backgrounds.value.length));
+      bgIndex.value = Math.min(backgrounds.value.length - 1, Math.floor(index / per));
+    }
     void nextTick(scrollActiveLine);
   },
 );
@@ -464,8 +495,6 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   hostWindow.removeEventListener('st-baibai-image:ready', refreshTemplates);
-  busyController?.abort();
-  cancelPrepare();
   clearChromeTimer();
   stopVoice();
   ui.voiceImmersive = false;
@@ -572,6 +601,61 @@ onBeforeUnmount(() => {
           </section>
         </div>
 
+        <section class="bba-voice-panel bba-voice-bg-panel">
+          <div class="bba-voice-panel-head">
+            <span>03 · 背景</span>
+            <small>自动出图用这里的设置</small>
+          </div>
+          <div class="bba-voice-bg-grid">
+            <label class="bba-voice-field bba-voice-field-select">
+              <span>图片预设</span>
+              <SelectMenu v-model="settings.voicePresetId" :options="presetOptions" size="sm" />
+            </label>
+            <label class="bba-voice-field bba-voice-field-select">
+              <span>画师串</span>
+              <SelectMenu v-model="settings.voiceArtistId" :options="artistOptions" size="sm" />
+            </label>
+            <label class="bba-voice-field bba-voice-field-select">
+              <span>张数</span>
+              <SelectMenu
+                :model-value="String(settings.voiceBgCount)"
+                :options="bgCountOptions"
+                size="sm"
+                @update:model-value="settings.voiceBgCount = Number($event)"
+              />
+            </label>
+            <label class="bba-voice-field bba-voice-field-select">
+              <span>画幅</span>
+              <SelectMenu
+                :model-value="sizeSelectValue"
+                :options="sizeOptions"
+                size="sm"
+                @update:model-value="setBgSize"
+              />
+            </label>
+          </div>
+          <div v-if="isCustomSize" class="bba-voice-custom-size bba-voice-custom-size-create">
+            <span>自定义</span>
+            <input
+              v-model.number="settings.voiceBgWidth"
+              type="number"
+              min="256"
+              max="2048"
+              step="64"
+              @change="clampBgSize"
+            />
+            <em>×</em>
+            <input
+              v-model.number="settings.voiceBgHeight"
+              type="number"
+              min="256"
+              max="2048"
+              step="64"
+              @change="clampBgSize"
+            />
+          </div>
+        </section>
+
         <footer class="bba-voice-submit">
           <div class="bba-voice-submit-info">
             <strong>{{ selectedTemplate?.name || '未选择模板' }}</strong>
@@ -602,16 +686,23 @@ onBeforeUnmount(() => {
 
       <section v-else class="bba-voice-library">
         <div v-if="voice.loading" class="bba-voice-hint">正在读作品库…</div>
-        <article v-for="work in voice.works" :key="work.id" class="bba-voice-work" @click="openWork(work.id)">
-          <div class="bba-voice-work-main">
-            <h3>{{ work.title }}</h3>
-            <p>
-              {{ work.script.lines.length }} 句 · {{ work.backgrounds.length }} 张背景 · {{ formatShortDate(work.createdAt) }}
-              <span v-if="work.script.summary"> · {{ work.script.summary }}</span>
-            </p>
-          </div>
-          <button type="button" class="bba-voice-work-del" @click.stop="confirmDelete(work)">删除</button>
-        </article>
+        <div v-for="group in workGroups" :key="group.character" class="bba-voice-group">
+          <header class="bba-voice-group-head">
+            <strong>{{ group.character }}</strong>
+            <small>{{ group.works.length }} 篇</small>
+          </header>
+          <article v-for="work in group.works" :key="work.id" class="bba-voice-work" @click="openWork(work.id)">
+            <div class="bba-voice-work-main">
+              <h3>{{ work.title }}</h3>
+              <p>
+                {{ work.script.lines.length }} 句 · {{ work.backgrounds.length }} 张背景 · {{ formatShortDate(work.createdAt) }}
+                <span v-if="chatLabel(work)"> · {{ chatLabel(work) }}</span>
+                <span v-if="work.script.summary"> · {{ work.script.summary }}</span>
+              </p>
+            </div>
+            <button type="button" class="bba-voice-work-del" @click.stop="confirmDelete(work)">删除</button>
+          </article>
+        </div>
         <p v-if="!voice.works.length && !voice.loading" class="bba-voice-hint">还没有作品。先去「新建」生成一篇。</p>
       </section>
     </div>
@@ -653,17 +744,6 @@ onBeforeUnmount(() => {
           <button type="button" class="bba-voice-chip" aria-label="关闭相册" @click="closeAlbum">
             <Icon name="close" :size="14" />
           </button>
-        </div>
-
-        <div v-if="backgrounds.length > 1" class="bba-voice-bg-dots">
-          <button
-            v-for="(bg, i) in backgrounds"
-            :key="bg.path || i"
-            type="button"
-            :class="{ 'is-on': i === bgIndex }"
-            :aria-label="`第 ${i + 1} 张背景`"
-            @click="bgIndex = i"
-          />
         </div>
 
         <button v-if="bgSrc && chromeVisible" type="button" class="bba-voice-reset" @click="stageRef?.reset()">
@@ -762,6 +842,20 @@ onBeforeUnmount(() => {
           <Icon name="close" :size="15" />
         </button>
         <span class="bba-voice-control-spacer" />
+        <template v-if="backgrounds.length > 1">
+          <button type="button" class="bba-voice-pill" aria-label="上一张背景" @click="cycleBg(-1)">‹</button>
+          <button type="button" class="bba-voice-pill" @click="cycleBg(1)">
+            背景 {{ bgIndex + 1 }}/{{ backgrounds.length }}
+          </button>
+          <button
+            type="button"
+            class="bba-voice-pill"
+            :class="{ 'is-on': autoBg }"
+            @click="autoBg = !autoBg"
+          >
+            {{ autoBg ? '自动' : '手动' }}
+          </button>
+        </template>
         <button
           type="button"
           class="bba-voice-pill"
@@ -934,6 +1028,20 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.bba-voice-bg-panel {
+  margin-top: 12px;
+}
+.bba-voice-bg-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.bba-voice-bg-grid .bba-voice-field {
+  min-width: 0;
+}
+.bba-voice-custom-size-create {
+  margin-top: 9px;
 }
 .bba-voice-panel-head-right {
   display: flex;
@@ -1164,7 +1272,26 @@ onBeforeUnmount(() => {
 .bba-voice-library {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
+}
+.bba-voice-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.bba-voice-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px;
+  color: var(--bba-dim);
+}
+.bba-voice-group-head strong {
+  font-size: 12px;
+  color: var(--bba-text);
+}
+.bba-voice-group-head small {
+  font-size: 10px;
 }
 .bba-voice-work {
   display: flex;
@@ -1324,26 +1451,6 @@ onBeforeUnmount(() => {
 }
 .bba-voice-chip:disabled {
   opacity: 0.6;
-}
-.bba-voice-bg-dots {
-  position: absolute;
-  top: 46px;
-  right: 12px;
-  display: flex;
-  gap: 5px;
-  z-index: 3;
-}
-.bba-voice-bg-dots button {
-  width: 7px;
-  height: 7px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.35);
-  cursor: pointer;
-}
-.bba-voice-bg-dots button.is-on {
-  background: #fff;
 }
 .bba-voice-reset {
   position: absolute;
@@ -1649,6 +1756,9 @@ onBeforeUnmount(() => {
   }
   .bba-voice-form {
     grid-template-columns: 1fr;
+  }
+  .bba-voice-bg-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .bba-voice-submit {
     flex-direction: column;
