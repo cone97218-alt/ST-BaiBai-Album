@@ -572,17 +572,18 @@ function save(): void {
 .bba-cover-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
-  grid-auto-rows: 1fr;
   align-content: start;
+  align-items: start;
   gap: 6px;
   padding: 4px 16px 18px;
   overflow: auto;
-  min-height: 0;
 }
 .bba-cover-grid button {
   position: relative;
+  display: block;
+  width: 100%;
+  height: auto;
   aspect-ratio: 3 / 4;
-  min-height: 0;
   padding: 0;
   overflow: hidden;
   border: 0;

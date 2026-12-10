@@ -1,6 +1,6 @@
 import { computed, reactive } from 'vue';
 import { imageSrc } from '../core/cover';
-import { kvGet, kvSet } from '../core/db';
+import { kvGetStrict, kvSet } from '../core/db';
 import { currentCharacterName, currentChatId } from '../core/env';
 import { generateFromRecipe, recipeReady, type RecipeProgress } from '../core/recipe';
 import { showToast } from '../ui/uiState';
@@ -32,6 +32,8 @@ export interface ScrollPage {
 export interface ScrollChapter {
   id: string;
   title: string;
+  /** 用户手动改过名：保留原名，不再按楼层顺序自动编号。 */
+  titleCustom?: boolean;
   floors: number[];
   pages: ScrollPage[];
   createdAt: number;
@@ -58,6 +60,7 @@ export const scroll = reactive({
   works: [] as ScrollWork[],
   loaded: false,
   loading: false,
+  loadError: '',
   activeId: '',
   showAll: false,
 });
@@ -78,7 +81,10 @@ function uid(prefix: string): string {
 }
 
 function persist(): void {
-  void kvSet(WORKS_KEY, scroll.works).catch((error) => {
+  // 必须转成普通 JSON：Vue 的 reactive Proxy 不能被 IndexedDB structuredClone，
+  // 直接 put 会抛 DataCloneError，被 kvSet 静默吞掉——表现就是“画完刷新全没了”。
+  const snapshot = JSON.parse(JSON.stringify(scroll.works)) as ScrollWork[];
+  void kvSet(WORKS_KEY, snapshot).catch((error) => {
     console.warn('[柏宝绘相册] 画卷目录保存失败', error);
   });
 }
@@ -86,29 +92,36 @@ function persist(): void {
 export async function loadScrolls(): Promise<void> {
   if (scroll.loading) return;
   scroll.loading = true;
+  scroll.loadError = '';
   try {
-    // 与启动设置一样：某些 iframe/隐私模式里 IndexedDB 可能一直不回调，
-    // 画卷至少要把空书柜显示出来，不能永远停在“正在读取”。
-    const read = <T,>(key: string): Promise<T | null> =>
-      Promise.race([
-        kvGet<T>(key),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
-      ]);
-    const saved = await read<ScrollWork[]>(WORKS_KEY);
-    if (Array.isArray(saved)) {
-      scroll.works = saved.filter(
-        (work): work is ScrollWork =>
-          Boolean(work) &&
-          typeof work.id === 'string' &&
-          typeof work.title === 'string' &&
-          Array.isArray(work.chapters),
-      );
+    // 读失败 ≠ 没有数据。不能用超时/失败回落成空数组，否则下一次保存会把旧目录覆盖掉。
+    const stored = await kvGetStrict<ScrollWork[]>(WORKS_KEY);
+    if (!stored.ok) {
+      scroll.loadError = '读取画卷目录失败，先别新建，点重试。';
+      scroll.loaded = false;
+      return;
     }
-    const active = await read<string>(ACTIVE_KEY);
-    if (typeof active === 'string' && scroll.works.some((work) => work.id === active)) {
-      scroll.activeId = active;
+    if (stored.value !== null && !Array.isArray(stored.value)) {
+      scroll.loadError = '画卷目录格式损坏，已停止读取。';
+      scroll.loaded = false;
+      return;
+    }
+    scroll.works = (stored.value ?? []).filter(
+      (work): work is ScrollWork =>
+        Boolean(work) &&
+        typeof work.id === 'string' &&
+        typeof work.title === 'string' &&
+        Array.isArray(work.chapters),
+    );
+    for (const work of scroll.works) sortChapters(work);
+
+    const active = await kvGetStrict<string>(ACTIVE_KEY);
+    if (active.ok && typeof active.value === 'string' && scroll.works.some((work) => work.id === active.value)) {
+      scroll.activeId = active.value;
     } else if (scroll.works.length) {
       scroll.activeId = scroll.works[0].id;
+    } else {
+      scroll.activeId = '';
     }
     scroll.loaded = true;
   } finally {
@@ -160,6 +173,25 @@ export const scrollSeries = computed<ScrollSeries[]>(() => {
     });
 });
 
+function chapterFloor(chapter: ScrollChapter): number {
+  return chapter.floors.length ? Math.min(...chapter.floors) : Number.MAX_SAFE_INTEGER;
+}
+
+/** 话的顺序必须跟来源楼层走，而不是生成顺序：先画80楼、后画20楼，20楼要排前面。 */
+export function sortChapters(work: ScrollWork): void {
+  work.chapters.sort(
+    (left, right) => chapterFloor(left) - chapterFloor(right) || left.createdAt - right.createdAt,
+  );
+}
+
+/** 自动编号按“排序后的位置”现算；用户改过名或旧自定义名则原样显示。 */
+export function chapterDisplayTitle(work: ScrollWork, chapter: ScrollChapter): string {
+  if (chapter.titleCustom) return chapter.title;
+  if (!/^第\d+话$/.test(chapter.title)) return chapter.title;
+  const index = work.chapters.indexOf(chapter);
+  return index >= 0 ? `第${index + 1}话` : chapter.title;
+}
+
 export function pageCount(work: ScrollWork): number {
   return work.chapters.reduce((sum, chapter) => sum + chapter.pages.length, 0);
 }
@@ -175,7 +207,12 @@ export interface CreateWorkInput {
   recipe: ScrollRecipe;
 }
 
-export function createWork(input: CreateWorkInput): ScrollWork {
+export function createWork(input: CreateWorkInput): ScrollWork | null {
+  // 没读出来就新建 = 用空数组覆盖旧目录，宁可不给建。
+  if (!scroll.loaded) {
+    showToast('画卷目录还没读出来，先点重试', 'warning');
+    return null;
+  }
   const now = Date.now();
   const work: ScrollWork = {
     id: uid('scroll'),
@@ -224,12 +261,13 @@ export function deleteWork(id: string): void {
 export function updateChapter(
   workId: string,
   chapterId: string,
-  patch: Partial<Pick<ScrollChapter, 'title'>>,
+  patch: Partial<Pick<ScrollChapter, 'title' | 'titleCustom'>>,
 ): void {
   const work = scroll.works.find((item) => item.id === workId);
   const chapter = work?.chapters.find((item) => item.id === chapterId);
   if (!work || !chapter) return;
   if (typeof patch.title === 'string' && patch.title.trim()) chapter.title = patch.title.trim();
+  if (typeof patch.titleCustom === 'boolean') chapter.titleCustom = patch.titleCustom;
   work.updatedAt = Date.now();
   persist();
 }
@@ -349,10 +387,11 @@ export async function generateScrollChapter(
       recipe: { ...work.recipe },
     };
     work.chapters.push(chapter);
+    sortChapters(work);
     work.updatedAt = now;
     if (!work.cover) work.cover = imageSrc(pages[0].path);
     persist();
-    showToast(`已加入《${work.title}》${chapter.title}`, 'success');
+    showToast(`已加入《${work.title}》${chapterDisplayTitle(work, chapter)}`, 'success');
     return chapter;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

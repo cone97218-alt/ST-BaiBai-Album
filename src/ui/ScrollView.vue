@@ -6,6 +6,7 @@ import { settings } from '@/core/settings';
 import { jumpToFloor } from '@/state/album';
 import {
   cancelScrollGeneration,
+  chapterDisplayTitle,
   deleteChapter,
   deleteWork,
   loadScrolls,
@@ -72,7 +73,11 @@ interface PixivCard {
 const pixivFeed = computed<PixivCard[]>(() =>
   visibleWorks.value
     .flatMap((work) => work.chapters.map((chapter) => ({ work, chapter })))
-    .sort((left, right) => right.chapter.createdAt - left.chapter.createdAt),
+    .sort((left, right) => {
+      const leftFloor = left.chapter.floors.length ? Math.min(...left.chapter.floors) : Number.MAX_SAFE_INTEGER;
+      const rightFloor = right.chapter.floors.length ? Math.min(...right.chapter.floors) : Number.MAX_SAFE_INTEGER;
+      return leftFloor - rightFloor || left.chapter.createdAt - right.chapter.createdAt;
+    }),
 );
 /** 画集里也要能看见“建了但还没画第一话”的作品，否则没有入口编辑。 */
 const pixivPendingWorks = computed(() => visibleWorks.value.filter((work) => !work.chapters.length));
@@ -141,7 +146,7 @@ async function removeWork(work: ScrollWork): Promise<void> {
 
 async function removeChapter(work: ScrollWork, chapter: ScrollChapter): Promise<void> {
   const ok = await askConfirm({
-    title: `删除「${chapter.title}」？`,
+    title: `删除「${chapterDisplayTitle(work, chapter)}」？`,
     text: '只删除画卷里的这一话，图片仍留在柏宝汇。',
     confirmText: '删除这一话',
     danger: true,
@@ -153,12 +158,12 @@ async function removeChapter(work: ScrollWork, chapter: ScrollChapter): Promise<
 async function renameChapter(work: ScrollWork, chapter: ScrollChapter): Promise<void> {
   const title = await askDialog({
     title: '改这一话的名字',
-    input: chapter.title,
+    input: chapterDisplayTitle(work, chapter),
     inputLabel: '话标题',
     confirmText: '保存',
   });
   if (!title) return;
-  updateChapter(work.id, chapter.id, { title });
+  updateChapter(work.id, chapter.id, { title, titleCustom: true });
 }
 
 function floorText(floors: number[]): string {
@@ -219,7 +224,7 @@ onBeforeUnmount(() => {
         <button class="bba-scroll-chip" type="button" :class="{ 'is-on': scroll.showAll }" @click="scroll.showAll = !scroll.showAll">
           {{ scroll.showAll ? '全部聊天' : '本聊天' }}
         </button>
-        <button class="bba-scroll-primary" type="button" @click="newWork">
+        <button class="bba-scroll-primary" type="button" :disabled="!scroll.loaded || Boolean(scroll.loadError)" @click="newWork">
           <SealIcon :size="13" /> 新建
         </button>
       </div>
@@ -235,7 +240,14 @@ onBeforeUnmount(() => {
       </div>
 
       <template v-if="mode === 'shelf'">
-        <div v-if="!scroll.loaded" class="bba-scroll-loading">正在读取画卷…</div>
+        <div v-if="scroll.loadError" class="bba-scroll-empty">
+          <span class="bba-scroll-empty-seal"><SealIcon :size="30" /></span>
+          <h2>画卷目录读取失败</h2>
+          <p>{{ scroll.loadError }}</p>
+          <button class="bba-scroll-primary is-large" type="button" @click="loadScrolls">重试</button>
+        </div>
+
+        <div v-else-if="!scroll.loaded" class="bba-scroll-loading">正在读取画卷…</div>
 
         <div v-else-if="isPixiv && !pixivFeed.length && !pixivPendingWorks.length" class="bba-scroll-empty">
           <span class="bba-scroll-empty-seal"><SealIcon :size="30" /></span>
@@ -262,7 +274,7 @@ onBeforeUnmount(() => {
             </div>
             <div class="bba-pixiv-info">
               <h3>{{ card.work.title }}</h3>
-              <p>{{ card.chapter.title }} · {{ card.work.character }}</p>
+              <p>{{ chapterDisplayTitle(card.work, card.chapter) }} · {{ card.work.character }}</p>
               <small>{{ card.work.recipe.presetName }}<template v-if="card.work.recipe.artistName"> · {{ card.work.recipe.artistName }}</template></small>
             </div>
           </article>
@@ -357,7 +369,7 @@ onBeforeUnmount(() => {
                 <em>{{ chapter.pages.length }}P</em>
               </button>
               <div class="bba-pixiv-chapter-info">
-                <h3>{{ chapter.title }}</h3>
+                <h3>{{ chapterDisplayTitle(selectedWork, chapter) }}</h3>
                 <p>{{ floorText(chapter.floors) }} · {{ formatDate(chapter.createdAt) }}</p>
                 <div class="bba-pixiv-chapter-actions">
                   <button type="button" @click="openReader(selectedWork, chapter, 0)">阅读</button>
@@ -379,7 +391,7 @@ onBeforeUnmount(() => {
           <article v-for="chapter in selectedWork.chapters" :key="chapter.id" class="bba-chapter">
             <header class="bba-chapter-head">
               <div>
-                <h3>{{ chapter.title }}</h3>
+                <h3>{{ chapterDisplayTitle(selectedWork, chapter) }}</h3>
                 <p>
                   <button type="button" @click="jumpToFloor(chapter.floors[0])">{{ floorText(chapter.floors) }}</button>
                   · {{ chapter.pages.length }} 页 · {{ formatDate(chapter.createdAt) }}
@@ -429,7 +441,7 @@ onBeforeUnmount(() => {
       :pages="readerChapter.pages"
       :start-index="reader.page"
       :title="readerWork.title"
-      :chapter-title="readerChapter.title"
+      :chapter-title="readerWork && readerChapter ? chapterDisplayTitle(readerWork, readerChapter) : ''"
       @close="reader = null"
     />
   </div>
@@ -530,6 +542,10 @@ onBeforeUnmount(() => {
   padding: 0 18px;
   margin-top: 15px;
   font-size: 12px;
+}
+.bba-scroll-primary:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 .bba-scroll-body {
   flex: 1;
@@ -861,12 +877,10 @@ onBeforeUnmount(() => {
   isolation: isolate;
   display: flex;
   gap: 18px;
-  margin: 4px 0 16px;
-  padding: 18px;
+  margin: 4px 0 18px;
+  padding: 10px 2px 14px;
   overflow: hidden;
-  border-radius: 16px;
-  background: linear-gradient(135deg, rgba(var(--bba-ink-rgb), 0.065), rgba(var(--bba-ink-rgb), 0.02));
-  border: 1px solid rgba(var(--bba-ink-rgb), 0.06);
+  border-radius: 0;
 }
 .bba-detail-hero::before {
   content: '';
@@ -983,16 +997,8 @@ onBeforeUnmount(() => {
   padding-bottom: 10px;
 }
 .bba-chapter {
-  margin-bottom: 8px;
-  padding: 12px 13px 13px;
-  border-radius: 12px;
-  background: rgba(var(--bba-ink-rgb), 0.035);
-  border: 1px solid rgba(var(--bba-ink-rgb), 0.055);
-  transition: background 0.18s ease, border-color 0.18s ease;
-}
-.bba-chapter:hover {
-  background: rgba(var(--bba-ink-rgb), 0.055);
-  border-color: rgba(var(--bba-ink-rgb), 0.1);
+  padding: 10px 0 13px;
+  border-bottom: 1px solid rgba(var(--bba-ink-rgb), 0.055);
 }
 .bba-chapter-head {
   display: flex;

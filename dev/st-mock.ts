@@ -87,6 +87,7 @@ async function waitFor<T extends Element>(selector: string, timeout = 6000): Pro
   return null;
 }
 
+const stage = new URLSearchParams(location.search).get('stage');
 const pixivMode = new URLSearchParams(location.search).get('skin') === 'pixiv';
 if (pixivMode) api?.setScrollSkin?.('pixiv');
 api?.open();
@@ -101,6 +102,9 @@ check('画卷视图渲染', Boolean(document.querySelector('.bba-scroll-view')))
 check('画卷空状态/书架可见', Boolean(document.querySelector('.bba-scroll-empty, .bba-work-grid')));
 check('楼层画卷按钮注入', Boolean(document.querySelector('.bba-scroll-action')));
 
+if (stage === 'load') {
+  check('画卷数据持久化', Boolean(await waitFor('.bba-work-card')));
+} else {
 // 新建 → 保存 → 楼层按钮 → 生成 → 阅读
 (await waitFor<HTMLButtonElement>('.bba-scroll-primary.is-large'))?.click();
 check('新建画卷编辑器打开', Boolean(await waitFor('.bba-editor-panel')));
@@ -133,13 +137,13 @@ check('改名使用脚本弹窗', Boolean(await waitFor('.bba-dialog')));
 (document.querySelector<HTMLButtonElement>('.bba-dialog .is-quiet'))?.click();
 await wait(150);
 
-const stage = new URLSearchParams(location.search).get('stage');
 if (stage === 'shelf') {
   (await waitFor<HTMLButtonElement>('.bba-scroll-icon-btn'))?.click();
   await wait(300);
 } else if (stage !== 'detail') {
   (await waitFor<HTMLButtonElement>(pixivMode ? '.bba-pixiv-chapter-cover' : '.bba-page-thumb'))?.click();
   check('阅读器打开并有图', Boolean(await waitFor('.bba-reader-page')));
+}
 }
 
 (window as any).__TEST__ = { api, tiles: tiles.length, checks };

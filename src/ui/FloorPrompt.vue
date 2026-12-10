@@ -87,7 +87,7 @@ function cancel(): void {
           </div>
           <div class="bba-floor-meta">
             <h3>{{ work.title }}</h3>
-            <p>{{ work.character }} · 第 {{ work.chapters.length + 1 }} 话</p>
+            <p>{{ work.character }} · 新一话（按来源楼层插入）</p>
             <div class="bba-floor-chips">
               <span>{{ work.recipe.presetName }}</span>
               <span>{{ work.recipe.artistName || '无画师串' }}</span>

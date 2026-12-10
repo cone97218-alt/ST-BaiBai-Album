@@ -50,6 +50,25 @@ export async function kvGet<T>(key: string): Promise<T | null> {
   return (await tx<T>('readonly', (s) => s.get(key) as IDBRequest<T>)) ?? null;
 }
 
+/**
+ * 严格读取：把“没有这条数据”和“读失败”分开。
+ * 画卷目录不能用普通 kvGet——读失败被当成空数组后，新建会把旧目录整个覆盖掉。
+ */
+export async function kvGetStrict<T>(key: string): Promise<{ ok: boolean; value: T | null }> {
+  const db = await openDb();
+  if (!db) return { ok: false, value: null };
+  return new Promise((resolve) => {
+    try {
+      const t = db.transaction(STORE_KV, 'readonly');
+      const req = t.objectStore(STORE_KV).get(key);
+      req.onsuccess = () => resolve({ ok: true, value: (req.result ?? null) as T | null });
+      req.onerror = () => resolve({ ok: false, value: null });
+    } catch {
+      resolve({ ok: false, value: null });
+    }
+  });
+}
+
 export async function kvSet<T>(key: string, value: T): Promise<void> {
   await tx('readwrite', (s) => s.put(value as any, key) as IDBRequest<any>);
 }
