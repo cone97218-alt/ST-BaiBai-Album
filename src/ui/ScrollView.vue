@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { imageSrc } from '@/core/cover';
-import { hostDocument } from '@/core/env';
 import { listRecipeArtists } from '@/core/recipe';
 import { settings } from '@/core/settings';
 import { jumpToFloor } from '@/state/album';
@@ -215,7 +214,7 @@ async function recoverImages(work: ScrollWork): Promise<void> {
 
 async function removeChapter(work: ScrollWork, chapter: ScrollChapter): Promise<void> {  const ok = await askConfirm({
     title: `删除「${chapterDisplayTitle(work, chapter)}」？`,
-    text: `这一话有 ${chapterPageCount(chapter)} 页。只删除画卷里的这一话，图片仍留在柏宝汇；已经做过的其它版本也会一起从目录移走。`,
+    text: '这一话和它的所有版本都会从目录移走。图片仍留在柏宝汇；但之后「找回图片」会跳过这些图，不会再把删掉的话找回来。',
     confirmText: '删除这一话',
     danger: true,
   });
@@ -250,23 +249,6 @@ function percent(): number {
   return Math.min(100, (scrollGen.page / scrollGen.pages) * 100);
 }
 
-let cssEl: HTMLStyleElement | null = null;
-function applyCss(): void {
-  if (!settings.scrollCss.trim()) {
-    cssEl?.remove();
-    cssEl = null;
-    return;
-  }
-  if (!cssEl) {
-    cssEl = hostDocument.createElement('style');
-    cssEl.id = 'bba-scroll-user-css';
-    hostDocument.head.appendChild(cssEl);
-  }
-  cssEl.textContent = settings.scrollCss;
-}
-
-watch(() => settings.scrollCss, applyCss);
-
 /** 从楼层“已画过”提示跳进来时，直接定位作品/话，必要时打开重画弹窗。 */
 function applyFocus(): void {
   if (!scroll.loaded || !scroll.focus) return;
@@ -287,12 +269,6 @@ watch([() => scroll.focus, () => scroll.loaded], applyFocus, { immediate: true }
 
 onMounted(() => {
   void loadScrolls();
-  applyCss();
-});
-
-onBeforeUnmount(() => {
-  cssEl?.remove();
-  cssEl = null;
 });
 </script>
 

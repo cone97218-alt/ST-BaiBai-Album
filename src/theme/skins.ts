@@ -6,6 +6,7 @@ import { hostDocument } from '@/core/env';
  * - 颜色/圆角/密度/字体等「外观旋钮」全部走 CSS 变量（见 styles/main.css 的 .bba-root）。
  * - 结构性版式差异（不只是换色）由皮肤自己的 CSS 覆盖，作用域统一是 `.bba-root[data-skin="<id>"]`。
  * - 第三方脚本可调 registerSkin() 注入新皮肤，不用改相册本体、也不用重新构建。
+ * - 画卷不再单独维护自定义 CSS：同一份皮肤 CSS 里用 `.bba-root[data-skin="<id>"] .bba-scroll-view` 覆盖即可。
  */
 export interface AlbumSkin {
   id: string;

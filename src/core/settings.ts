@@ -21,8 +21,6 @@ export interface AlbumSettings {
   hideScrollbar: boolean;
   /** 灯箱信息呈现：精简条 / 隐藏 / 完整侧栏 */
   lightboxMeta: LightboxMeta;
-  /** 画卷阅读器的自定义 CSS（原样注入，建议以 .bba-scroll-view 开头） */
-  scrollCss: string;
   /** 画卷阅读方向：false = 左→右；true = 右→左（日漫） */
   scrollRtl: boolean;
   /** 画卷版式：两种结构不同的 UI，不是日夜配色。 */
@@ -37,7 +35,6 @@ export const DEFAULT_SETTINGS: AlbumSettings = {
   appearance: 'auto',
   hideScrollbar: false,
   lightboxMeta: 'compact',
-  scrollCss: '',
   scrollRtl: false,
   scrollSkin: 'picacg',
 };

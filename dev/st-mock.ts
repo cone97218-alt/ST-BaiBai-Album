@@ -188,6 +188,27 @@ check(
   `${beforeRecovery} → ${document.querySelectorAll(chapterSelector).length} 话`,
 );
 
+const recoveredCard = [...document.querySelectorAll(chapterSelector)].find((node) =>
+  node.textContent?.includes('找回的图片'),
+);
+recoveredCard?.querySelector<HTMLButtonElement>('.is-danger')?.click();
+check('删除找回的话有确认', Boolean(await waitFor('.bba-dialog')));
+(document.querySelector<HTMLButtonElement>('.bba-dialog-actions .is-danger'))?.click();
+await wait(250);
+const afterDelete = document.querySelectorAll(chapterSelector).length;
+[...document.querySelectorAll<HTMLButtonElement>('.bba-detail-actions button')]
+  .find((button) => button.textContent?.includes('找回图片'))
+  ?.click();
+check('再次找回仍有确认', Boolean(await waitFor('.bba-dialog')));
+(document.querySelector<HTMLButtonElement>('.bba-dialog .is-primary'))?.click();
+await wait(800);
+check(
+  '删掉的话不会被再次找回',
+  document.querySelectorAll(chapterSelector).length === afterDelete &&
+    ![...document.querySelectorAll(chapterSelector)].some((node) => node.textContent?.includes('找回的图片')),
+  `${afterDelete} 话保持不变`,
+);
+
 if (stage === 'shelf') {
   (await waitFor<HTMLButtonElement>('.bba-scroll-icon-btn'))?.click();
   await wait(300);

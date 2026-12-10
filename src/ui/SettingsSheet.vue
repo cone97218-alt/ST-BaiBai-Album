@@ -101,21 +101,8 @@ function chooseSkin(id: string, name: string): void {
             <h3>画卷</h3>
             <div class="bba-set-row is-column">
               <div class="bba-set-text">
-                <span>自定义 CSS</span>
-                <small>只作用于画卷；留空即使用内置样式。建议每条选择器都以 .bba-scroll-view 开头。</small>
-              </div>
-              <textarea
-                v-model="settings.scrollCss"
-                class="bba-css-input"
-                rows="5"
-                spellcheck="false"
-                placeholder=".bba-scroll-view { --bba-accent: #c8613a; }"
-              />
-            </div>
-            <div class="bba-set-row is-column">
-              <div class="bba-set-text">
                 <span>内置版式</span>
-                <small>两套结构不同的 UI；自定义 CSS 只是叠加，不替代它们。</small>
+                <small>两套结构不同的 UI。画卷外观跟随当前皮肤；第三方 CSS 用 registerSkin() 注入，写在皮肤 css 里即可。</small>
               </div>
               <div class="bba-layouts">
                 <button
@@ -495,23 +482,6 @@ function chooseSkin(id: string, name: string): void {
   font-size: 9px;
   color: var(--bba-dim);
   line-height: 1.4;
-}
-.bba-css-input {
-  width: 100%;
-  min-height: 92px;
-  resize: vertical;
-  border: 1px solid rgba(var(--bba-ink-rgb), 0.1);
-  border-radius: 9px;
-  background: rgba(var(--bba-ink-rgb), 0.04);
-  color: var(--bba-text);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 10.5px;
-  line-height: 1.6;
-  padding: 8px 10px;
-  outline: none;
-}
-.bba-css-input:focus {
-  border-color: var(--bba-accent-line);
 }
 .bba-seg {
   display: inline-flex;

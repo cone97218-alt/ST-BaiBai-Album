@@ -78,6 +78,8 @@ export interface ScrollWork {
   note: string;
   recipe: ScrollRecipe;
   chapters: ScrollChapter[];
+  /** 明确删掉过的图片路径；「找回图片」必须跳过，避免删了又被找回来。 */
+  ignoredPaths?: string[];
   createdAt: number;
   updatedAt: number;
 }
@@ -487,9 +489,20 @@ export function deleteChapter(workId: string, chapterId: string): void {
   if (!work) return;
   const index = work.chapters.findIndex((chapter) => chapter.id === chapterId);
   if (index < 0) return;
-  work.chapters.splice(index, 1);
+  const [removed] = work.chapters.splice(index, 1);
+  // 图片本身不删，但必须记住“用户主动删过”，否则「找回图片」会把它们复活。
+  const ignored = new Set((work.ignoredPaths ?? []).map(normalizePath));
+  for (const page of removed.pages) ignored.add(normalizePath(page.path));
+  for (const variant of removed.variants ?? []) {
+    for (const page of variant.pages) ignored.add(normalizePath(page.path));
+  }
+  work.ignoredPaths = [...ignored];
   work.updatedAt = Date.now();
   persist();
+}
+
+function normalizePath(path: string): string {
+  return String(path || '').replace(/^\/+/, '');
 }
 
 export interface ScrollRecovery {
@@ -519,14 +532,22 @@ export async function recoverScrollImages(work: ScrollWork): Promise<ScrollRecov
 
   const known = new Set<string>();
   for (const chapter of work.chapters) {
-    for (const page of chapter.pages) known.add(page.path.replace(/^\/+/, ''));
+    for (const page of chapter.pages) known.add(normalizePath(page.path));
     for (const variant of chapter.variants ?? []) {
-      for (const page of variant.pages) known.add(page.path.replace(/^\/+/, ''));
+      for (const page of variant.pages) known.add(normalizePath(page.path));
     }
   }
-  const missing = folder.images.filter((image) => !known.has(image.path.replace(/^\/+/, '')));
+  const ignored = new Set((work.ignoredPaths ?? []).map(normalizePath));
+  const candidates = folder.images.filter((image) => !known.has(normalizePath(image.path)));
+  const missing = candidates.filter((image) => !ignored.has(normalizePath(image.path)));
   if (!missing.length) {
-    showToast('这个作品文件夹里的图都已经在画卷里了', 'info');
+    showToast(
+      candidates.length
+        ? '这些图之前被你删过，已跳过；不会再把删掉的话找回来'
+        : '这个作品文件夹里的图都已经在画卷里了',
+      'info',
+      6000,
+    );
     return null;
   }
 
