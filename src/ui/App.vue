@@ -20,6 +20,7 @@ import SettingsSheet from './SettingsSheet.vue';
 import Tile from './Tile.vue';
 
 const scrollEl = ref<HTMLElement>();
+const searchEl = ref<HTMLInputElement>();
 let savedScroll = 0;
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -111,6 +112,13 @@ function close(): void {
 
 function onKey(e: KeyboardEvent): void {
   if (!ui.open) return;
+  if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const target = e.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+    e.preventDefault();
+    searchEl.value?.focus();
+    return;
+  }
   if (e.key === 'Escape') {
     if (ui.lightboxId) return;
     if (ui.settingsOpen) ui.settingsOpen = false;
@@ -288,7 +296,7 @@ onBeforeUnmount(() => {
           <div class="bba-filterbar">
             <label class="bba-search">
               <Icon name="search" :size="15" />
-              <input v-model="album.query" type="search" placeholder="搜索角色或提示词" enterkeyhint="search" />
+              <input ref="searchEl" v-model="album.query" type="search" placeholder="搜索角色或提示词" enterkeyhint="search" />
               <button v-if="album.query" class="bba-search-clear" type="button" aria-label="清空" @click="album.query = ''">
                 <Icon name="close" :size="12" />
               </button>
