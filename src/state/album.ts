@@ -240,31 +240,49 @@ async function doRefresh(_force: boolean): Promise<void> {
 }
 
 const metaInflight = new Map<string, Promise<void>>();
+const metaQueue: Array<() => void> = [];
+let metaRunning = 0;
+const META_CONCURRENCY = 4;
+
+function pumpMeta(): void {
+  while (metaRunning < META_CONCURRENCY && metaQueue.length) {
+    const run = metaQueue.shift()!;
+    metaRunning++;
+    run();
+  }
+}
 
 /**
  * 按需读取柏宝绘写入的 sidecar（提示词/种子/时间/配方）。
  * 不在打开相册时批量扫，也不落地到 IndexedDB——原数据在哪就在哪读。
+ * 可见卡片会调用它，所以限制 4 并发，避免一次滚出几十个请求。
  */
 export function ensureItemMeta(item: AlbumItem): Promise<void> {
   if (item.prompt || item.sidecarTried) return Promise.resolve();
   const hit = metaInflight.get(item.id);
   if (hit) return hit;
-  const task = fetchSidecar(item.file)
-    .then((data) => {
-      if (data && typeof data === 'object') {
-        if (typeof data.prompt === 'string' && data.prompt) item.prompt = data.prompt;
-        if (typeof data.seed === 'number') item.seed = data.seed;
-        if (typeof data.createdAt === 'number') item.createdAt = data.createdAt;
-        if (data.meta && typeof data.meta === 'object') item.meta = data.meta;
+  const task = new Promise<void>((resolve) => {
+    metaQueue.push(async () => {
+      try {
+        const data = await fetchSidecar(item.file);
+        if (data && typeof data === 'object') {
+          if (typeof data.prompt === 'string' && data.prompt) item.prompt = data.prompt;
+          if (typeof data.seed === 'number') item.seed = data.seed;
+          if (typeof data.createdAt === 'number') item.createdAt = data.createdAt;
+          if (data.meta && typeof data.meta === 'object') item.meta = data.meta;
+        }
+        item.sidecarTried = true;
+      } catch {
+        item.sidecarTried = true;
+      } finally {
+        metaRunning = Math.max(0, metaRunning - 1);
+        metaInflight.delete(item.id);
+        resolve();
+        pumpMeta();
       }
-      item.sidecarTried = true;
-    })
-    .catch(() => {
-      item.sidecarTried = true;
-    })
-    .finally(() => {
-      metaInflight.delete(item.id);
     });
+    pumpMeta();
+  });
   metaInflight.set(item.id, task);
   return task;
 }

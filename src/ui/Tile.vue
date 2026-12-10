@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
-import { isFavorite } from '@/state/album';
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { hostWindow } from '@/core/env';
+import { ensureItemMeta, isFavorite } from '@/state/album';
 import type { AlbumItem } from '@/state/album';
 import { formatShortDate } from './format';
 import Icon from './Icon.vue';
@@ -8,22 +9,46 @@ import Icon from './Icon.vue';
 const props = defineProps<{ item: AlbumItem }>();
 const emit = defineEmits<{ (e: 'open'): void; (e: 'fav'): void }>();
 
+const root = ref<HTMLDivElement>();
 const loaded = ref(false);
+let observer: IntersectionObserver | null = null;
 
 function onLoad(): void {
   loaded.value = true;
 }
 
+// 时间/提示词在柏宝绘的 sidecar 里。只对滚到眼前的卡片按需读，不预扫、不建索引。
+function watchMeta(): void {
+  if (props.item.createdAt || props.item.sidecarTried || !root.value) return;
+  const Observer = hostWindow.IntersectionObserver || IntersectionObserver;
+  observer = new Observer(
+    (entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      observer?.disconnect();
+      observer = null;
+      void ensureItemMeta(props.item);
+    },
+    { rootMargin: '300px 0px' },
+  );
+  observer.observe(root.value);
+}
+
+onMounted(watchMeta);
+onBeforeUnmount(() => observer?.disconnect());
+
 watch(
   () => props.item.id,
   () => {
     loaded.value = false;
+    observer?.disconnect();
+    watchMeta();
   },
 );
 </script>
 
 <template>
   <div
+    ref="root"
     class="bba-tile"
     :class="{ 'is-loaded': loaded }"
     role="button"

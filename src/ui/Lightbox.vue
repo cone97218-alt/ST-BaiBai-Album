@@ -33,6 +33,10 @@ const regenError = ref('');
 const metaLoading = ref(false);
 const dragging = ref(false);
 const dragX = ref(0);
+/** 已解码/显示过的图：切回时直接显示，不再出现小圆圈 */
+const decoded = new Set<string>();
+const shownSrc = ref('');
+const ghostSrc = ref('');
 
 const current = computed<AlbumItem | undefined>(() => props.items[index.value]);
 const parsed = computed(() => parsePrompt(current.value?.prompt));
@@ -50,15 +54,21 @@ watch(
 watch(
   () => current.value?.id,
   () => {
-    loaded.value = false;
+    const item = current.value;
+    ghostSrc.value = shownSrc.value;
+    loaded.value = Boolean(item && decoded.has(item.id));
+    if (item && loaded.value) {
+      shownSrc.value = item.src;
+      ghostSrc.value = '';
+    }
     zoomed.value = false;
     expanded.value = false;
     confirming.value = false;
     dragX.value = 0;
     regenError.value = '';
+    if (item) warmImage(item);
     preloadNeighbors();
     // 提示词/时间/种子属于柏宝绘的 sidecar，打开这张图时按需读一次，不预扫、不入库。
-    const item = current.value;
     if (item && !item.prompt && !item.sidecarTried) {
       metaLoading.value = true;
       void ensureItemMeta(item).finally(() => {
@@ -104,19 +114,41 @@ const ext = computed(() => {
   return m ? m[1].toLowerCase() : 'png';
 });
 
+function warmImage(item: AlbumItem | undefined): void {
+  if (!item || decoded.has(item.id)) return;
+  try {
+    const img = new hostWindow.Image();
+    img.decoding = 'async';
+    img.src = item.src;
+    const done = () => {
+      decoded.add(item.id);
+      if (current.value?.id === item.id) {
+        loaded.value = true;
+        shownSrc.value = item.src;
+        ghostSrc.value = '';
+      }
+    };
+    if (typeof img.decode === 'function') img.decode().then(done).catch(() => {});
+    else img.onload = done;
+  } catch {
+    /* ignore */
+  }
+}
+
 function preloadNeighbors(): void {
   const list = props.items;
   for (const offset of [1, -1]) {
-    const item = list[index.value + offset];
-    if (!item) continue;
-    try {
-      const img = new hostWindow.Image();
-      img.decoding = 'async';
-      img.src = item.src;
-    } catch {
-      /* ignore */
-    }
+    warmImage(list[index.value + offset]);
   }
+}
+
+function onImageLoad(): void {
+  const item = current.value;
+  if (!item) return;
+  decoded.add(item.id);
+  loaded.value = true;
+  shownSrc.value = item.src;
+  ghostSrc.value = '';
 }
 
 function go(delta: number): void {
@@ -383,6 +415,7 @@ onBeforeUnmount(() => {
       </button>
 
       <div class="bba-lb-frame" :style="{ transform: `translateX(${dragX}px)` }">
+        <img v-if="ghostSrc" class="bba-lb-ghost" :src="ghostSrc" alt="" aria-hidden="true" />
         <Transition :name="transitionName">
           <img
             :key="current.id"
@@ -392,10 +425,9 @@ onBeforeUnmount(() => {
             :alt="current.character"
             decoding="async"
             draggable="false"
-            @load="loaded = true"
+            @load="onImageLoad"
           />
         </Transition>
-        <div class="bba-lb-loader" :class="{ 'is-hidden': loaded }"><span /></div>
       </div>
 
       <button v-if="index < items.length - 1" class="bba-lb-arrow is-right" type="button" aria-label="下一张" @click.stop="go(1)">
@@ -623,6 +655,16 @@ onBeforeUnmount(() => {
 .is-dragging .bba-lb-frame {
   transition: none;
 }
+.bba-lb-ghost {
+  position: absolute;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  filter: blur(16px) saturate(0.9);
+  opacity: 0.4;
+  border-radius: 8px;
+  pointer-events: none;
+}
 .bba-lb-img {
   position: relative;
   max-width: 100%;
@@ -638,32 +680,13 @@ onBeforeUnmount(() => {
 .bba-lb-img.is-loaded {
   opacity: 1;
 }
+.bba-next-enter-active,
+.bba-prev-enter-active {
+  z-index: 2;
+}
 .is-zoomed .bba-lb-img {
   transform: scale(1.9);
   cursor: zoom-out;
-}
-.bba-lb-loader {
-  position: absolute;
-  width: 28px;
-  height: 28px;
-  transition: opacity 0.3s ease;
-}
-.bba-lb-loader.is-hidden {
-  opacity: 0;
-}
-.bba-lb-loader span {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border-radius: 50%;
-  border: 2px solid rgba(var(--bba-lb-ink-rgb), 0.15);
-  border-top-color: rgba(var(--bba-lb-ink-rgb), 0.8);
-  animation: bba-spin 0.8s linear infinite;
-}
-@keyframes bba-spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 .bba-lb-arrow {
   position: absolute;

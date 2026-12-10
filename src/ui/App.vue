@@ -5,6 +5,7 @@ import { settings } from '@/core/settings';
 import {
   album,
   characters,
+  ensureItemMeta,
   filteredItems,
   refreshAlbum,
   toggleFavorite,
@@ -13,6 +14,7 @@ import {
 import { formatDate, formatClock } from './format';
 import { showToast, ui } from './uiState';
 import Cover from './Cover.vue';
+import CharacterMenu from './CharacterMenu.vue';
 import Icon from './Icon.vue';
 import Lightbox from './Lightbox.vue';
 import SettingsSheet from './SettingsSheet.vue';
@@ -71,11 +73,82 @@ function toggleMode(): void {
   settings.appearance = resolvedMode.value === 'dark' ? 'light' : 'dark';
 }
 
-const hero = computed<AlbumItem | null>(() => {
-  const items = filteredItems.value;
-  // 当前聊天的图优先当封面；没有就退回第一张
-  return items.find((item) => item.chatId) || items[0] || null;
-});
+/* —— 顶部轮播：先按角色轮，轮到某角色时从该角色里随机抽一张 —— */
+const heroGroups = ref<Array<{ name: string; items: AlbumItem[] }>>([]);
+const heroIdx = ref(0);
+const heroItem = ref<AlbumItem | null>(null);
+let heroTimer: ReturnType<typeof setInterval> | null = null;
+
+function buildHeroGroups(): Array<{ name: string; items: AlbumItem[] }> {
+  const map = new Map<string, AlbumItem[]>();
+  for (const item of filteredItems.value) {
+    const list = map.get(item.character);
+    if (list) list.push(item);
+    else map.set(item.character, [item]);
+  }
+  const rank = new Map(characters.value.map((c, i) => [c.name, i]));
+  return [...map.entries()]
+    .map(([name, items]) => ({ name, items }))
+    .sort((a, b) => (rank.get(a.name) ?? 999) - (rank.get(b.name) ?? 999));
+}
+
+function pickHero(): void {
+  const group = heroGroups.value[heroIdx.value % Math.max(1, heroGroups.value.length)];
+  if (!group || !group.items.length) {
+    heroItem.value = null;
+    return;
+  }
+  const list = group.items;
+  let item = list[Math.floor(Math.random() * list.length)];
+  if (list.length > 1 && item.id === heroItem.value?.id) {
+    item = list[(list.indexOf(item) + 1) % list.length];
+  }
+  heroItem.value = item;
+  // 时间/提示词来自原 sidecar，轮播到它时按需读一次
+  void ensureItemMeta(item);
+}
+
+function resetHero(): void {
+  heroGroups.value = buildHeroGroups();
+  heroIdx.value = 0;
+  pickHero();
+}
+
+function nextHero(): void {
+  if (!heroGroups.value.length) return;
+  heroIdx.value = (heroIdx.value + 1) % heroGroups.value.length;
+  pickHero();
+}
+
+function prevHero(): void {
+  if (!heroGroups.value.length) return;
+  heroIdx.value = (heroIdx.value - 1 + heroGroups.value.length) % heroGroups.value.length;
+  pickHero();
+  startHero();
+}
+
+function jumpHero(index: number): void {
+  heroIdx.value = index;
+  pickHero();
+  startHero();
+}
+
+function stopHero(): void {
+  if (heroTimer) clearInterval(heroTimer);
+  heroTimer = null;
+}
+
+function startHero(): void {
+  stopHero();
+  if (!ui.open || ui.lightboxId) return;
+  const total = heroGroups.value.reduce((n, g) => n + g.items.length, 0);
+  if (total <= 1) return;
+  heroTimer = setInterval(nextHero, 5200);
+}
+
+function openHero(): void {
+  if (heroItem.value) ui.lightboxId = heroItem.value.id;
+}
 
 const totalChars = computed(() => characters.value.length);
 
@@ -117,15 +190,15 @@ function openAt(index: number): void {
   const item = filteredItems.value[index];
   if (item) ui.lightboxId = item.id;
 }
-
 function openCharacter(name: string): void {
   album.character = album.character === name ? '__all__' : name;
   scrollEl.value?.scrollTo({ top: 0, behavior: settings.motion ? 'smooth' : 'auto' });
 }
-
 async function doRefresh(): Promise<void> {
   lastFingerprint = chatImageFingerprint();
   await refreshAlbum(true);
+  resetHero();
+  startHero();
   if (!album.error) showToast('相册已刷新', 'success');
   else showToast(album.error, 'warning');
 }
@@ -271,11 +344,15 @@ watch(
     if (open) {
       await nextTick();
       if (scrollEl.value && savedScroll) scrollEl.value.scrollTop = savedScroll;
-      void refreshAlbum();
       if (ui.pendingCharacter) {
         album.character = ui.pendingCharacter;
         ui.pendingCharacter = '';
       }
+      await refreshAlbum();
+      resetHero();
+      startHero();
+    } else {
+      stopHero();
     }
   },
   { immediate: true },
@@ -283,7 +360,25 @@ watch(
 
 watch([() => album.character, () => album.query, () => album.favoritesOnly], () => {
   if (ui.lightboxId) ui.lightboxId = '';
+  resetHero();
+  startHero();
 });
+
+watch(
+  () => ui.lightboxId,
+  (id) => {
+    if (id) stopHero();
+    else startHero();
+  },
+);
+
+watch(
+  () => filteredItems.value.length,
+  () => {
+    resetHero();
+    startHero();
+  },
+);
 
 let themeObserver: MutationObserver | null = null;
 
@@ -305,6 +400,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  stopHero();
   themeObserver?.disconnect();
   themeObserver = null;
   hostWindow.removeEventListener('keydown', onKey);
@@ -362,21 +458,46 @@ onBeforeUnmount(() => {
         </header>
 
         <div ref="scrollEl" class="bba-scroll" :class="{ 'bba-hide-scrollbar': settings.hideScrollbar }">
-          <div v-if="hero && !album.query.trim() && !album.favoritesOnly" class="bba-hero" @click="openAt(0)">
-            <img class="bba-hero-img" :src="hero.src" :alt="hero.character" decoding="async" />
+          <div
+            v-if="heroItem && !album.query.trim() && !album.favoritesOnly"
+            class="bba-hero"
+            @click="openHero"
+            @mouseenter="stopHero"
+            @mouseleave="startHero"
+          >
+            <Transition name="bba-hero-swap">
+              <img :key="heroItem.id" class="bba-hero-img" :src="heroItem.src" :alt="heroItem.character" decoding="async" />
+            </Transition>
             <div class="bba-hero-veil" />
             <div class="bba-hero-body">
-              <span class="bba-hero-eyebrow">最近生成</span>
-              <h1 class="bba-hero-title">{{ hero.character }}</h1>
-              <p v-if="hero.createdAt" class="bba-hero-sub">{{ formatDate(hero.createdAt) }} · {{ formatClock(hero.createdAt) }}</p>
+              <span class="bba-hero-eyebrow">角色轮播 · {{ heroIdx + 1 }} / {{ Math.max(1, heroGroups.length) }}</span>
+              <h1 class="bba-hero-title">{{ heroItem.character }}</h1>
+              <p v-if="heroItem.createdAt" class="bba-hero-sub">{{ formatDate(heroItem.createdAt) }} · {{ formatClock(heroItem.createdAt) }}</p>
               <div class="bba-hero-actions">
-                <button class="bba-cta" type="button" @click.stop="openAt(0)">
+                <button class="bba-cta" type="button" @click.stop="openHero">
                   <Icon name="play" :size="13" /> 查看大图
                 </button>
-                <button class="bba-cta is-ghost" type="button" @click.stop="openCharacter(hero.character)">
+                <button class="bba-cta is-ghost" type="button" @click.stop="openCharacter(heroItem.character)">
                   只看这个角色
                 </button>
               </div>
+            </div>
+            <button v-if="heroGroups.length > 1" class="bba-hero-arrow is-prev" type="button" aria-label="上一个角色" @click.stop="prevHero">
+              <Icon name="chevronLeft" :size="18" />
+            </button>
+            <button v-if="heroGroups.length > 1" class="bba-hero-arrow is-next" type="button" aria-label="下一个角色" @click.stop="nextHero">
+              <Icon name="chevronRight" :size="18" />
+            </button>
+            <div v-if="heroGroups.length > 1" class="bba-hero-dots">
+              <button
+                v-for="(group, i) in heroGroups"
+                :key="group.name"
+                type="button"
+                :class="{ 'is-on': i === heroIdx }"
+                :title="group.name"
+                :aria-label="`切换到 ${group.name}`"
+                @click.stop="jumpHero(i)"
+              />
             </div>
           </div>
 
@@ -410,6 +531,12 @@ onBeforeUnmount(() => {
           </div>
 
           <div class="bba-filterbar">
+            <CharacterMenu
+              v-if="settings.skin !== 'gallery'"
+              v-model="album.character"
+              :characters="characters"
+              :total="album.items.length"
+            />
             <label class="bba-search">
               <Icon name="search" :size="15" />
               <input ref="searchEl" v-model="album.query" type="search" placeholder="搜索角色或文件名" enterkeyhint="search" />
@@ -740,6 +867,69 @@ onBeforeUnmount(() => {
   display: flex;
   gap: 8px;
   margin-top: 13px;
+}
+.bba-hero-swap-enter-active,
+.bba-hero-swap-leave-active {
+  transition: opacity 0.5s ease, transform 1.3s var(--bba-ease);
+}
+.bba-hero-swap-enter-from {
+  opacity: 0;
+  transform: scale(1.045);
+}
+.bba-hero-swap-leave-to {
+  opacity: 0;
+}
+.bba-hero-arrow {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 50%;
+  color: #fff;
+  background: rgba(12, 12, 16, 0.28);
+  backdrop-filter: blur(10px);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.25s ease, background 0.2s ease;
+  z-index: 3;
+}
+.bba-hero-arrow.is-prev {
+  left: 14px;
+}
+.bba-hero-arrow.is-next {
+  right: 14px;
+}
+.bba-hero:hover .bba-hero-arrow {
+  opacity: 1;
+}
+.bba-hero-arrow:hover {
+  background: rgba(12, 12, 16, 0.5);
+}
+.bba-hero-dots {
+  position: absolute;
+  right: 20px;
+  bottom: 18px;
+  display: flex;
+  gap: 5px;
+  z-index: 3;
+}
+.bba-hero-dots button {
+  width: 13px;
+  height: 3px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.34);
+  cursor: pointer;
+  transition: width 0.3s var(--bba-ease), background 0.2s ease;
+}
+.bba-hero-dots button.is-on {
+  width: 24px;
+  background: #fff;
 }
 /* Hero 永远压在照片上，按钮/文字要保持「照片上的白色」，不跟随明暗反转 */
 .bba-hero .bba-cta {
