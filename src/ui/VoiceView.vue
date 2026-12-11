@@ -2080,8 +2080,8 @@ onBeforeUnmount(() => {
 }
 .bba-voice-status {
   position: absolute;
-  left: 14px;
-  bottom: 90px;
+  right: 14px;
+  bottom: 14px;
   z-index: 4;
   padding: 5px 10px;
   border-radius: 999px;
@@ -2586,7 +2586,7 @@ onBeforeUnmount(() => {
     row-gap: 6px;
   }
   .bba-voice-status {
-    bottom: 88px;
+    bottom: 14px;
   }
 }
 </style>

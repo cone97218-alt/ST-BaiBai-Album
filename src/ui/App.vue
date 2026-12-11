@@ -750,7 +750,13 @@ onBeforeUnmount(() => {
     <BackupSheet v-if="backupOpen" @close="backupOpen = false" />
 
     <Transition name="bba-toast">
-      <div v-if="ui.toast" class="bba-toast" :class="`is-${ui.toastKind}`">{{ ui.toast }}</div>
+      <div
+        v-if="ui.toast"
+        class="bba-toast"
+        :class="[`is-${ui.toastKind}`, { 'is-corner': ui.voiceImmersive }]"
+      >
+        {{ ui.toast }}
+      </div>
     </Transition>
   </div>
 </template>
@@ -1388,6 +1394,17 @@ onBeforeUnmount(() => {
   text-wrap: balance;
   overflow-wrap: anywhere;
   backdrop-filter: blur(16px);
+}
+.bba-toast.is-corner {
+  left: auto;
+  right: 16px;
+  bottom: 16px;
+  transform: none;
+  text-align: left;
+}
+.bba-toast-enter-from.is-corner,
+.bba-toast-leave-to.is-corner {
+  transform: translateY(8px);
 }
 .bba-toast.is-success {
   border-color: rgba(120, 220, 160, 0.35);
