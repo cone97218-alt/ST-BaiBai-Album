@@ -1418,16 +1418,16 @@ onBeforeUnmount(() => {
         <span class="bba-voice-control-spacer" />
         <template v-if="backgrounds.length > 1">
           <button type="button" class="bba-voice-pill" aria-label="上一张背景" @click="cycleBg(-1)">‹</button>
-          <button type="button" class="bba-voice-pill" @click="cycleBg(1)">
-            背景 {{ bgIndex + 1 }}/{{ backgrounds.length }}
-          </button>
+          <span class="bba-voice-bg-counter">背景 {{ bgIndex + 1 }}/{{ backgrounds.length }}</span>
+          <button type="button" class="bba-voice-pill" aria-label="下一张背景" @click="cycleBg(1)">›</button>
           <button
             type="button"
             class="bba-voice-pill"
             :class="{ 'is-on': autoBg }"
+            title="背景跟着台词自动换；手动切过图会切成手动"
             @click="autoBg = !autoBg"
           >
-            {{ autoBg ? '自动' : '手动' }}
+            {{ autoBg ? '自动切图' : '手动切图' }}
           </button>
         </template>
         <button
@@ -2472,6 +2472,8 @@ onBeforeUnmount(() => {
   flex: none;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  row-gap: 6px;
   gap: 10px;
   padding: 10px 14px;
   border-top: 1px solid var(--bba-line);
@@ -2503,6 +2505,12 @@ onBeforeUnmount(() => {
   font-size: 11px;
   color: var(--bba-dim);
   font-variant-numeric: tabular-nums;
+}
+.bba-voice-bg-counter {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--bba-dim);
+  letter-spacing: 0.02em;
 }
 .bba-voice-control-spacer {
   flex: 0 0 6px;
