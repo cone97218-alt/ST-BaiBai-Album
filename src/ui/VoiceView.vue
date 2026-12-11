@@ -317,7 +317,6 @@ const maskEdit = ref(false);
 const maskTool = ref<'brush' | 'erase'>('brush');
 const maskBrush = ref(0.075);
 const currentMask = computed(() => decodeMask(backgrounds.value[bgIndex.value]?.mask) ?? emptyMask());
-const maskHas = computed(() => currentMask.value.some(v => v > 10));
 
 function writeMask(bytes: Uint8Array): void {
   const work = current.value;
@@ -1128,12 +1127,6 @@ onBeforeUnmount(() => {
         </div>
 
         <div v-if="busyStatus" class="bba-voice-status">{{ busyStatus }}</div>
-        <div
-          v-else-if="settings.voiceJelly === 'local' && !maskHas && !maskEdit"
-          class="bba-voice-status"
-        >
-          点画面任意位置就会弹一下；想让只有某块动，再点「选区」涂出来
-        </div>
 
         <button
           v-if="!chromeVisible"
@@ -1306,11 +1299,13 @@ onBeforeUnmount(() => {
         <button
           v-if="settings.voiceJelly === 'local'"
           type="button"
-          class="bba-voice-pill"
+          class="bba-voice-pill bba-voice-pill-icon"
           :class="{ 'is-on': maskEdit }"
+          title="选区（可选）：想让只有某块动时再涂"
+          aria-label="选区"
           @click="maskEdit = !maskEdit"
         >
-          选区{{ maskHas ? ' · 已涂' : '' }}
+          <Icon name="brush" :size="13" />
         </button>
         <button
           v-if="settings.voiceJelly !== 'local'"
@@ -2306,6 +2301,14 @@ onBeforeUnmount(() => {
   font-size: 10.5px;
   padding: 5px 9px;
   cursor: pointer;
+}
+.bba-voice-pill-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  padding: 0;
+  height: 24px;
 }
 .bba-voice-pill.is-on {
   color: #7d927d;
