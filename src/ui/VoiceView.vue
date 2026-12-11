@@ -879,9 +879,9 @@ onBeforeUnmount(() => {
           </div>
           <label class="bba-voice-bg-note">
             <span>背景要求</span>
-            <input
+            <textarea
               v-model="settings.voiceBgNote"
-              type="text"
+              rows="3"
               maxlength="200"
               placeholder="可选，例如：器官特写 / 只看手 / 俯视 / 雨夜霓虹"
             />
@@ -1245,9 +1245,9 @@ onBeforeUnmount(() => {
             </div>
             <label class="bba-voice-bg-note bba-voice-bg-note-dialog">
               <span>背景要求</span>
-              <input
+              <textarea
                 v-model="settings.voiceBgNote"
-                type="text"
+                rows="3"
                 maxlength="200"
                 placeholder="可选，例如：器官特写 / 只看手 / 俯视"
               />
@@ -2197,28 +2197,32 @@ onBeforeUnmount(() => {
 }
 .bba-voice-bg-note {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  gap: 6px;
   margin-top: 9px;
   font-size: 11px;
   color: var(--bba-dim);
 }
 .bba-voice-bg-note > span {
   flex: none;
-  width: 54px;
 }
-.bba-voice-bg-note input {
-  flex: 1;
-  min-width: 0;
-  height: 28px;
+.bba-voice-bg-note textarea {
+  width: 100%;
+  min-height: 66px;
   box-sizing: border-box;
-  padding: 3px 8px;
-  border-radius: 8px;
+  padding: 7px 9px;
+  border-radius: 10px;
   border: 1px solid var(--bba-panel-border);
   background: var(--bba-panel-solid);
   color: var(--bba-text);
   font: inherit;
-  font-size: 11px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  resize: vertical;
+}
+.bba-voice-bg-note textarea:focus {
+  outline: none;
+  border-color: var(--bba-accent-line);
 }
 .bba-voice-bg-note-dialog {
   margin: 0 0 12px;
