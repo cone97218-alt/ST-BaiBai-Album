@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { imageSrc } from '@/core/cover';
+import { openChatAtFloor } from '@/core/chatJump';
 import { listRecipeArtists } from '@/core/recipe';
 import { settings } from '@/core/settings';
-import { jumpToFloor } from '@/state/album';
 import {
   backfillPageTexts,
   cancelScrollGeneration,
@@ -41,8 +41,10 @@ import {
   unseenChapters,
   visibleWorks,
   updateChapter,
+  workChatLabel,
   workFolderName,
   workSizeLabel,
+  isWorkChatCurrent,
   type ScrollChapter,
   type ScrollWork,
 } from '@/state/scroll';
@@ -325,6 +327,17 @@ function floorText(floors: number[]): string {
   return `#${floors[0]}-#${floors[floors.length - 1]}`;
 }
 
+/** 打开这本作品所属的聊天档，顺手滚到第一话的来源楼层。 */
+async function jumpToWorkChat(work: ScrollWork): Promise<void> {
+  const chapter = work.chapters[0];
+  await openChatAtFloor(work.chatId, chapter?.floors?.[0] ?? null, work.avatar, work.isGroup);
+}
+
+/** 回到某一话的来源楼层；跨聊天档会先切档再滚过去。 */
+async function jumpToChapterFloor(work: ScrollWork, chapter: ScrollChapter): Promise<void> {
+  await openChatAtFloor(work.chatId, chapter.floors?.[0] ?? null, work.avatar, work.isGroup);
+}
+
 async function redrawCurrentPage(pageIndex: number): Promise<void> {
   const work = readerWork.value;
   const chapter = readerChapter.value;
@@ -470,6 +483,20 @@ onMounted(() => {
               <em v-if="selectedWork.id === scroll.activeId">当前作品</em>
             </div>
             <h2>{{ selectedWork.title }}</h2>
+            <div class="bba-detail-chat">
+              <span class="bba-detail-chat-k">聊天档</span>
+              <b :title="workChatLabel(selectedWork)">{{ workChatLabel(selectedWork) }}</b>
+              <em v-if="isWorkChatCurrent(selectedWork)" class="is-here">当前</em>
+              <button
+                v-else
+                type="button"
+                class="bba-scroll-chip is-tiny"
+                :disabled="!selectedWork.chatId || selectedWork.chatId === 'local'"
+                @click="jumpToWorkChat(selectedWork)"
+              >
+                打开
+              </button>
+            </div>
             <div class="bba-detail-chips">
               <span>{{ selectedWork.recipe.presetName }}</span>
               <span>{{ selectedWork.recipe.artistName || '无画师串' }}</span>
@@ -537,7 +564,7 @@ onMounted(() => {
               </div>
               <!-- 第二行：楼层 / 页数 / 读到哪里 / 画师串 / 时间，独占整行宽度 -->
               <p class="bba-chapter-meta">
-                <button type="button" @click="jumpToFloor(chapter.floors[0])">{{ floorText(chapter.floors) }}</button>
+                <button type="button" title="回到这一话的来源楼层（跨聊天档也能跳）" @click="jumpToChapterFloor(selectedWork, chapter)">{{ floorText(chapter.floors) }}</button>
                 <span>{{ chapterPageCount(chapter) }}<template v-if="chapter.plan?.pages.length">/{{ chapter.plan.pages.length }}</template> 页</span>
                 <span v-if="chapterNeedsResume(chapter)">未完成</span>
                 <span v-if="chapter.lastReadPage">读到第 {{ chapter.lastReadPage + 1 }} 页</span>
@@ -1040,6 +1067,45 @@ onMounted(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
+}
+/* 作品属于哪个聊天档：长名字要能省略，但 hover 能看全。 */
+.bba-detail-chat {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 9px;
+  min-width: 0;
+  font-size: 10px;
+  color: var(--bba-dim);
+}
+.bba-detail-chat-k {
+  flex: none;
+  opacity: 0.7;
+  letter-spacing: 0.05em;
+}
+.bba-detail-chat b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--bba-ink);
+  opacity: 0.82;
+}
+.bba-detail-chat em.is-here {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 20px;
+  background: var(--bba-accent-soft);
+  border: 1px solid var(--bba-accent-line);
+  color: var(--bba-accent);
+  font-size: 9px;
+  font-style: normal;
+}
+.bba-detail-chat .bba-scroll-chip.is-tiny {
+  flex: none;
+  padding: 2px 8px;
+  font-size: 9.5px;
 }
 .bba-detail-chips span {
   padding: 3px 8px;

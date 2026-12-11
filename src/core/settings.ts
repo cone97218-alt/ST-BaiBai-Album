@@ -145,24 +145,49 @@ const KEY = 'album:settings:v2';
  */
 const LS_KEY = 'bba:settings:v2';
 
-function readLocalSettings(): Partial<AlbumSettings> | null {
+/**
+ * 两处 localStorage 都试：宿主页面（window.parent）和脚本自己的 iframe。
+ * 跨域 iframe 里访问 parent.localStorage 会抛异常，所以两边都写一遍、读的时候取第一个有值的。
+ */
+function storageTargets(): Storage[] {
+  const list: Storage[] = [];
   try {
-    const raw = hostWindow.localStorage.getItem(LS_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Partial<AlbumSettings>)
-      : null;
+    if (hostWindow.localStorage) list.push(hostWindow.localStorage);
   } catch {
-    return null;
+    /* 跨域：跳过 */
   }
+  try {
+    if (window.localStorage && !list.includes(window.localStorage)) list.push(window.localStorage);
+  } catch {
+    /* 隐私模式：跳过 */
+  }
+  return list;
+}
+
+function readLocalSettings(): Partial<AlbumSettings> | null {
+  for (const store of storageTargets()) {
+    try {
+      const raw = store.getItem(LS_KEY);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Partial<AlbumSettings>;
+      }
+    } catch {
+      /* 这一处坏了就试下一处 */
+    }
+  }
+  return null;
 }
 
 function writeLocalSettings(): void {
-  try {
-    hostWindow.localStorage.setItem(LS_KEY, JSON.stringify({ ...settings }));
-  } catch {
-    /* 配额满 / 隐私模式：忽略，IndexedDB 那份还在 */
+  const text = JSON.stringify({ ...settings });
+  for (const store of storageTargets()) {
+    try {
+      store.setItem(LS_KEY, text);
+    } catch {
+      /* 配额满 / 隐私模式：忽略，IndexedDB 那份还在 */
+    }
   }
 }
 

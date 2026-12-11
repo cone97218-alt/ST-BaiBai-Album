@@ -69,6 +69,23 @@ export function currentChatId(): string {
   }
 }
 
+/** 当前角色的头像文件名（`characters[]` 的稳定标识，排序变了也不会错位）。 */
+export function currentCharacterAvatar(): string {
+  const ctx = getSTContext();
+  try {
+    const ch = ctx?.characters?.[ctx.characterId ?? -1];
+    return String(ch?.avatar || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+/** 当前是不是群聊（群聊没有角色头像，聊天档按 groupId 归属）。 */
+export function currentIsGroup(): boolean {
+  const ctx = getSTContext();
+  return Boolean((ctx as any)?.groupId);
+}
+
 export function copyText(text: string): Promise<void> {
   const doc = hostDocument;
   const nav = hostWindow.navigator;

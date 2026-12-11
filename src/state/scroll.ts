@@ -2,7 +2,7 @@ import { computed, reactive } from 'vue';
 import { coverPathFromSrc, imageSrc, isUploadedCover } from '../core/cover';
 import { extractPageTexts } from '../core/dialogue';
 import { kvGet, kvGetStrict, kvSet, kvSetStrict } from '../core/db';
-import { currentCharacterName, currentChatId } from '../core/env';
+import { currentCharacterAvatar, currentCharacterName, currentChatId, currentIsGroup } from '../core/env';
 import { FOLDER_PREFIX, deleteImage, getImageMeta, listGallery } from '../core/images';
 import {
   generateFromRecipe,
@@ -101,6 +101,10 @@ export interface ScrollChapter {
 export interface ScrollWork {
   id: string;
   chatId: string;
+  /** 创建时的角色头像文件名。切档跳转要靠它定位角色，比索引稳定。 */
+  avatar?: string;
+  /** 创建时是不是群聊（群聊暂不支持自动切档）。 */
+  isGroup?: boolean;
   character: string;
   title: string;
   cover: string;
@@ -179,6 +183,21 @@ export function workSizeLabel(recipe: ScrollRecipe): string {
   if (px) return `${px.width}×${px.height}`;
   if (recipe.size === 'auto') return '自动画幅';
   return recipe.size === 'landscape' ? '横屏' : '竖屏';
+}
+
+/**
+ * 作品所属聊天档的可读名。
+ * 酒馆里 `chatId` 就是聊天文件名，也正是聊天列表上显示的那个名字，所以直接用它。
+ */
+export function workChatLabel(work: ScrollWork): string {
+  if (!work.chatId || work.chatId === 'local') return '未绑定聊天档';
+  return work.chatId;
+}
+
+/** 这本作品是不是属于当前打开的聊天档。 */
+export function isWorkChatCurrent(work: ScrollWork): boolean {
+  if (!work.chatId || work.chatId === 'local') return false;
+  return work.chatId === currentChatId();
 }
 
 /** 百宝绘还没更新到支持自定义尺寸时，结果会是别的尺寸；明确提示，不要静默。 */
@@ -777,6 +796,8 @@ function normalizeWork(raw: any): ScrollWork | null {
   return {
     id: asString(raw.id) || uid('scroll'),
     chatId: asString(raw.chatId, 'local') || 'local',
+    avatar: asString(raw.avatar) || undefined,
+    isGroup: raw.isGroup === true ? true : undefined,
     character: asString(raw.character).trim() || '未命名角色',
     title,
     cover: asString(raw.cover),
@@ -913,6 +934,8 @@ export function createWork(input: CreateWorkInput): ScrollWork | null {
   const work: ScrollWork = {
     id,
     chatId: currentChatId() || 'local',
+    avatar: currentCharacterAvatar() || undefined,
+    isGroup: currentIsGroup() || undefined,
     character: currentCharacterName() || '未命名角色',
     title,
     cover: input.cover ?? '',
