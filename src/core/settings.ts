@@ -55,6 +55,8 @@ export interface AlbumSettings {
   voiceContextMessages: number;
   /** 留声：期望句数；0 = 不限制。 */
   voiceLineCount: number;
+  /** 留声：背景自动切换，记住用户上次的选择。 */
+  voiceAutoBg: boolean;
   /** 留声：字幕开关，记住用户上次的选择。 */
   voiceSubtitleOn: boolean;
   /** 留声：台本抽屉开关，记住用户上次的选择。 */
@@ -110,6 +112,7 @@ export const DEFAULT_SETTINGS: AlbumSettings = {
   voiceBgHeight: 768,
   voiceContextMessages: 3,
   voiceLineCount: 0,
+  voiceAutoBg: true,
   voiceSubtitleOn: false,
   voiceLinesOpen: false,
   voiceGlassRain: true,
@@ -191,6 +194,7 @@ export async function loadSettings(): Promise<void> {
     settings.voiceLineCount = [0, 10, 20, 30].includes(Math.round(lineCount))
       ? Math.round(lineCount)
       : 0;
+    settings.voiceAutoBg = settings.voiceAutoBg !== false;
     settings.voiceSubtitleOn = settings.voiceSubtitleOn === true;
     settings.voiceLinesOpen = settings.voiceLinesOpen === true;
     settings.voiceGlassRain = settings.voiceGlassRain !== false;

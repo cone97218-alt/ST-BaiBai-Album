@@ -248,7 +248,10 @@ const editorOpen = ref(false);
 const chromeVisible = ref(false);
 const linesOpen = ref(settings.voiceLinesOpen);
 const subtitleOn = ref(settings.voiceSubtitleOn);
-const autoBg = ref(true);
+const autoBg = ref(settings.voiceAutoBg);
+watch(autoBg, value => {
+  settings.voiceAutoBg = value;
+});
 let chromeTimer: ReturnType<typeof setTimeout> | null = null;
 let busyController: AbortController | null = null;
 
@@ -632,6 +635,7 @@ function toggleLines(): void {
 function cycleBg(delta: number): void {
   const total = backgrounds.value.length;
   if (!total) return;
+  if (autoBg.value) showToast('已切到手动切图，点「自动」恢复', 'info', 2600);
   autoBg.value = false;
   const next = (bgIndex.value + delta + total) % total;
   preloadBackground(backgrounds.value[next]);
