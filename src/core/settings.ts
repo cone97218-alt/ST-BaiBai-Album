@@ -46,6 +46,8 @@ export interface AlbumSettings {
   voiceBgCount: number;
   /** 留声：同一场景多角度。 */
   voiceBgAngles: boolean;
+  /** 留声：这次的要求（临时要求），记住上次填的。 */
+  voiceBrief: string;
   /** 留声：背景要求，写进出图提示词的额外说明。 */
   voiceBgNote: string;
   /** 留声：背景图画幅（宽 × 高，64 的倍数）。 */
@@ -107,6 +109,7 @@ export const DEFAULT_SETTINGS: AlbumSettings = {
   voiceArtistId: '',
   voiceBgCount: 3,
   voiceBgAngles: false,
+  voiceBrief: '',
   voiceBgNote: '',
   voiceBgWidth: 1344,
   voiceBgHeight: 768,
@@ -183,6 +186,7 @@ export async function loadSettings(): Promise<void> {
       if (!Number.isFinite(n)) return fallback;
       return Math.min(2048, Math.max(256, Math.round(n / 64) * 64));
     };
+    settings.voiceBrief = typeof settings.voiceBrief === 'string' ? settings.voiceBrief.slice(0, 400) : '';
     settings.voiceBgNote = typeof settings.voiceBgNote === 'string' ? settings.voiceBgNote.slice(0, 200) : '';
     settings.voiceBgWidth = snap(settings.voiceBgWidth, DEFAULT_SETTINGS.voiceBgWidth);
     settings.voiceBgHeight = snap(settings.voiceBgHeight, DEFAULT_SETTINGS.voiceBgHeight);
@@ -232,13 +236,26 @@ export async function loadSettings(): Promise<void> {
   }
 }
 
-let saveTimer: ReturnType<typeof setTimeout> | null = null;
+/**
+ * 设置直接落盘，不做防抖：以前 200ms 的延迟在「改完就刷新/关面板」时会被吞掉，
+ * 表现就是张数、画幅、背景要求这些改完又回到默认。写入很轻，逐次写没问题。
+ */
 export function saveSettings(): void {
-  if (saveTimer) clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    saveTimer = null;
-    void kvSet(KEY, { ...settings });
-  }, 200);
+  void kvSet(KEY, { ...settings }).catch(() => {
+    /* 写失败不影响界面；下次改动会再写 */
+  });
 }
 
 watch(settings, saveSettings, { deep: true });
+
+// 关页面/切后台时再补一次，防止最后一次改动还在等异步。
+if (typeof window !== 'undefined') {
+  const flush = (): void => {
+    void kvSet(KEY, { ...settings });
+  };
+  window.addEventListener('pagehide', flush);
+  window.addEventListener('beforeunload', flush);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flush();
+  });
+}

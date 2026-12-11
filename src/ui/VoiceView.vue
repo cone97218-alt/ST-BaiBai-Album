@@ -50,7 +50,10 @@ const mode = ref<'create' | 'library'>('create');
 const templates = ref<VoiceTemplate[]>([]);
 const templatesError = ref('');
 const selectedPresetId = ref('');
-const brief = ref('');
+const brief = ref(settings.voiceBrief);
+watch(brief, value => {
+  settings.voiceBrief = value;
+});
 const panels = ref(new Set<string>(['tone', 'time']));
 function togglePanel(key: string): void {
   const next = new Set(panels.value);

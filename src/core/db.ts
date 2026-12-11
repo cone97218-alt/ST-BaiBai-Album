@@ -20,8 +20,13 @@ function openDb(): Promise<IDBDatabase | null> {
         // 不再创建 thumbs；老库里已有的会在启动时被清空。
       };
       req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
-      req.onblocked = () => resolve(null);
+      // 打开失败时不要把 null 缓存一辈子：清掉 promise，下次调用还能重试。
+      const fail = () => {
+        dbPromise = null;
+        resolve(null);
+      };
+      req.onerror = fail;
+      req.onblocked = fail;
     } catch {
       resolve(null);
     }
