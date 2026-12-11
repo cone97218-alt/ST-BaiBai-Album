@@ -19,6 +19,21 @@ function ctxAny(): any {
   return getSTContext() as any;
 }
 
+/**
+ * 有别人的轮子就用别人的——都装了才用，没装就自己来。
+ * - `STLogManager.openChat`：把 char.chat 指过去再选角色，一次加载到位（最省一次请求）。
+ * - `STCatalog.jumpTo`：会先把没加载的楼层取出来，还能被阅读器（ST-PageRed）接管。
+ */
+function logManagerApi(): { openChat?: (chatId: string, opts?: any) => Promise<boolean> } | null {
+  const api = (hostWindow as any).STLogManager;
+  return api && typeof api.openChat === 'function' ? api : null;
+}
+
+function catalogApi(): { jumpTo?: (mesId: number, opts?: any) => Promise<boolean> | boolean } | null {
+  const api = (hostWindow as any).STCatalog;
+  return api && typeof api.jumpTo === 'function' ? api : null;
+}
+
 function findCharacter(avatar?: string): { index: number; char: CharLike } | null {
   const ctx = ctxAny();
   const list = ctx?.characters;
@@ -89,7 +104,17 @@ export async function openChatById(chatId: string, avatar?: string, isGroup = fa
   }
 
   const ctx = ctxAny();
-  // 1) 酒馆自己就有的公开入口，最稳。
+  // 1) LogManager 有对外接口就交给它：它一次加载就到目标档，不浪费一次默认档。
+  const lm = logManagerApi();
+  if (lm?.openChat) {
+    try {
+      if (await lm.openChat(chatId, { avatar })) return true;
+    } catch {
+      /* 落到酒馆自己的入口 */
+    }
+  }
+
+  // 2) 酒馆自己就有的公开入口，最稳。
   if (typeof ctx?.openCharacterChat === 'function') {
     try {
       await ctx.openCharacterChat(chatId);
@@ -99,7 +124,7 @@ export async function openChatById(chatId: string, avatar?: string, isGroup = fa
     }
   }
 
-  // 2) 和 LogManager 同一套做法：把角色的当前 chat 指过去，再选一次这个角色。
+  // 3) 和 LogManager 同一套做法：把角色的当前 chat 指过去，再选一次这个角色。
   const found = findCharacter(avatar);
   if (!found) {
     notify('warning', '找不到这个聊天档对应的角色，可能角色卡被删了');
@@ -151,6 +176,18 @@ export async function openChatAtFloor(
   }
   if (floor == null) return true;
   if (!same) await waitForFloor(floor);
+
+  // 优先交给 ST-Catalog：它会把还没加载的楼层取出来，也能被阅读器接管。
+  const catalog = catalogApi();
+  if (catalog?.jumpTo) {
+    try {
+      const handled = await catalog.jumpTo(floor);
+      if (handled !== false) return true;
+    } catch {
+      /* 落回自己的实现 */
+    }
+  }
+
   const jumped = jumpToFloor(floor);
   if (!jumped) notify('info', `切过去了，但没找到第 ${floor + 1} 楼（可能被删了或在别的 swipe 里）`);
   return jumped;
