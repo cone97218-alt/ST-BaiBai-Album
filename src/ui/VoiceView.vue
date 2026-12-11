@@ -7,7 +7,6 @@ import { getRecipeBackendStatus } from '@/core/recipe';
 import { settings } from '@/core/settings';
 import { voiceStatus } from '@/core/tts';
 import {
-  buildSceneSegments,
   generateVoiceBackgrounds,
   generateVoiceScript,
   imageRecipeReady,
@@ -465,10 +464,8 @@ async function runBackgrounds(work: VoiceWork, auto = false): Promise<void> {
   if (auto) showToast('文稿已生成，正在后台出背景…', 'info');
   try {
     const text = work.script.lines.map(line => `${line.speaker}：${line.text}`).join('\n');
-    const segments = buildSceneSegments(work.script.lines, settings.voiceBgCount);
     const backgrounds = await generateVoiceBackgrounds({
       text,
-      segments,
       title: work.title,
       layout: work.script.layout,
       presetId: preset.id,
@@ -624,10 +621,16 @@ watch(
   () => player.index,
   index => {
     if (autoBg.value && backgrounds.value.length > 1 && lines.value.length) {
-      // 有场景范围就按范围切；老作品没有范围才退回按句数均分。
-      const ranged = backgrounds.value.findIndex(
-        bg => Number.isFinite(bg.from) && Number.isFinite(bg.to) && index >= Number(bg.from) && index <= Number(bg.to),
-      );
+      // 图上有位置编号就从第几句开始算（to 缺省表示一直到下一张之前）；
+      // 老作品没编号才退回按句数均分。
+      let ranged = -1;
+      for (let i = 0; i < backgrounds.value.length; i += 1) {
+        const bg = backgrounds.value[i];
+        if (!Number.isFinite(bg.from)) continue;
+        const from = Number(bg.from);
+        const to = Number.isFinite(bg.to) ? Number(bg.to) : Infinity;
+        if (index >= from && index <= to) ranged = i;
+      }
       const per = Math.max(1, Math.ceil(lines.value.length / backgrounds.value.length));
       const next =
         ranged >= 0 ? ranged : Math.min(backgrounds.value.length - 1, Math.floor(index / per));
