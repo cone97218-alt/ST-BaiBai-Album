@@ -463,9 +463,7 @@ onMounted(() => {
             <div class="bba-work-grid">
               <article v-for="work in series.works" :key="work.id" class="bba-work-card" @click="openWork(work)">
                 <div class="bba-work-cover">
-                  <!-- 横图铺不满 3:4 格子：用同一张图模糊放大做底，清晰图完整居中，不裁也不留白 -->
-                  <img v-if="work.cover" class="bba-work-cover-blur" :src="work.cover" alt="" aria-hidden="true" />
-                  <img v-if="work.cover" class="bba-work-cover-img" :src="work.cover" :alt="work.title" loading="lazy" />
+                  <img v-if="work.cover" :src="work.cover" :alt="work.title" loading="lazy" />
                   <span v-else class="bba-work-cover-empty"><SealIcon :size="24" /></span>
                   <em v-if="work.id === scroll.activeId">当前</em>
                   <span v-if="unseenChapters(work)" class="bba-work-new">新 {{ unseenChapters(work) }}</span>
@@ -936,20 +934,8 @@ onMounted(() => {
   display: block;
   width: 100%;
   height: 100%;
-}
-/* 底：同一张图放大模糊，把格子填满，横图上下不再是死白 */
-.bba-work-cover-blur {
-  position: absolute;
-  inset: 0;
+  /* 固定 3:4 格子，任何比例都裁切填满，不留模糊底 */
   object-fit: cover;
-  filter: blur(16px) saturate(1.15);
-  transform: scale(1.12);
-  opacity: 0.55;
-}
-/* 主图：完整放进格子，不裁切 */
-.bba-work-cover-img {
-  position: relative;
-  object-fit: contain;
 }
 .bba-work-cover-empty {
   height: 100%;
