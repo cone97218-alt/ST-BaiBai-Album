@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { getSTContext, hostDocument, hostWindow } from '@/core/env';
+import { currentChatId, getSTContext, hostDocument, hostWindow } from '@/core/env';
 import { settings } from '@/core/settings';
 import {
   album,
@@ -12,7 +12,7 @@ import {
   type AlbumItem,
 } from '@/state/album';
 import { formatDate, formatClock } from './format';
-import { showToast, ui } from './uiState';
+import { showToast, syncNowChat, ui } from './uiState';
 import BackupSheet from './BackupSheet.vue';
 import Cover from './Cover.vue';
 import CharacterMenu from './CharacterMenu.vue';
@@ -377,6 +377,9 @@ function bindChatEvents(): void {
     eventTypes = ctx?.eventTypes;
     if (!eventSource || !eventTypes) return;
     onChatChange = () => {
+      // 酒馆的 ctx.chatId 不是响应式的：切档后必须主动同步一次，否则画卷里的
+      // 「当前」标签会停在打开面板那一刻的旧档上。
+      syncNowChat(currentChatId());
       if (ui.open) scheduleRefresh();
     };
     for (const key of ['MESSAGE_RECEIVED', 'MESSAGE_SENT', 'MESSAGE_EDITED', 'MESSAGE_DELETED', 'CHAT_CHANGED']) {

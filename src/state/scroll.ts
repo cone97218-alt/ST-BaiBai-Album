@@ -13,7 +13,7 @@ import {
   type RecipePlanPage,
   type RecipeProgress,
 } from '../core/recipe';
-import { showToast } from '../ui/uiState';
+import { showToast, ui } from '../ui/uiState';
 
 /**
  * 画卷的“书”只有目录：作品 → 话 → 页路径。
@@ -214,7 +214,17 @@ export function workChatLabel(work: ScrollWork): string {
 /** 这本作品是不是属于当前打开的聊天档。 */
 export function isWorkChatCurrent(work: ScrollWork): boolean {
   if (!work.chatId || work.chatId === 'local') return false;
-  return work.chatId === currentChatId();
+  // ui.nowChat 只用来建立响应式依赖：ctx.chatId 不是响应式的，模板里直接读它，
+  // 渲染那一刻是什么值就一直是什么值。冷启动时相册可能在酒馆还没把新聊天档加载完
+  // 就被打开，读到的是上一个档 → 「当前」标签标错，而且之后没有任何东西触发重渲染。
+  // 读一下 nowChat 会让切档事件把这一处重新求值，值本身仍然取实时的 chatId。
+  void ui.nowChat;
+  return normChat(work.chatId) === normChat(currentChatId());
+}
+
+/** 和 LogManager 一样把档名归一：去空白、去 .jsonl 后缀。 */
+function normChat(id: unknown): string {
+  return String(id ?? '').trim().replace(/\.jsonl$/i, '');
 }
 
 /** 百宝绘还没更新到支持自定义尺寸时，结果会是别的尺寸；明确提示，不要静默。 */

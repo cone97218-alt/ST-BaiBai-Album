@@ -1,5 +1,5 @@
 import { reactive } from 'vue';
-import { hostWindow } from '@/core/env';
+import { currentChatId, hostWindow } from '@/core/env';
 
 const LAST_VIEW_KEY = 'bba:last-view';
 
@@ -28,6 +28,12 @@ export const ui = reactive({
    * 所以跳转期间只把相册从视觉上收掉——DOM 留着，切档失败可以原地恢复。
    */
   jumping: false,
+  /**
+   * 最近一次同步到的「当前聊天档」。它本身不作为判断依据（判断仍然读实时 chatId），
+   * 只用来给模板建立响应式依赖：酒馆的 ctx.chatId 是普通属性，改了不会触发 Vue 重渲染，
+   * 冷启动时相册若在聊天档还没加载完时打开，「当前」标签会一直停在旧档上。
+   */
+  nowChat: '',
 });
 
 try {
@@ -65,6 +71,7 @@ export function showToast(
 export function openAlbum(opts?: { character?: string; view?: 'album' | 'scroll' | 'voice' }): void {
   ui.open = true;
   ui.jumping = false;
+  syncNowChat(currentChatId());
   if (opts?.character) ui.pendingCharacter = opts.character;
   // 魔法棒菜单是“记忆”入口：没指定 view 就回到上一次看的视图。
   if (opts?.view) setView(opts.view);
@@ -74,12 +81,14 @@ export function openAlbum(opts?: { character?: string; view?: 'album' | 'scroll'
 export function openVoice(): void {
   ui.open = true;
   ui.jumping = false;
+  syncNowChat(currentChatId());
   setView('voice');
 }
 
 export function openScroll(floor?: number): void {
   ui.open = true;
   ui.jumping = false;
+  syncNowChat(currentChatId());
   setView('scroll');
   ui.floorPrompt = floor ?? null;
 }
@@ -90,6 +99,12 @@ export function openScroll(floor?: number): void {
  */
 export function setJumping(on: boolean): void {
   ui.jumping = on;
+}
+
+/** 把「当前聊天档」同步进响应式状态；档名变化会让所有读它的界面重新求值。 */
+export function syncNowChat(id: string): void {
+  const next = String(id || '').trim().replace(/\.jsonl$/i, '');
+  if (ui.nowChat !== next) ui.nowChat = next;
 }
 
 /** 楼层按钮只弹确认框，不打开画卷全屏；全屏必须由用户自己进。 */
