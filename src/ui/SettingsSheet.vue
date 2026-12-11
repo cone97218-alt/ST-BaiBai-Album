@@ -2,13 +2,14 @@
 import { computed, ref } from 'vue';
 import { BUILD_HASH, VERSION } from '@/core/build';
 import { buildDiagnostics, copyDiagnostics } from '@/core/diag';
+import { currentChatId } from '@/core/env';
 import { settings, settingsSource } from '@/core/settings';
 import { checkForUpdate, forceUpdate as runForceUpdate } from '@/core/update';
 import { album, refreshAlbum } from '@/state/album';
 import { scroll } from '@/state/scroll';
 import { voice } from '@/state/voice';
 import { allSkins } from '@/theme/skins';
-import { showToast } from './uiState';
+import { showToast, ui } from './uiState';
 import Icon from './Icon.vue';
 
 defineProps<{ open: boolean }>();
@@ -46,8 +47,24 @@ async function copyDiag(): Promise<void> {
       counts: { album: album.items.length, scroll: scroll.works.length, voice: voice.works.length },
       settings: {
         ...settings,
-        __logManagerSwitch: (window.parent as any)?.STLogManager?.debugSwitch?.() ?? null,
+        // LogManager 没有 debugSwitch 这个方法（写进去永远拿到 null），改读它真正暴露的只读接口。
+        __logManager: (() => {
+          const lm = (window.parent as any)?.STLogManager;
+          if (!lm) return null;
+          try {
+            return {
+              version: lm.version ?? '',
+              isOpen: typeof lm.isOpen === 'function' ? lm.isOpen() : null,
+              currentChat: typeof lm.currentChat === 'function' ? lm.currentChat() : null,
+              hasJumpToChat: typeof lm.jumpToChat === 'function',
+            };
+          } catch {
+            return { error: 'read failed' };
+          }
+        })(),
         __catalogPresent: Boolean((window.parent as any)?.STCatalog?.jumpTo),
+        __albumChatId: currentChatId(),
+        __albumJumping: ui.jumping,
       },
     });
     const ok = await copyDiagnostics(text);

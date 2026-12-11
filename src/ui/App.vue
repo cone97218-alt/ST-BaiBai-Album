@@ -512,7 +512,7 @@ onBeforeUnmount(() => {
 <template>
   <div
     class="bba-root"
-    :class="{ 'bba-no-motion': !settings.motion }"
+    :class="{ 'bba-no-motion': !settings.motion, 'is-jumping': ui.jumping }"
     :data-mode="resolvedMode"
     :data-skin="settings.skin"
   >
@@ -772,6 +772,15 @@ onBeforeUnmount(() => {
 }
 .bba-root > * {
   pointer-events: auto;
+}
+/* 跳转让位：相册（z 100000）整体不画，LogManager 的切档卡片（z 30000）才看得见。
+   用 opacity 而不是 display/visibility，面板与滚动位置都不动，失败时原样回来。 */
+.bba-root.is-jumping {
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.bba-root.is-jumping > * {
+  pointer-events: none !important;
 }
 .bba-scrim {
   position: fixed;

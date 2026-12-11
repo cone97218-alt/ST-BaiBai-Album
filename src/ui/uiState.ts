@@ -22,6 +22,12 @@ export const ui = reactive({
   pendingCharacter: '',
   /** 留声作品页：隐藏相册自己的顶部栏，做全屏沉浸 */
   voiceImmersive: false,
+  /**
+   * 正在跳转（LogManager 切档中）：相册整体让位。
+   * 相册 z-index 100000，LogManager 的切档卡片只有 30000，面板开着就把卡片整块盖住了，
+   * 所以跳转期间只把相册从视觉上收掉——DOM 留着，切档失败可以原地恢复。
+   */
+  jumping: false,
 });
 
 try {
@@ -58,6 +64,7 @@ export function showToast(
 
 export function openAlbum(opts?: { character?: string; view?: 'album' | 'scroll' | 'voice' }): void {
   ui.open = true;
+  ui.jumping = false;
   if (opts?.character) ui.pendingCharacter = opts.character;
   // 魔法棒菜单是“记忆”入口：没指定 view 就回到上一次看的视图。
   if (opts?.view) setView(opts.view);
@@ -66,13 +73,23 @@ export function openAlbum(opts?: { character?: string; view?: 'album' | 'scroll'
 
 export function openVoice(): void {
   ui.open = true;
+  ui.jumping = false;
   setView('voice');
 }
 
 export function openScroll(floor?: number): void {
   ui.open = true;
+  ui.jumping = false;
   setView('scroll');
   ui.floorPrompt = floor ?? null;
+}
+
+/**
+ * 跳转期间让相册让位（true）／切档失败后原地恢复（false）。
+ * 只影响视觉：DOM 与滚动位置都保留，恢复时用户看到的还是原来那一页。
+ */
+export function setJumping(on: boolean): void {
+  ui.jumping = on;
 }
 
 /** 楼层按钮只弹确认框，不打开画卷全屏；全屏必须由用户自己进。 */
