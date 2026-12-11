@@ -82,8 +82,14 @@ const endActionOptions = [
 ];
 const jellyOptions = [
   { value: 'off', label: '不动' },
-  { value: 'auto', label: '果冻 · 自己摇' },
+  { value: 'tap', label: '点一下才摇' },
+  { value: 'auto', label: '自己摇' },
 ];
+const glassOptions = [
+  { value: 'on', label: '开 · 雾面' },
+  { value: 'off', label: '关 · 清晰' },
+];
+const jellyInterval = computed(() => (settings.voiceJelly === 'auto' ? settings.voiceJellyInterval : 0));
 const jellyStrengthOptions = [
   { value: '0.6', label: '轻' },
   { value: '1', label: '中' },
@@ -231,7 +237,12 @@ const bgSrc = computed(() => {
 /** 轻点玻璃：擦一小块的同时弹一下，不用去设置里找按钮。 */
 function onStageTap(): void {
   if (settings.voiceJelly === 'off') return;
-  wobbleRef.value?.press(0.9);
+  wobbleRef.value?.kick(0.9);
+}
+
+/** 控制栏的「摇一下」：手动弹一次，给「点一下才摇」模式用。 */
+function shakeNow(): void {
+  wobbleRef.value?.kick(1.2);
 }
 const selectedTemplate = computed(() => templates.value.find(item => item.id === selectedPresetId.value) ?? null);
 const canGenerate = computed(() => textGenReady() && Boolean(selectedPresetId.value) && voice.busy !== 'text');
@@ -776,6 +787,15 @@ onBeforeUnmount(() => {
           </div>
           <div class="bba-voice-bg-grid">
             <label class="bba-voice-field bba-voice-field-select">
+              <span>毛玻璃</span>
+              <SelectMenu
+                :model-value="settings.voiceGlass ? 'on' : 'off'"
+                :options="glassOptions"
+                size="sm"
+                @update:model-value="settings.voiceGlass = $event === 'on'"
+              />
+            </label>
+            <label class="bba-voice-field bba-voice-field-select">
               <span>果冻</span>
               <SelectMenu v-model="settings.voiceJelly" :options="jellyOptions" size="sm" />
             </label>
@@ -794,6 +814,7 @@ onBeforeUnmount(() => {
                 :model-value="String(settings.voiceJellyInterval)"
                 :options="jellyIntervalOptions"
                 size="sm"
+                :disabled="settings.voiceJelly !== 'auto'"
                 @update:model-value="settings.voiceJellyInterval = Number($event)"
               />
             </label>
@@ -814,7 +835,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <p class="bba-voice-hint">
-            打开后整幅背景会像果冻一样自己晃，字幕和按钮不动；点一下画面也会 Q 一下。摇动中心是它「被捏住」的位置，其他地方绕着它弹。
+            毛玻璃和果冻可以只开一个，也可以都开。果冻是整幅背景在晃，字幕和按钮不动；「点一下才摇」不会自己动，点画面或下面控制栏的「摇一下」才弹。
           </p>
         </section>
 
@@ -876,14 +897,15 @@ onBeforeUnmount(() => {
           ref="wobbleRef"
           :enabled="settings.voiceJelly !== 'off'"
           :strength="settings.voiceJellyStrength"
-          :interval="settings.voiceJellyInterval"
+          :interval="jellyInterval"
           :anchor-x="settings.voiceJellyX"
           :anchor-y="settings.voiceJellyY"
         >
           <VoiceStage
             ref="stageRef"
             :src="bgSrc"
-            :rain="settings.voiceGlassRain"
+            :glass="settings.voiceGlass"
+            :rain="settings.voiceGlass && settings.voiceGlassRain"
             @tap="onStageTap"
           />
         </VoiceWobble>
@@ -1041,6 +1063,7 @@ onBeforeUnmount(() => {
           台本
         </button>
         <button
+          v-if="settings.voiceGlass"
           type="button"
           class="bba-voice-pill"
           :class="{ 'is-on': settings.voiceGlassRain }"
@@ -1052,9 +1075,10 @@ onBeforeUnmount(() => {
           type="button"
           class="bba-voice-pill"
           :class="{ 'is-on': settings.voiceJelly !== 'off' }"
-          @click="settings.voiceJelly = settings.voiceJelly === 'off' ? 'auto' : 'off'"
+          :disabled="settings.voiceJelly === 'off'"
+          @click="shakeNow"
         >
-          动效
+          摇一下
         </button>
         <button
           type="button"

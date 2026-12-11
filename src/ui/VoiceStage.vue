@@ -13,13 +13,18 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
  *
  * 坐标统一用 CSS 像素，canvas 内部按 dpr 放大，所以转屏/缩放都不会错位。
  */
-const props = defineProps<{
-  src: string;
-  /** 没有背景图时也保持舞台比例，避免布局跳动。 */
-  active?: boolean;
-  /** 会滑落的雨珠，默认开；用户可在控制栏关掉。 */
-  rain?: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    src: string;
+    /** 没有背景图时也保持舞台比例，避免布局跳动。 */
+    active?: boolean;
+    /** 毛玻璃：关掉就直接看清晰图（仍可点一下触发果冻）。 */
+    glass?: boolean;
+    /** 会滑落的雨珠，默认开；用户可在控制栏关掉。 */
+    rain?: boolean;
+  }>(),
+  { active: true, glass: true, rain: true },
+);
 
 const emit = defineEmits<{ (event: 'tap'): void }>();
 
@@ -133,16 +138,16 @@ function condensationSprite(): HTMLCanvasElement {
   const lg = g.createLinearGradient(0, c - r, 0, c + r);
   lg.addColorStop(0, 'rgba(8,14,26,.3)');
   lg.addColorStop(0.34, 'rgba(20,30,48,.18)');
-  lg.addColorStop(0.62, 'rgba(255,255,255,.1)');
-  lg.addColorStop(0.86, 'rgba(255,255,255,.5)');
-  lg.addColorStop(1, 'rgba(255,255,255,.14)');
+  lg.addColorStop(0.62, 'rgba(255,255,255,.07)');
+  lg.addColorStop(0.86, 'rgba(255,255,255,.45)');
+  lg.addColorStop(1, 'rgba(255,255,255,.1)');
   g.fillStyle = lg;
   g.beginPath();
   g.arc(c, c, r, 0, Math.PI * 2);
   g.fill();
 
   let rg = g.createRadialGradient(c, c + r * 0.42, 0, c, c + r * 0.42, r * 0.62);
-  rg.addColorStop(0, 'rgba(255,255,255,.72)');
+  rg.addColorStop(0, 'rgba(255,255,255,.45)');
   rg.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = rg;
   g.beginPath();
@@ -159,7 +164,7 @@ function condensationSprite(): HTMLCanvasElement {
 
   const cg = g.createLinearGradient(c - r, 0, c + r, 0);
   cg.addColorStop(0, 'rgba(255,255,255,0)');
-  cg.addColorStop(0.45, 'rgba(255,255,255,.8)');
+  cg.addColorStop(0.45, 'rgba(255,255,255,.62)');
   cg.addColorStop(1, 'rgba(255,255,255,0)');
   g.strokeStyle = cg;
   g.lineWidth = r * 0.11;
@@ -251,7 +256,7 @@ function buildFogLayer(): HTMLCanvasElement | null {
 function drawCondensation(g: CanvasRenderingContext2D, fw: number, fh: number, shrink: number): void {
   const sprite = condensationSprite();
   // 参考脚本的水珠是按侧边栏宽度调的；搬到大画面上要跟着放大，不然全是看不见的小点。
-  const unit = Math.min(2.6, Math.max(1, Math.min(W, H) / 380)) * shrink;
+  const unit = Math.min(3, Math.max(1, Math.min(W, H) / 350)) * shrink;
   const count = Math.min(4200, Math.max(320, Math.round((fw * fh) / 52)));
   g.save();
   for (let i = 0; i < count; i += 1) {
@@ -267,7 +272,7 @@ function drawCondensation(g: CanvasRenderingContext2D, fw: number, fh: number, s
       g.arc(x, y, Math.max(0.5, r * 0.7), 0, Math.PI * 2);
       g.fill();
     } else {
-      g.globalAlpha = 0.24 + Math.random() * 0.38;
+      g.globalAlpha = 0.22 + Math.random() * 0.36;
       g.drawImage(sprite, x - r, y - r, r * 2, r * 2.15);
     }
   }
@@ -290,6 +295,20 @@ function drawBase(): void {
   g.globalCompositeOperation = 'source-over';
   g.globalAlpha = 1;
   g.clearRect(0, 0, W, H);
+  if (!props.src) {
+    edgeDots = [];
+    clearRain();
+    ready.value = true;
+    stopRain();
+    return;
+  }
+  if (props.glass === false) {
+    edgeDots = [];
+    clearRain();
+    ready.value = true;
+    stopRain();
+    return;
+  }
   buildFog();
   edgeDots = [];
   for (const stroke of strokes) {
@@ -475,7 +494,7 @@ function onPointerUp(event: PointerEvent): void {
 /* ---------- 雨珠：在雾面上滑，滑过的路会变清楚 ---------- */
 
 function unitSize(): number {
-  return Math.min(2.6, Math.max(1, Math.min(W, H) / 380));
+  return Math.min(3, Math.max(1, Math.min(W, H) / 350));
 }
 
 function newDrop(initial: boolean): Drop {
@@ -580,7 +599,7 @@ function loop(now: number): void {
 }
 
 function startRain(): void {
-  if (props.rain === false) return;
+  if (props.rain === false || props.glass === false) return;
   if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
   if (rainCanvas.value && !rainCtx) sizeCanvas();
   if (raf) return;
@@ -612,12 +631,13 @@ function onImageError(): void {
 
 watch(
   () => props.src,
-  () => {
+  src => {
     strokes = [];
     edgeDots = [];
     ready.value = false;
     failed.value = false;
     stopRain();
+    if (!src) drawBase();
   },
 );
 
@@ -629,8 +649,18 @@ watch(
   },
 );
 
+watch(
+  () => props.glass,
+  () => {
+    sizeCanvas();
+    drawBase();
+  },
+);
+
 onMounted(() => {
   sizeCanvas();
+  // 图片进过缓存时 load 可能早于挂载，这里补画一次，避免雾面空着。
+  drawBase();
   if (typeof ResizeObserver !== 'undefined' && wrap.value) {
     observer = new ResizeObserver(() => {
       sizeCanvas();
@@ -672,7 +702,7 @@ defineExpose({ reset });
       />
     </Transition>
     <canvas
-      v-if="src && !failed"
+      v-if="!failed"
       ref="canvas"
       class="bba-voice-stage-canvas"
       @pointerdown.prevent="onPointerDown"
@@ -682,7 +712,7 @@ defineExpose({ reset });
       @pointerleave="onPointerUp"
     />
     <canvas
-      v-if="src && !failed"
+      v-if="!failed"
       ref="rainCanvas"
       class="bba-voice-rain"
       aria-hidden="true"

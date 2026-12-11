@@ -57,8 +57,10 @@ export interface AlbumSettings {
   voiceLinesOpen: boolean;
   /** 留声：玻璃雨滴效果。 */
   voiceGlassRain: boolean;
-  /** 留声：果冻动效。off = 不动；auto = 到点自己摇。 */
-  voiceJelly: 'off' | 'auto';
+  /** 留声：毛玻璃（关掉就是直接看清晰图）。 */
+  voiceGlass: boolean;
+  /** 留声：果冻动效。off = 不动；tap = 点一下才摇；auto = 到点自己摇。 */
+  voiceJelly: 'off' | 'tap' | 'auto';
   /** 留声：果冻力度（0.6 轻 / 1 中 / 1.5 重）。 */
   voiceJellyStrength: number;
   /** 留声：自动摇的间隔（秒）；0 = 不自动。 */
@@ -97,6 +99,7 @@ export const DEFAULT_SETTINGS: AlbumSettings = {
   voiceSubtitleOn: false,
   voiceLinesOpen: false,
   voiceGlassRain: true,
+  voiceGlass: true,
   voiceJelly: 'auto',
   voiceJellyStrength: 1,
   voiceJellyInterval: 9,
@@ -171,7 +174,9 @@ export async function loadSettings(): Promise<void> {
     settings.voiceSubtitleOn = settings.voiceSubtitleOn === true;
     settings.voiceLinesOpen = settings.voiceLinesOpen === true;
     settings.voiceGlassRain = settings.voiceGlassRain !== false;
-    settings.voiceJelly = settings.voiceJelly === 'off' ? 'off' : 'auto';
+    settings.voiceGlass = settings.voiceGlass !== false;
+    settings.voiceJelly =
+      settings.voiceJelly === 'off' ? 'off' : settings.voiceJelly === 'tap' ? 'tap' : 'auto';
     const strength = Number(settings.voiceJellyStrength);
     settings.voiceJellyStrength = Number.isFinite(strength)
       ? Math.min(2, Math.max(0.4, strength))

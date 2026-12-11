@@ -123,7 +123,7 @@ function wake(): void {
 
 /** 自动踢一脚：随机方向的一下，像有人从旁边弹了果冻。 */
 function kick(power = 1): void {
-  if (!props.enabled || reduced) return;
+  if (!props.enabled) return;
   const s = Math.max(0.15, power) * props.strength;
   const sign = Math.random() < 0.5 ? -1 : 1;
   state.vrot += sign * 2.4 * s;
@@ -136,7 +136,7 @@ function kick(power = 1): void {
 
 /** 轻点：压扁一下再弹回来。 */
 function press(power = 1): void {
-  if (!props.enabled || reduced) return;
+  if (!props.enabled) return;
   const s = Math.max(0.15, power) * props.strength;
   state.sx = 1 + 0.1 * s;
   state.sy = 1 - 0.12 * s;
@@ -195,7 +195,7 @@ onMounted(() => {
   apply();
   schedule();
   // 进场先弹一下，告诉用户「这里是会动的」
-  window.setTimeout(() => kick(0.8), 900);
+  if (!reduced) window.setTimeout(() => kick(0.8), 900);
 });
 
 onBeforeUnmount(() => {
