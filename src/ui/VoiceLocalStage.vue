@@ -1,88 +1,59 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import type { VoiceHotspot } from '@/core/voiceApi';
+import { MASK_H, MASK_W } from '@/core/jellyMask';
 
 /**
- * 局部动效舞台，按参考扩展（duang 果冻）的 ddAttachJelly 思路重写：
+ * 局部果冻，照参考扩展（duang 果冻）的 ddAttachJelly 复刻：
  *
- * - 不是贴片，是 WebGL 网格：整张图切成 32×N 的顶点网格，按顶点位移重画；
- * - 每个选区给顶点一个高斯权重 w，三根弹簧都乘这个权重，所以只影响那一块；
- * - 按下：把选区往中心「捏」一下（dep），松手弹回；
- * - 拖动：整块沿手指平移（ox / oy），松手回弹；
- * - 自动：随机给一个横向速度（shk），顶点被推一下再自己荡回来。
- *
- * 边缘是连续位移，不会有贴片接缝。
+ * - 选区是「涂」出来的 48×48 灰度遮罩，不是圆圈；
+ * - 图被切成 32×N 顶点网格，顶点位移 = 按下处的高斯 × 选区权重；
+ * - 三组弹簧：dep 往中心捏、ox/oy 拖动平移、shk 随机推一把；
+ * - 没有选区时整张图参与；涂过之后只有涂到的地方动。
  */
 const props = defineProps<{
   src: string;
-  hotspots: VoiceHotspot[];
+  mask: Uint8Array;
   editable: boolean;
-  selected: string | null;
+  tool: 'brush' | 'erase';
+  /** 笔刷半径，占短边的比例。 */
+  brush: number;
   playing: boolean;
   strength: number;
   interval: number;
 }>();
 
 const emit = defineEmits<{
-  (e: 'update:selected', value: string | null): void;
-  (e: 'place', x: number, y: number): void;
-  (e: 'move', id: string, x: number, y: number): void;
+  (e: 'update:mask', value: Uint8Array): void;
 }>();
 
 const box = ref<HTMLElement>();
 const canvas = ref<HTMLCanvasElement>();
+const selCanvas = ref<HTMLCanvasElement>();
 const W = ref(0);
 const H = ref(0);
 
-interface Spring {
-  dep: number;
-  depV: number;
-  depT: number;
-  ox: number;
-  oxV: number;
-  oxT: number;
-  oy: number;
-  oyV: number;
-  oyT: number;
-  shx: number;
-  shxV: number;
-  shy: number;
-  shyV: number;
-  phase: number;
-  dragging: boolean;
-  manual: number;
+const mask = new Float32Array(MASK_W * MASK_H);
+let has = false;
+let dirty = false;
+
+/* ---------- 弹簧（参考：dep / ox / oy / shk） ---------- */
+
+const dep = { x: 0, v: 0, t: 0, k: 0.16, d: 0.8 };
+const ox = { x: 0, v: 0, t: 0, k: 0.16, d: 0.8 };
+const oy = { x: 0, v: 0, t: 0, k: 0.16, d: 0.8 };
+const shk = { x: 0, y: 0, vx: 0, vy: 0 };
+let cx = 0;
+let cy = 0;
+
+function step(s: { x: number; v: number; t: number; k: number; d: number }): boolean {
+  s.v += (s.t - s.x) * s.k;
+  s.v *= s.d;
+  s.x += s.v;
+  return Math.abs(s.v) > 0.002 || Math.abs(s.t - s.x) > 0.002;
 }
 
-const springs = new Map<string, Spring>();
-let raf = 0;
-let last = 0;
-let autoTimer = 0;
-let reduced = false;
-
-function springOf(id: string): Spring {
-  let s = springs.get(id);
-  if (!s) {
-    s = {
-      dep: 0,
-      depV: 0,
-      depT: 0,
-      ox: 0,
-      oxV: 0,
-      oxT: 0,
-      oy: 0,
-      oyV: 0,
-      oyT: 0,
-      shx: 0,
-      shxV: 0,
-      shy: 0,
-      shyV: 0,
-      phase: Math.random() * Math.PI * 2,
-      dragging: false,
-      manual: 0,
-    };
-    springs.set(id, s);
-  }
-  return s;
+function amp(): number {
+  return props.strength <= 0.6 ? 0.35 : props.strength >= 1.5 ? 0.65 : 0.5;
 }
 
 /* ---------- WebGL ---------- */
@@ -158,7 +129,6 @@ function setupGL(): boolean {
   return true;
 }
 
-/** 网格：位置按舞台像素，UV 按 object-fit: cover 的裁切关系算，静止时和 <img> 完全重合。 */
 function buildMesh(): void {
   if (!gl || !W.value || !H.value) return;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -181,8 +151,8 @@ function buildMesh(): void {
   const scale = Math.max(W.value / nw, H.value / nh);
   const dw = nw * scale;
   const dh = nh * scale;
-  const ox = (W.value - dw) / 2;
-  const oy = (H.value - dh) / 2;
+  const oxp = (W.value - dw) / 2;
+  const oyp = (H.value - dh) / 2;
 
   const idx: number[] = [];
   for (let j = 0; j <= rows; j += 1) {
@@ -192,8 +162,8 @@ function buildMesh(): void {
       const py = (j / rows) * H.value;
       basePos[k * 2] = px;
       basePos[k * 2 + 1] = py;
-      uvs[k * 2] = (px - ox) / dw;
-      uvs[k * 2 + 1] = (py - oy) / dh;
+      uvs[k * 2] = (px - oxp) / dw;
+      uvs[k * 2 + 1] = (py - oyp) / dh;
     }
   }
   for (let j = 0; j < rows; j += 1) {
@@ -219,44 +189,54 @@ function uploadTexture(): void {
   texReady = true;
 }
 
-/** 一帧：按选区权重算顶点位移，上传，画。 */
+/** 双线性取选区权重，参考里的 maskAt。 */
+function maskAt(u: number, v: number): number {
+  const gx = Math.max(0, Math.min(MASK_W - 1, u * (MASK_W - 1)));
+  const gy = Math.max(0, Math.min(MASK_H - 1, v * (MASK_H - 1)));
+  const x0 = Math.floor(gx);
+  const y0 = Math.floor(gy);
+  const x1 = Math.min(MASK_W - 1, x0 + 1);
+  const y1 = Math.min(MASK_H - 1, y0 + 1);
+  const fx = gx - x0;
+  const fy = gy - y0;
+  const a = mask[y0 * MASK_W + x0] * (1 - fx) + mask[y0 * MASK_W + x1] * fx;
+  const b = mask[y1 * MASK_W + x0] * (1 - fx) + mask[y1 * MASK_W + x1] * fx;
+  return a * (1 - fy) + b * fy;
+}
+
 function draw(): void {
   if (!gl || !prog || !basePos || !positions || !uvs) return;
-  const size = Math.min(W.value, H.value);
-  const amp = props.strength;
+  const m = Math.min(W.value, H.value);
+  const R = 0.17 * m;
+  const R2 = 0.22 * m;
+  const RR = R * R;
+  const RR2 = R2 * R2;
+  const a = amp();
+  const shAmp = 0.05 * m * a;
 
   for (let k = 0; k < basePos.length / 2; k += 1) {
     const px = basePos[k * 2];
     const py = basePos[k * 2 + 1];
+    const u = px / Math.max(1, W.value);
+    const v = py / Math.max(1, H.value);
+    const wgt = has ? maskAt(u, v) : 1;
+    const shw = has ? wgt : Math.pow(Math.sin(Math.PI * u), 0.6) * Math.pow(Math.sin(Math.PI * v), 0.6);
     let x = px;
     let y = py;
 
-    for (const h of props.hotspots) {
-      const s = springOf(h.id);
-      if (
-        Math.abs(s.dep) < 0.0005 &&
-        Math.abs(s.ox) < 0.05 &&
-        Math.abs(s.oy) < 0.05 &&
-        Math.abs(s.shx) < 0.002 &&
-        Math.abs(s.shy) < 0.002
-      ) {
-        continue;
-      }
-      const cx = h.x * W.value;
-      const cy = h.y * H.value;
-      const R = Math.max(24, h.r * W.value * 0.6);
-      const dx = x - cx;
-      const dy = y - cy;
-      const w = Math.exp(-(dx * dx + dy * dy) / (R * R));
-      if (w < 0.002) continue;
-      // 捏：把顶点往选区中心拉；平移；随机推
-      const f = 1 - s.dep * w;
-      x = cx + dx * f + s.ox * w;
-      y = cy + dy * f + s.oy * w;
-      x += s.shx * R * 0.34 * w;
-      y += s.shy * R * 0.34 * w;
+    if (wgt > 0.002) {
+      const dx = px - cx;
+      const dy = py - cy;
+      const d2 = dx * dx + dy * dy;
+      const g1 = Math.exp(-d2 / RR) * wgt;
+      const g2 = Math.exp(-d2 / RR2) * wgt;
+      const f = 1 - dep.x * g1;
+      x = cx + dx * f + ox.x * g2;
+      y = cy + dy * f + oy.x * g2;
     }
 
+    x += shk.x * shAmp * shw;
+    y += shk.y * shAmp * shw;
     positions[k * 2] = Math.max(0, Math.min(W.value, x));
     positions[k * 2 + 1] = Math.max(0, Math.min(H.value, y));
   }
@@ -274,13 +254,12 @@ function draw(): void {
   gl.drawElements(gl.TRIANGLES, indexCount, gl.UNSIGNED_SHORT, 0);
 }
 
-/* ---------- 弹簧 ---------- */
+/* ---------- 循环 ---------- */
 
-function stepSpring(value: number, vel: number, target: number, k: number, d: number): [number, number] {
-  const v = vel + (target - value) * k;
-  const nv = v * d;
-  return [value + nv, nv];
-}
+let raf = 0;
+let last = 0;
+let autoTimer = 0;
+let reduced = false;
 
 function frame(now: number): void {
   raf = 0;
@@ -289,45 +268,20 @@ function frame(now: number): void {
   last = now;
   const steps = Math.max(1, Math.min(3, Math.round(dt / (1 / 60))));
   let alive = false;
-
-  for (const h of props.hotspots) {
-    const s = springOf(h.id);
-    for (let i = 0; i < steps; i += 1) {
-      if (h.type === 'thrust') {
-        if (props.playing && !s.dragging) s.phase += (1 / 60) * Math.PI * 2 * 1.1;
-        const R = Math.max(24, h.r * W.value * 0.6);
-        const auto = props.playing && !s.dragging ? Math.sin(s.phase) * R * 0.55 : 0;
-        const total = auto + s.manual;
-        s.oxT = (h.ax ?? 0) * total;
-        s.oyT = (h.ay ?? -1) * total;
-        s.manual *= 0.9;
-      } else {
-        s.oxT = 0;
-        s.oyT = 0;
-      }
-
-      [s.dep, s.depV] = stepSpring(s.dep, s.depV, s.depT, 0.16, 0.8);
-      [s.ox, s.oxV] = stepSpring(s.ox, s.oxV, s.oxT, 0.16, 0.8);
-      [s.oy, s.oyV] = stepSpring(s.oy, s.oyV, s.oyT, 0.16, 0.8);
-      s.shxV += -s.shx * 0.1;
-      s.shxV *= 0.9;
-      s.shx += s.shxV;
-      s.shyV += -s.shy * 0.1;
-      s.shyV *= 0.9;
-      s.shy += s.shyV;
-    }
-    if (
-      Math.abs(s.dep) > 0.0006 ||
-      Math.abs(s.ox) > 0.05 ||
-      Math.abs(s.oy) > 0.05 ||
-      Math.abs(s.shx) > 0.002 ||
-      Math.abs(s.shy) > 0.002 ||
-      (h.type === 'thrust' && props.playing)
-    ) {
-      alive = true;
-    }
+  for (let i = 0; i < steps; i += 1) {
+    alive = step(dep) || alive;
+    alive = step(ox) || alive;
+    alive = step(oy) || alive;
+    shk.vx += -shk.x * 0.1;
+    shk.vx *= 0.9;
+    shk.x += shk.vx;
+    shk.vy += -shk.y * 0.1;
+    shk.vy *= 0.9;
+    shk.y += shk.vy;
   }
-
+  if (Math.abs(shk.x) > 0.002 || Math.abs(shk.vx) > 0.002 || Math.abs(shk.y) > 0.002 || Math.abs(shk.vy) > 0.002) {
+    alive = true;
+  }
   draw();
   if (alive) raf = requestAnimationFrame(frame);
   else {
@@ -342,33 +296,98 @@ function wake(): void {
   raf = requestAnimationFrame(frame);
 }
 
-/** 自动：随机横推一把，参考里的 _ddKick。 */
-function kick(id: string, power = 1): void {
-  const s = springOf(id);
-  const sg = () => (Math.random() < 0.5 ? -1 : 1) * (0.55 + Math.random() * 0.45);
-  s.shxV += Math.max(-1.2, Math.min(1.2, sg() * 0.5 * Math.max(0.15, power) * props.strength));
-  s.shyV += Math.max(-1.2, Math.min(1.2, sg() * 0.5 * Math.max(0.15, power) * props.strength));
+/** 自动：随机推一把（参考 _ddKick）。 */
+function kick(power = 1): void {
+  if (reduced) return;
+  const s = Math.max(0.15, power) * (amp() / 0.5);
+  const r = () => (Math.random() < 0.5 ? -1 : 1) * (0.55 + Math.random() * 0.45);
+  shk.vx += Math.max(-1.2, Math.min(1.2, r() * 0.5 * s));
+  shk.vy += Math.max(-1.2, Math.min(1.2, r() * 0.5 * s));
+  shk.x = Math.max(-1.6, Math.min(1.6, shk.x));
+  shk.y = Math.max(-1.6, Math.min(1.6, shk.y));
   wake();
 }
 
 function schedule(): void {
   clearTimeout(autoTimer);
   autoTimer = 0;
-  if (reduced || props.editable || !props.hotspots.length) return;
-  const wobbles = props.hotspots.filter(h => h.type === 'wobble');
-  if (!wobbles.length) return;
+  if (reduced || props.editable) return;
   const sec = Math.max(2, props.interval || 9);
+  if (props.interval <= 0) return;
   autoTimer = window.setTimeout(() => {
-    if (!document.hidden && !props.editable) {
-      kick(wobbles[Math.floor(Math.random() * wobbles.length)].id, 1);
-    }
+    if (!document.hidden && !props.editable) kick(1);
     schedule();
   }, sec * 1000 * (0.75 + Math.random() * 0.5));
 }
 
-/* ---------- 指针 ---------- */
+/* ---------- 选区绘制 ---------- */
 
-let drag: { id: string; startX: number; startY: number; ox: number } | null = null;
+function paintSel(): void {
+  const el = selCanvas.value;
+  if (!el) return;
+  el.width = MASK_W;
+  el.height = MASK_H;
+  const g = el.getContext('2d');
+  if (!g) return;
+  const data = g.createImageData(MASK_W, MASK_H);
+  for (let i = 0; i < mask.length; i += 1) {
+    data.data[i * 4] = 255;
+    data.data[i * 4 + 1] = 64;
+    data.data[i * 4 + 2] = 129;
+    data.data[i * 4 + 3] = Math.round(Math.min(1, mask[i]) * 175);
+  }
+  g.putImageData(data, 0, 0);
+}
+
+function paintAt(x: number, y: number): void {
+  const erase = props.tool === 'erase';
+  const m = Math.min(W.value, H.value);
+  const u = x / Math.max(1, W.value);
+  const v = y / Math.max(1, H.value);
+  const rad = Math.max(0.02, Math.min(0.2, props.brush)) * m;
+  const rr = rad * rad * 1.3;
+  for (let j = 0; j < MASK_H; j += 1) {
+    const dy = (j / (MASK_H - 1) - v) * H.value;
+    if (Math.abs(dy) > rad * 2.2) continue;
+    for (let i = 0; i < MASK_W; i += 1) {
+      const dx = (i / (MASK_W - 1) - u) * W.value;
+      if (Math.abs(dx) > rad * 2.2) continue;
+      const w = Math.exp(-(dx * dx + dy * dy) / rr);
+      const q = j * MASK_W + i;
+      if (erase) mask[q] = Math.max(0, mask[q] - w * 1.3);
+      else if (w > mask[q]) mask[q] = Math.min(1, w * 1.15);
+    }
+  }
+  has = false;
+  for (let q = 0; q < mask.length; q += 1) {
+    if (erase && mask[q] < 0.04) mask[q] = 0;
+    else if (mask[q] > 0.04) has = true;
+  }
+  dirty = true;
+  paintSel();
+  wake();
+}
+
+function clearMask(): void {
+  mask.fill(0);
+  has = false;
+  dirty = true;
+  paintSel();
+  wake();
+}
+
+function applyMask(bytes: Uint8Array): void {
+  has = false;
+  for (let i = 0; i < mask.length; i += 1) {
+    const v = (bytes[i] ?? 0) / 255;
+    mask[i] = v;
+    if (v > 0.04) has = true;
+  }
+  paintSel();
+  wake();
+}
+
+/* ---------- 指针 ---------- */
 
 function pointOf(event: PointerEvent): { x: number; y: number } {
   const rect = box.value?.getBoundingClientRect();
@@ -376,17 +395,9 @@ function pointOf(event: PointerEvent): { x: number; y: number } {
   return { x: event.clientX - rect.left, y: event.clientY - rect.top };
 }
 
-function hitTest(px: number, py: number): VoiceHotspot | null {
-  for (let i = props.hotspots.length - 1; i >= 0; i -= 1) {
-    const h = props.hotspots[i];
-    const dx = px - h.x * W.value;
-    const dy = py - h.y * H.value;
-    if (Math.hypot(dx, dy) <= h.r * W.value) return h;
-  }
-  return null;
-}
+let drag: { x: number; y: number; moved: boolean; t: number } | null = null;
 
-function onSurfaceDown(event: PointerEvent): void {
+function onCanvasDown(event: PointerEvent): void {
   const p = pointOf(event);
   try {
     (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
@@ -394,87 +405,60 @@ function onSurfaceDown(event: PointerEvent): void {
     /* 合成事件没有捕获能力，不影响主体 */
   }
   if (props.editable) {
-    const hit = hitTest(p.x, p.y);
-    if (hit) {
-      emit('update:selected', hit.id);
-      return;
-    }
-    emit('place', p.x / W.value, p.y / H.value);
+    paintAt(p.x, p.y);
     return;
   }
-  const hit = hitTest(p.x, p.y);
-  if (!hit) return;
-  const s = springOf(hit.id);
-  if (hit.type === 'thrust') {
-    s.dragging = true;
-    drag = { id: hit.id, startX: p.x, startY: p.y, ox: s.manual };
-  } else {
-    // 按下去捏一下，等 pointerup 松手弹回
-    s.depT = Math.min(0.45, 0.3 * props.strength);
-    s.dep = s.depT * 0.6;
+  cx = p.x;
+  cy = p.y;
+  drag = { x: p.x, y: p.y, moved: false, t: Date.now() };
+  dep.k = 0.3;
+  dep.d = 0.6;
+  dep.t = Math.min(0.6, 0.7 * amp());
+  wake();
+}
+
+function onCanvasMove(event: PointerEvent): void {
+  const p = pointOf(event);
+  if (props.editable) {
+    paintAt(p.x, p.y);
+    return;
   }
-  wake();
-}
-
-function onSurfaceMove(event: PointerEvent): void {
   if (!drag) return;
-  const p = pointOf(event);
-  const h = props.hotspots.find(item => item.id === drag?.id);
-  if (!h) return;
-  const s = springOf(h.id);
-  const ax = h.ax ?? 0;
-  const ay = h.ay ?? -1;
-  const R = Math.max(24, h.r * W.value * 0.6);
-  const proj = (p.x - drag.startX) * ax + (p.y - drag.startY) * ay;
-  s.manual = Math.max(-1.6, Math.min(1.6, drag.ox + proj / Math.max(1, R * 0.5)));
+  const dx = p.x - drag.x;
+  const dy = p.y - drag.y;
+  if (!drag.moved && Math.hypot(dx, dy) < 6) return;
+  drag.moved = true;
+  const damp = (value: number) => Math.sign(value) * Math.pow(Math.abs(value), 0.8) * 0.7;
+  ox.t = damp(dx);
+  oy.t = damp(dy);
   wake();
 }
 
-function onSurfaceUp(): void {
-  for (const s of springs.values()) {
-    s.depT = 0;
-    s.dragging = false;
+function onCanvasUp(): void {
+  if (props.editable) {
+    if (dirty) {
+      const bytes = new Uint8Array(mask.length);
+      for (let i = 0; i < mask.length; i += 1) bytes[i] = Math.round(Math.min(1, mask[i]) * 255);
+      dirty = false;
+      emit('update:mask', bytes);
+    }
+    return;
   }
-  drag = null;
-  wake();
-}
-
-/* ---------- 编辑器拖标记 ---------- */
-
-function onMarkerDown(event: PointerEvent, h: VoiceHotspot): void {
-  if (!props.editable) return;
-  emit('update:selected', h.id);
-  const p = pointOf(event);
-  (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
-  drag = { id: h.id, startX: p.x, startY: p.y, ox: h.x };
-  event.preventDefault();
-}
-
-function onMarkerMove(event: PointerEvent): void {
-  if (!drag || !props.editable) return;
-  const p = pointOf(event);
-  emit('move', drag.id, Math.min(1, Math.max(0, p.x / W.value)), Math.min(1, Math.max(0, p.y / H.value)));
-}
-
-function onMarkerUp(event: PointerEvent): void {
   if (!drag) return;
-  (event.currentTarget as HTMLElement).releasePointerCapture?.(event.pointerId);
   drag = null;
+  dep.k = 0.15;
+  dep.d = 0.78;
+  dep.t = 0;
+  ox.k = 0.13;
+  ox.d = 0.8;
+  oy.k = 0.13;
+  oy.d = 0.8;
+  ox.t = 0;
+  oy.t = 0;
+  wake();
 }
 
 /* ---------- 生命周期 ---------- */
-
-function markerStyle(h: VoiceHotspot): Record<string, string> {
-  const size = Math.max(48, h.r * 2 * W.value);
-  return {
-    left: `${(h.x * W.value).toFixed(1)}px`,
-    top: `${(h.y * H.value).toFixed(1)}px`,
-    width: `${size.toFixed(1)}px`,
-    height: `${size.toFixed(1)}px`,
-    marginLeft: `${(-size / 2).toFixed(1)}px`,
-    marginTop: `${(-size / 2).toFixed(1)}px`,
-  };
-}
 
 function measure(): void {
   const rect = box.value?.getBoundingClientRect();
@@ -510,6 +494,7 @@ let observer: ResizeObserver | null = null;
 
 onMounted(() => {
   reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+  applyMask(props.mask);
   failed = !setupGL();
   if (failed) {
     console.warn('[留声] 局部动效不可用：这台设备没有 WebGL');
@@ -534,14 +519,20 @@ onBeforeUnmount(() => {
 
 watch(
   () => props.src,
-  () => {
-    loadImage();
-  },
+  () => loadImage(),
 );
 
 watch(
-  () => [props.interval, props.editable, props.hotspots.length],
-  () => schedule(),
+  () => props.mask,
+  value => applyMask(value),
+);
+
+watch(
+  () => [props.interval, props.editable],
+  () => {
+    schedule();
+    if (props.editable) paintSel();
+  },
 );
 
 watch(
@@ -551,35 +542,22 @@ watch(
   },
 );
 
-defineExpose({ kick, wake });
+defineExpose({ kick, clearMask });
 </script>
 
 <template>
   <div ref="box" class="bba-local">
     <img v-if="src" class="bba-local-img" :src="src" alt="" decoding="async" />
     <canvas ref="canvas" class="bba-local-canvas" />
+    <canvas v-if="editable" ref="selCanvas" class="bba-local-sel" aria-hidden="true" />
     <div
       class="bba-local-surface"
-      @pointerdown="onSurfaceDown"
-      @pointermove="onSurfaceMove"
-      @pointerup="onSurfaceUp"
-      @pointercancel="onSurfaceUp"
+      :class="{ 'is-edit': editable }"
+      @pointerdown="onCanvasDown"
+      @pointermove="onCanvasMove"
+      @pointerup="onCanvasUp"
+      @pointercancel="onCanvasUp"
     />
-    <template v-if="editable">
-      <div
-        v-for="h in hotspots"
-        :key="`m-${h.id}`"
-        class="bba-local-marker"
-        :class="{ 'is-on': selected === h.id, 'is-thrust': h.type === 'thrust' }"
-        :style="markerStyle(h)"
-        @pointerdown.stop="onMarkerDown($event, h)"
-        @pointermove.stop="onMarkerMove"
-        @pointerup.stop="onMarkerUp"
-        @pointercancel.stop="onMarkerUp"
-      >
-        <span class="bba-local-marker-label">{{ h.type === 'thrust' ? '抽插' : '摇动' }}</span>
-      </div>
-    </template>
   </div>
 </template>
 
@@ -610,54 +588,21 @@ defineExpose({ kick, wake });
   display: block;
   pointer-events: none;
 }
-.bba-local-surface {
+.bba-local-sel {
   position: absolute;
   inset: 0;
   z-index: 2;
-  cursor: crosshair;
-}
-.bba-local-marker {
-  position: absolute;
-  z-index: 3;
-  border-radius: 50%;
-  border: 1.5px dashed rgba(255, 255, 255, 0.75);
-  background: radial-gradient(circle at 50% 40%, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.02));
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25), inset 0 0 18px rgba(255, 255, 255, 0.12);
-  cursor: grab;
-  touch-action: none;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-}
-.bba-local-marker:active {
-  cursor: grabbing;
-}
-.bba-local-marker.is-thrust {
-  border-style: solid;
-  border-color: rgba(255, 186, 120, 0.85);
-}
-.bba-local-marker.is-on {
-  border-color: var(--bba-accent);
-  border-style: solid;
-  box-shadow:
-    0 0 0 2px rgba(var(--bba-accent-rgb), 0.45),
-    0 0 24px rgba(var(--bba-accent-rgb), 0.5),
-    inset 0 0 22px rgba(var(--bba-accent-rgb), 0.22);
-}
-.bba-local-marker-label {
-  transform: translateY(-130%);
-  padding: 2px 7px;
-  border-radius: 999px;
-  font-size: 10px;
-  line-height: 1.4;
-  color: #fff;
-  background: rgba(12, 12, 16, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  white-space: nowrap;
+  width: 100%;
+  height: 100%;
   pointer-events: none;
 }
-.bba-local-marker.is-on .bba-local-marker-label {
-  background: var(--bba-accent);
-  border-color: transparent;
+.bba-local-surface {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  cursor: grab;
+}
+.bba-local-surface.is-edit {
+  cursor: crosshair;
 }
 </style>

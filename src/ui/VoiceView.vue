@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { imageSrc } from '@/core/cover';
 import { currentChatId, hostWindow } from '@/core/env';
+import { decodeMask, emptyMask, encodeMask } from '@/core/jellyMask';
 import { getRecipeBackendStatus } from '@/core/recipe';
 import { settings } from '@/core/settings';
 import { voiceStatus } from '@/core/tts';
@@ -14,7 +15,6 @@ import {
   listVoiceTemplates,
   textGenReady,
   type VoiceBackground,
-  type VoiceHotspot,
   type VoiceTemplate,
 } from '@/core/voiceApi';
 import {
@@ -261,7 +261,7 @@ function onStageTap(): void {
 async function shakeNow(): Promise<void> {
   if (settings.voiceJelly === 'off') settings.voiceJelly = 'whole';
   if (settings.voiceJelly === 'local') {
-    hotspotEdit.value = true;
+    maskEdit.value = true;
     return;
   }
   await nextTick();
@@ -270,61 +270,24 @@ async function shakeNow(): Promise<void> {
 
 /* ---------- 局部动效：选区 ---------- */
 
-const hotspotEdit = ref(false);
-const selectedHotspot = ref<string | null>(null);
-const newHotspotType = ref<'wobble' | 'thrust'>('wobble');
-const newHotspotR = ref(14);
-const hotspots = computed(() => backgrounds.value[bgIndex.value]?.hotspots ?? []);
+const maskEdit = ref(false);
+const maskTool = ref<'brush' | 'erase'>('brush');
+const maskBrush = ref(0.075);
+const currentMask = computed(() => decodeMask(backgrounds.value[bgIndex.value]?.mask) ?? emptyMask());
+const maskHas = computed(() => currentMask.value.some(v => v > 10));
 
-function writeHotspots(list: VoiceHotspot[]): void {
+function writeMask(bytes: Uint8Array): void {
   const work = current.value;
   if (!work) return;
   const next = work.backgrounds.map((bg, index) =>
-    index === bgIndex.value ? { ...bg, hotspots: list } : bg,
+    index === bgIndex.value ? { ...bg, mask: encodeMask(bytes) } : bg,
   );
   updateVoiceWork(work.id, { backgrounds: next });
 }
 
-function placeHotspot(x: number, y: number): void {
-  const h: VoiceHotspot = {
-    id: `h_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
-    type: newHotspotType.value,
-    x,
-    y,
-    r: newHotspotR.value / 100,
-    ax: 0,
-    ay: -1,
-  };
-  writeHotspots([...hotspots.value, h]);
-  selectedHotspot.value = h.id;
+function clearMask(): void {
+  writeMask(emptyMask());
 }
-
-function moveHotspot(id: string, x: number, y: number): void {
-  writeHotspots(hotspots.value.map(h => (h.id === id ? { ...h, x, y } : h)));
-}
-
-function removeHotspot(): void {
-  if (!selectedHotspot.value) return;
-  writeHotspots(hotspots.value.filter(h => h.id !== selectedHotspot.value));
-  selectedHotspot.value = null;
-}
-
-function resizeHotspot(value: number): void {
-  if (!selectedHotspot.value) return;
-  writeHotspots(
-    hotspots.value.map(h => (h.id === selectedHotspot.value ? { ...h, r: value / 100 } : h)),
-  );
-}
-
-function setHotspotType(type: 'wobble' | 'thrust'): void {
-  if (!selectedHotspot.value) return;
-  writeHotspots(hotspots.value.map(h => (h.id === selectedHotspot.value ? { ...h, type } : h)));
-}
-
-const selectedHotspotValue = computed(() => {
-  const h = hotspots.value.find(item => item.id === selectedHotspot.value);
-  return h ? Math.round(h.r * 100) : newHotspotR.value;
-});
 const selectedTemplate = computed(() => templates.value.find(item => item.id === selectedPresetId.value) ?? null);
 const canGenerate = computed(() => textGenReady() && Boolean(selectedPresetId.value) && voice.busy !== 'text');
 const busyStatus = computed(() => {
@@ -998,15 +961,14 @@ onBeforeUnmount(() => {
           v-if="settings.voiceJelly === 'local'"
           ref="localStageRef"
           :src="bgSrc"
-          :hotspots="hotspots"
-          :editable="hotspotEdit"
-          :selected="selectedHotspot"
+          :mask="currentMask"
+          :editable="maskEdit"
+          :tool="maskTool"
+          :brush="maskBrush"
           :playing="player.phase === 'playing'"
           :strength="settings.voiceJellyStrength"
           :interval="jellyInterval"
-          @update:selected="selectedHotspot = $event"
-          @place="placeHotspot"
-          @move="moveHotspot"
+          @update:mask="writeMask"
         />
         <VoiceWobble
           v-else
@@ -1028,57 +990,42 @@ onBeforeUnmount(() => {
         </VoiceWobble>
 
         <!-- 选区编辑条 -->
-        <div v-if="hotspotEdit" class="bba-hot-edit">
+        <div v-if="maskEdit" class="bba-hot-edit">
           <div class="bba-hot-edit-head">
             <strong>选区</strong>
-            <span>点一下画面放一个，拖圆点可以挪</span>
-            <button type="button" class="bba-hot-done" @click="hotspotEdit = false">完成</button>
+            <span>在画面上涂要会动的地方，涂过之后只有这里动</span>
+            <button type="button" class="bba-hot-done" @click="maskEdit = false">完成</button>
           </div>
           <div class="bba-hot-edit-row">
             <div class="bba-hot-seg">
-              <button
-                type="button"
-                :class="{ 'is-on': (selectedHotspot ? (hotspots.find(h => h.id === selectedHotspot)?.type) : newHotspotType) === 'wobble' }"
-                @click="selectedHotspot ? setHotspotType('wobble') : (newHotspotType = 'wobble')"
-              >
-                摇动
+              <button type="button" :class="{ 'is-on': maskTool === 'brush' }" @click="maskTool = 'brush'">
+                画笔
               </button>
-              <button
-                type="button"
-                :class="{ 'is-on': (selectedHotspot ? (hotspots.find(h => h.id === selectedHotspot)?.type) : newHotspotType) === 'thrust' }"
-                @click="selectedHotspot ? setHotspotType('thrust') : (newHotspotType = 'thrust')"
-              >
-                抽插
+              <button type="button" :class="{ 'is-on': maskTool === 'erase' }" @click="maskTool = 'erase'">
+                橡皮
               </button>
             </div>
             <label class="bba-hot-size">
-              <span>大小</span>
+              <span>笔刷</span>
               <input
                 type="range"
-                min="6"
-                max="40"
+                min="2"
+                max="20"
                 step="1"
-                :value="selectedHotspotValue"
-                @input="selectedHotspot ? resizeHotspot(Number(($event.target as HTMLInputElement).value)) : (newHotspotR = Number(($event.target as HTMLInputElement).value))"
+                :value="Math.round(maskBrush * 100)"
+                @input="maskBrush = Number(($event.target as HTMLInputElement).value) / 100"
               />
             </label>
-            <button
-              v-if="selectedHotspot"
-              type="button"
-              class="bba-hot-del"
-              @click="removeHotspot"
-            >
-              删除
-            </button>
+            <button type="button" class="bba-hot-del" @click="clearMask">清空</button>
           </div>
         </div>
 
         <div v-if="busyStatus" class="bba-voice-status">{{ busyStatus }}</div>
         <div
-          v-else-if="settings.voiceJelly === 'local' && !hotspots.length && !hotspotEdit"
+          v-else-if="settings.voiceJelly === 'local' && !maskHas && !maskEdit"
           class="bba-voice-status"
         >
-          点「选区」在画面上放一个部位
+          点「选区」把要动的地方涂出来
         </div>
 
         <button
@@ -1117,7 +1064,7 @@ onBeforeUnmount(() => {
           重擦
         </button>
 
-        <div v-if="(chromeVisible || subtitleOn) && !hotspotEdit" class="bba-voice-overlay">
+        <div v-if="(chromeVisible || subtitleOn) && !maskEdit" class="bba-voice-overlay">
           <span class="bba-voice-speaker">{{ activeLine?.speaker || '旁白' }}</span>
           <p class="bba-voice-text">{{ activeLine?.translation || activeLine?.text || '点播放，从第一句开始。' }}</p>
           <small v-if="activeLine?.translation" class="bba-voice-original">{{ activeLine?.text }}</small>
@@ -1244,10 +1191,10 @@ onBeforeUnmount(() => {
           v-if="settings.voiceJelly === 'local'"
           type="button"
           class="bba-voice-pill"
-          :class="{ 'is-on': hotspotEdit }"
-          @click="hotspotEdit = !hotspotEdit"
+          :class="{ 'is-on': maskEdit }"
+          @click="maskEdit = !maskEdit"
         >
-          选区 {{ hotspots.length || '' }}
+          选区{{ maskHas ? ' · 已涂' : '' }}
         </button>
         <button
           v-if="settings.voiceJelly !== 'local'"

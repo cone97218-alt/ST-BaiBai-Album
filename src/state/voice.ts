@@ -95,19 +95,7 @@ function normalizeWork(raw: unknown): VoiceWork | null {
             width: Number.isFinite(item.width) ? Number(item.width) : 0,
             height: Number.isFinite(item.height) ? Number(item.height) : 0,
             position: String(item.position || ''),
-            hotspots: Array.isArray(item.hotspots)
-              ? (item.hotspots as unknown[])
-                  .filter((h): h is Record<string, unknown> => Boolean(h) && typeof h === 'object')
-                  .map(h => ({
-                    id: String(h.id || `h_${Math.random().toString(36).slice(2, 8)}`),
-                    type: h.type === 'thrust' ? 'thrust' : 'wobble',
-                    x: Math.min(1, Math.max(0, Number(h.x) || 0)),
-                    y: Math.min(1, Math.max(0, Number(h.y) || 0)),
-                    r: Math.min(0.5, Math.max(0.03, Number(h.r) || 0.14)),
-                    ax: Number.isFinite(Number(h.ax)) ? Number(h.ax) : 0,
-                    ay: Number.isFinite(Number(h.ay)) ? Number(h.ay) : -1,
-                  }))
-              : [],
+            mask: typeof item.mask === 'string' ? item.mask : '',
           }))
       : [],
     style: o.style === 'elastic' || o.style === 'touch' ? o.style : 'wipe',
