@@ -240,8 +240,10 @@ function onStageTap(): void {
   wobbleRef.value?.kick(0.9);
 }
 
-/** 控制栏的「摇一下」：手动弹一次，给「点一下才摇」模式用。 */
-function shakeNow(): void {
+/** 控制栏的「摇一下」：手动弹一次；没开果冻就顺手打开。 */
+async function shakeNow(): Promise<void> {
+  if (settings.voiceJelly === 'off') settings.voiceJelly = 'tap';
+  await nextTick();
   wobbleRef.value?.kick(1.2);
 }
 const selectedTemplate = computed(() => templates.value.find(item => item.id === selectedPresetId.value) ?? null);
@@ -1075,7 +1077,6 @@ onBeforeUnmount(() => {
           type="button"
           class="bba-voice-pill"
           :class="{ 'is-on': settings.voiceJelly !== 'off' }"
-          :disabled="settings.voiceJelly === 'off'"
           @click="shakeNow"
         >
           摇一下
