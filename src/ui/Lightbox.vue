@@ -3,11 +3,11 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { copyText, hostDocument, hostWindow, notify } from '@/core/env';
 import { parsePrompt, promptForCopy } from '@/core/prompt';
 import { settings } from '@/core/settings';
+import { jumpToFloor } from '@/core/chatJump';
 import {
   album,
   ensureItemMeta,
   isFavorite,
-  jumpToFloor,
   refreshAlbum,
   removeItem,
   toggleFavorite,
@@ -233,8 +233,8 @@ async function fav(): Promise<void> {
   if (current.value) await toggleFavorite(current.value.id);
 }
 
-function jump(): void {
-  if (!jumpToFloor(current.value?.floor)) notify('info', '这张图不在当前聊天里');
+async function jump(): Promise<void> {
+  if (!(await jumpToFloor(current.value?.floor))) notify('info', '这张图不在当前聊天里');
 }
 
 async function remove(): Promise<void> {

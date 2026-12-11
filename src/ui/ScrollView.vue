@@ -331,12 +331,20 @@ function floorText(floors: number[]): string {
 /** 打开这本作品所属的聊天档，顺手滚到第一话的来源楼层。 */
 async function jumpToWorkChat(work: ScrollWork): Promise<void> {
   const chapter = work.chapters[0];
-  await openChatAtFloor(work.chatId, chapter?.floors?.[0] ?? null, work.avatar, work.isGroup);
+  await openChatAtFloor(work.chatId, chapter?.floors?.[0] ?? null, {
+    avatar: work.avatar,
+    isGroup: work.isGroup,
+    name: work.character,
+  });
 }
 
 /** 回到某一话的来源楼层；跨聊天档会先切档再滚过去。 */
 async function jumpToChapterFloor(work: ScrollWork, chapter: ScrollChapter): Promise<void> {
-  await openChatAtFloor(work.chatId, chapter.floors?.[0] ?? null, work.avatar, work.isGroup);
+  await openChatAtFloor(work.chatId, chapter.floors?.[0] ?? null, {
+    avatar: work.avatar,
+    isGroup: work.isGroup,
+    name: work.character,
+  });
 }
 
 async function redrawCurrentPage(pageIndex: number): Promise<void> {

@@ -371,19 +371,3 @@ export async function removeItem(item: AlbumItem): Promise<boolean> {
   }
   return true;
 }
-
-/** 跳到当前聊天里对应的楼层（不依赖其它插件）。 */
-export function jumpToFloor(floor: number | null | undefined): boolean {
-  if (floor == null) return false;
-  try {
-    const doc = (window.parent && window.parent !== window ? window.parent : window).document;
-    const el = doc.querySelector(`#chat .mes[mesid="${floor}"]`) as HTMLElement | null;
-    if (!el) return false;
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    el.classList.add('bba-floor-flash');
-    setTimeout(() => el.classList.remove('bba-floor-flash'), 1600);
-    return true;
-  } catch {
-    return false;
-  }
-}
