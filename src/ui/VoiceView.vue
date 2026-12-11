@@ -14,6 +14,7 @@ import {
   listVoiceTemplates,
   textGenReady,
   type VoiceBackground,
+  type VoiceHotspot,
   type VoiceTemplate,
 } from '@/core/voiceApi';
 import {
@@ -40,6 +41,7 @@ import Icon from './Icon.vue';
 import SelectMenu from './SelectMenu.vue';
 import TextPresetEditor from './TextPresetEditor.vue';
 import VoiceStage from './VoiceStage.vue';
+import VoiceLocalStage from './VoiceLocalStage.vue';
 import VoiceWobble from './VoiceWobble.vue';
 import { closeAlbum, showToast, ui } from './uiState';
 
@@ -82,8 +84,12 @@ const endActionOptions = [
 ];
 const jellyOptions = [
   { value: 'off', label: '不动' },
-  { value: 'tap', label: '点一下才摇' },
+  { value: 'whole', label: '整幅摇' },
+  { value: 'local', label: '局部摇 · 选区' },
+];
+const jellyTriggerOptions = [
   { value: 'auto', label: '自己摇' },
+  { value: 'tap', label: '点一下才摇' },
 ];
 const glassOptions = [
   { value: 'on', label: '开 · 雾面' },
@@ -95,7 +101,11 @@ const beadOptions = [
   { value: '1.3', label: '大' },
   { value: '1.7', label: '更大' },
 ];
-const jellyInterval = computed(() => (settings.voiceJelly === 'auto' ? settings.voiceJellyInterval : 0));
+const jellyInterval = computed(() =>
+  settings.voiceJelly !== 'off' && !(settings.voiceJelly === 'whole' && settings.voiceJellyTrigger === 'tap')
+    ? settings.voiceJellyInterval
+    : 0,
+);
 const jellyStrengthOptions = [
   { value: '0.6', label: '轻' },
   { value: '1', label: '中' },
@@ -205,6 +215,7 @@ function refreshImageOptions(): void {
 const imageProgress = ref('');
 const bgIndex = ref(0);
 const stageRef = ref<InstanceType<typeof VoiceStage>>();
+const localStageRef = ref<InstanceType<typeof VoiceLocalStage>>();
 const wobbleRef = ref<InstanceType<typeof VoiceWobble>>();
 const linesEl = ref<HTMLElement>();
 const bgConfirm = ref(false);
@@ -242,16 +253,78 @@ const bgSrc = computed(() => {
 
 /** 轻点玻璃：擦一小块的同时弹一下，不用去设置里找按钮。 */
 function onStageTap(): void {
-  if (settings.voiceJelly === 'off') return;
+  if (settings.voiceJelly !== 'whole') return;
   wobbleRef.value?.kick(0.9);
 }
 
 /** 控制栏的「摇一下」：手动弹一次；没开果冻就顺手打开。 */
 async function shakeNow(): Promise<void> {
-  if (settings.voiceJelly === 'off') settings.voiceJelly = 'tap';
+  if (settings.voiceJelly === 'off') settings.voiceJelly = 'whole';
+  if (settings.voiceJelly === 'local') {
+    hotspotEdit.value = true;
+    return;
+  }
   await nextTick();
   wobbleRef.value?.kick(1.2);
 }
+
+/* ---------- 局部动效：选区 ---------- */
+
+const hotspotEdit = ref(false);
+const selectedHotspot = ref<string | null>(null);
+const newHotspotType = ref<'wobble' | 'thrust'>('wobble');
+const newHotspotR = ref(14);
+const hotspots = computed(() => backgrounds.value[bgIndex.value]?.hotspots ?? []);
+
+function writeHotspots(list: VoiceHotspot[]): void {
+  const work = current.value;
+  if (!work) return;
+  const next = work.backgrounds.map((bg, index) =>
+    index === bgIndex.value ? { ...bg, hotspots: list } : bg,
+  );
+  updateVoiceWork(work.id, { backgrounds: next });
+}
+
+function placeHotspot(x: number, y: number): void {
+  const h: VoiceHotspot = {
+    id: `h_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
+    type: newHotspotType.value,
+    x,
+    y,
+    r: newHotspotR.value / 100,
+    ax: 0,
+    ay: -1,
+  };
+  writeHotspots([...hotspots.value, h]);
+  selectedHotspot.value = h.id;
+}
+
+function moveHotspot(id: string, x: number, y: number): void {
+  writeHotspots(hotspots.value.map(h => (h.id === id ? { ...h, x, y } : h)));
+}
+
+function removeHotspot(): void {
+  if (!selectedHotspot.value) return;
+  writeHotspots(hotspots.value.filter(h => h.id !== selectedHotspot.value));
+  selectedHotspot.value = null;
+}
+
+function resizeHotspot(value: number): void {
+  if (!selectedHotspot.value) return;
+  writeHotspots(
+    hotspots.value.map(h => (h.id === selectedHotspot.value ? { ...h, r: value / 100 } : h)),
+  );
+}
+
+function setHotspotType(type: 'wobble' | 'thrust'): void {
+  if (!selectedHotspot.value) return;
+  writeHotspots(hotspots.value.map(h => (h.id === selectedHotspot.value ? { ...h, type } : h)));
+}
+
+const selectedHotspotValue = computed(() => {
+  const h = hotspots.value.find(item => item.id === selectedHotspot.value);
+  return h ? Math.round(h.r * 100) : newHotspotR.value;
+});
 const selectedTemplate = computed(() => templates.value.find(item => item.id === selectedPresetId.value) ?? null);
 const canGenerate = computed(() => textGenReady() && Boolean(selectedPresetId.value) && voice.busy !== 'text');
 const busyStatus = computed(() => {
@@ -800,6 +873,7 @@ onBeforeUnmount(() => {
                 :model-value="settings.voiceGlass ? 'on' : 'off'"
                 :options="glassOptions"
                 size="sm"
+                :disabled="settings.voiceJelly === 'local'"
                 @update:model-value="settings.voiceGlass = $event === 'on'"
               />
             </label>
@@ -809,13 +883,22 @@ onBeforeUnmount(() => {
                 :model-value="String(settings.voiceGlassBead)"
                 :options="beadOptions"
                 size="sm"
-                :disabled="!settings.voiceGlass"
+                :disabled="!settings.voiceGlass || settings.voiceJelly === 'local'"
                 @update:model-value="settings.voiceGlassBead = Number($event)"
               />
             </label>
             <label class="bba-voice-field bba-voice-field-select">
               <span>果冻</span>
               <SelectMenu v-model="settings.voiceJelly" :options="jellyOptions" size="sm" />
+            </label>
+            <label class="bba-voice-field bba-voice-field-select">
+              <span>触发</span>
+              <SelectMenu
+                v-model="settings.voiceJellyTrigger"
+                :options="jellyTriggerOptions"
+                size="sm"
+                :disabled="settings.voiceJelly !== 'whole'"
+              />
             </label>
             <label class="bba-voice-field bba-voice-field-select">
               <span>力度</span>
@@ -832,12 +915,12 @@ onBeforeUnmount(() => {
                 :model-value="String(settings.voiceJellyInterval)"
                 :options="jellyIntervalOptions"
                 size="sm"
-                :disabled="settings.voiceJelly !== 'auto'"
+                :disabled="jellyInterval === 0"
                 @update:model-value="settings.voiceJellyInterval = Number($event)"
               />
             </label>
           </div>
-          <div class="bba-voice-anchor">
+          <div v-if="settings.voiceJelly === 'whole'" class="bba-voice-anchor">
             <span>摇动中心</span>
             <div class="bba-voice-anchor-grid" role="group" aria-label="摇动中心">
               <button
@@ -853,7 +936,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <p class="bba-voice-hint">
-            毛玻璃和果冻可以只开一个，也可以都开。果冻是整幅背景在晃，字幕和按钮不动；「点一下才摇」不会自己动，点画面或下面控制栏的「摇一下」才弹。
+            毛玻璃和果冻可以只开一个，也可以都开。「整幅摇」是整张背景一起晃，字幕和按钮不动；「局部摇」只看选区，会暂时关掉毛玻璃，进作品后点「选区」在画面上一按即可。
           </p>
         </section>
 
@@ -911,7 +994,22 @@ onBeforeUnmount(() => {
     <!-- 作品页：默认沉浸式，只留一个播放键和右上角「⋯」 -->
     <div v-else class="bba-voice-reader">
       <div class="bba-voice-stage-wrap">
+        <VoiceLocalStage
+          v-if="settings.voiceJelly === 'local'"
+          ref="localStageRef"
+          :src="bgSrc"
+          :hotspots="hotspots"
+          :editable="hotspotEdit"
+          :selected="selectedHotspot"
+          :playing="player.phase === 'playing'"
+          :strength="settings.voiceJellyStrength"
+          :interval="jellyInterval"
+          @update:selected="selectedHotspot = $event"
+          @place="placeHotspot"
+          @move="moveHotspot"
+        />
         <VoiceWobble
+          v-else
           ref="wobbleRef"
           :enabled="settings.voiceJelly !== 'off'"
           :strength="settings.voiceJellyStrength"
@@ -929,7 +1027,59 @@ onBeforeUnmount(() => {
           />
         </VoiceWobble>
 
+        <!-- 选区编辑条 -->
+        <div v-if="hotspotEdit" class="bba-hot-edit">
+          <div class="bba-hot-edit-head">
+            <strong>选区</strong>
+            <span>点一下画面放一个，拖圆点可以挪</span>
+            <button type="button" class="bba-hot-done" @click="hotspotEdit = false">完成</button>
+          </div>
+          <div class="bba-hot-edit-row">
+            <div class="bba-hot-seg">
+              <button
+                type="button"
+                :class="{ 'is-on': (selectedHotspot ? (hotspots.find(h => h.id === selectedHotspot)?.type) : newHotspotType) === 'wobble' }"
+                @click="selectedHotspot ? setHotspotType('wobble') : (newHotspotType = 'wobble')"
+              >
+                摇动
+              </button>
+              <button
+                type="button"
+                :class="{ 'is-on': (selectedHotspot ? (hotspots.find(h => h.id === selectedHotspot)?.type) : newHotspotType) === 'thrust' }"
+                @click="selectedHotspot ? setHotspotType('thrust') : (newHotspotType = 'thrust')"
+              >
+                抽插
+              </button>
+            </div>
+            <label class="bba-hot-size">
+              <span>大小</span>
+              <input
+                type="range"
+                min="6"
+                max="40"
+                step="1"
+                :value="selectedHotspotValue"
+                @input="selectedHotspot ? resizeHotspot(Number(($event.target as HTMLInputElement).value)) : (newHotspotR = Number(($event.target as HTMLInputElement).value))"
+              />
+            </label>
+            <button
+              v-if="selectedHotspot"
+              type="button"
+              class="bba-hot-del"
+              @click="removeHotspot"
+            >
+              删除
+            </button>
+          </div>
+        </div>
+
         <div v-if="busyStatus" class="bba-voice-status">{{ busyStatus }}</div>
+        <div
+          v-else-if="settings.voiceJelly === 'local' && !hotspots.length && !hotspotEdit"
+          class="bba-voice-status"
+        >
+          点「选区」在画面上放一个部位
+        </div>
 
         <button
           v-if="!chromeVisible"
@@ -967,7 +1117,7 @@ onBeforeUnmount(() => {
           重擦
         </button>
 
-        <div v-if="chromeVisible || subtitleOn" class="bba-voice-overlay">
+        <div v-if="(chromeVisible || subtitleOn) && !hotspotEdit" class="bba-voice-overlay">
           <span class="bba-voice-speaker">{{ activeLine?.speaker || '旁白' }}</span>
           <p class="bba-voice-text">{{ activeLine?.translation || activeLine?.text || '点播放，从第一句开始。' }}</p>
           <small v-if="activeLine?.translation" class="bba-voice-original">{{ activeLine?.text }}</small>
@@ -1091,6 +1241,16 @@ onBeforeUnmount(() => {
           雨滴
         </button>
         <button
+          v-if="settings.voiceJelly === 'local'"
+          type="button"
+          class="bba-voice-pill"
+          :class="{ 'is-on': hotspotEdit }"
+          @click="hotspotEdit = !hotspotEdit"
+        >
+          选区 {{ hotspots.length || '' }}
+        </button>
+        <button
+          v-if="settings.voiceJelly !== 'local'"
           type="button"
           class="bba-voice-pill"
           :class="{ 'is-on': settings.voiceJelly !== 'off' }"
@@ -1320,6 +1480,99 @@ onBeforeUnmount(() => {
 .bba-voice-anchor-dot.is-on::after {
   background: var(--bba-accent);
   opacity: 1;
+}
+.bba-hot-edit {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  z-index: 8;
+  padding: 12px 14px 13px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(18, 16, 24, 0.78);
+  backdrop-filter: blur(18px) saturate(1.2);
+  -webkit-backdrop-filter: blur(18px) saturate(1.2);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+  color: #fff;
+}
+.bba-hot-edit-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.bba-hot-edit-head strong {
+  font-size: 13px;
+  letter-spacing: 0.02em;
+}
+.bba-hot-edit-head span {
+  flex: 1;
+  min-width: 0;
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.5);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bba-hot-done {
+  all: unset;
+  flex: none;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--bba-accent);
+  color: #1b1216;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.bba-hot-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.bba-hot-seg {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.bba-hot-seg button {
+  all: unset;
+  padding: 5px 12px;
+  border-radius: 8px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.62);
+  cursor: pointer;
+}
+.bba-hot-seg button.is-on {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+.bba-hot-size {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.62);
+}
+.bba-hot-size input[type='range'] {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--bba-accent);
+}
+.bba-hot-del {
+  all: unset;
+  flex: none;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 120, 120, 0.5);
+  color: #ff9d9d;
+  font-size: 11px;
+  cursor: pointer;
 }
 .bba-voice-panel-head-right {
   display: flex;

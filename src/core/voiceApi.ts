@@ -65,12 +65,28 @@ export interface VoiceScript {
   lines: VoiceScriptLine[];
 }
 
+export interface VoiceHotspot {
+  id: string;
+  /** wobble = 鼓起回弹；thrust = 沿轴线抽插。 */
+  type: 'wobble' | 'thrust';
+  /** 圆心，0~1 的舞台坐标。 */
+  x: number;
+  y: number;
+  /** 半径，按舞台宽度算的比例。 */
+  r: number;
+  /** thrust 的轴向（单位向量）。 */
+  ax?: number;
+  ay?: number;
+}
+
 export interface VoiceBackground {
   path: string | null;
   seed: number;
   width: number;
   height: number;
   position: string;
+  /** 局部动效选区，跟着这张背景走。 */
+  hotspots?: VoiceHotspot[];
 }
 
 interface TextResult {

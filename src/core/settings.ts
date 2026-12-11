@@ -61,8 +61,10 @@ export interface AlbumSettings {
   voiceGlass: boolean;
   /** 留声：雾面水珠大小倍率。 */
   voiceGlassBead: number;
-  /** 留声：果冻动效。off = 不动；tap = 点一下才摇；auto = 到点自己摇。 */
-  voiceJelly: 'off' | 'tap' | 'auto';
+  /** 留声：果冻动效。off = 不动；whole = 整幅摇；local = 只摇选区。 */
+  voiceJelly: 'off' | 'whole' | 'local';
+  /** 留声：整幅摇的触发方式。auto = 自己摇；tap = 点一下才摇。 */
+  voiceJellyTrigger: 'auto' | 'tap';
   /** 留声：果冻力度（0.6 轻 / 1 中 / 1.5 重）。 */
   voiceJellyStrength: number;
   /** 留声：自动摇的间隔（秒）；0 = 不自动。 */
@@ -103,7 +105,8 @@ export const DEFAULT_SETTINGS: AlbumSettings = {
   voiceGlassRain: true,
   voiceGlass: true,
   voiceGlassBead: 1,
-  voiceJelly: 'auto',
+  voiceJelly: 'whole',
+  voiceJellyTrigger: 'auto',
   voiceJellyStrength: 1,
   voiceJellyInterval: 9,
   voiceJellyX: 0.5,
@@ -180,8 +183,17 @@ export async function loadSettings(): Promise<void> {
     settings.voiceGlass = settings.voiceGlass !== false;
     const bead = Number(settings.voiceGlassBead);
     settings.voiceGlassBead = Number.isFinite(bead) ? Math.min(2, Math.max(0.5, bead)) : 1;
-    settings.voiceJelly =
-      settings.voiceJelly === 'off' ? 'off' : settings.voiceJelly === 'tap' ? 'tap' : 'auto';
+    const legacyJelly = String(settings.voiceJelly);
+    if (legacyJelly === 'tap') {
+      settings.voiceJelly = 'whole';
+      settings.voiceJellyTrigger = 'tap';
+    } else if (legacyJelly === 'auto') {
+      settings.voiceJelly = 'whole';
+    } else {
+      settings.voiceJelly =
+        legacyJelly === 'local' ? 'local' : legacyJelly === 'whole' ? 'whole' : 'off';
+    }
+    settings.voiceJellyTrigger = settings.voiceJellyTrigger === 'tap' ? 'tap' : 'auto';
     const strength = Number(settings.voiceJellyStrength);
     settings.voiceJellyStrength = Number.isFinite(strength)
       ? Math.min(2, Math.max(0.4, strength))
