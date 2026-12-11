@@ -208,7 +208,7 @@ export async function playVoice(index?: number): Promise<void> {
   if (!work) return;
   if (!ttsReady()) {
     player.phase = 'error';
-    player.error = '没有找到 ST-iPhonie（小手机），或版本低于 0.9.76';
+    player.error = '没有找到配音脚本：请先装 voice（st-voice.js），或启用 ST-iPhonie（小手机）0.9.76 以上';
     return;
   }
 

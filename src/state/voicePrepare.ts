@@ -34,7 +34,7 @@ export async function prepareVoices(work: VoiceWork): Promise<void> {
   if (prepare.running && prepare.workId === work.id) return;
   cancelPrepare();
   if (!ttsReady()) {
-    prepare.error = '没有找到 ST-iPhonie（小手机）';
+    prepare.error = '没有找到配音脚本（voice / 小手机）';
     return;
   }
 
@@ -74,7 +74,7 @@ export async function prepareVoices(work: VoiceWork): Promise<void> {
         prepare.failed += 1;
         prepare.done += 1;
         if ((error as { cancelled?: boolean })?.cancelled) {
-          prepare.error = '小手机没有授权留声使用配音';
+          prepare.error = '配音脚本没有授权留声使用配音';
           return;
         }
         continue;
