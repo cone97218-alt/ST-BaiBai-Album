@@ -59,6 +59,8 @@ export interface AlbumSettings {
   voiceGlassRain: boolean;
   /** 留声：毛玻璃（关掉就是直接看清晰图）。 */
   voiceGlass: boolean;
+  /** 留声：雾面水珠大小倍率。 */
+  voiceGlassBead: number;
   /** 留声：果冻动效。off = 不动；tap = 点一下才摇；auto = 到点自己摇。 */
   voiceJelly: 'off' | 'tap' | 'auto';
   /** 留声：果冻力度（0.6 轻 / 1 中 / 1.5 重）。 */
@@ -100,6 +102,7 @@ export const DEFAULT_SETTINGS: AlbumSettings = {
   voiceLinesOpen: false,
   voiceGlassRain: true,
   voiceGlass: true,
+  voiceGlassBead: 1,
   voiceJelly: 'auto',
   voiceJellyStrength: 1,
   voiceJellyInterval: 9,
@@ -175,6 +178,8 @@ export async function loadSettings(): Promise<void> {
     settings.voiceLinesOpen = settings.voiceLinesOpen === true;
     settings.voiceGlassRain = settings.voiceGlassRain !== false;
     settings.voiceGlass = settings.voiceGlass !== false;
+    const bead = Number(settings.voiceGlassBead);
+    settings.voiceGlassBead = Number.isFinite(bead) ? Math.min(2, Math.max(0.5, bead)) : 1;
     settings.voiceJelly =
       settings.voiceJelly === 'off' ? 'off' : settings.voiceJelly === 'tap' ? 'tap' : 'auto';
     const strength = Number(settings.voiceJellyStrength);

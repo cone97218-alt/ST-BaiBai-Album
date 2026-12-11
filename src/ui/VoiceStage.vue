@@ -22,8 +22,10 @@ const props = withDefaults(
     glass?: boolean;
     /** 会滑落的雨珠，默认开；用户可在控制栏关掉。 */
     rain?: boolean;
+    /** 水珠大小倍率。 */
+    bead?: number;
   }>(),
-  { active: true, glass: true, rain: true },
+  { active: true, glass: true, rain: true, bead: 1 },
 );
 
 const emit = defineEmits<{ (event: 'tap'): void }>();
@@ -256,7 +258,7 @@ function buildFogLayer(): HTMLCanvasElement | null {
 function drawCondensation(g: CanvasRenderingContext2D, fw: number, fh: number, shrink: number): void {
   const sprite = condensationSprite();
   // 参考脚本的水珠是按侧边栏宽度调的；搬到大画面上要跟着放大，不然全是看不见的小点。
-  const unit = Math.min(3, Math.max(1, Math.min(W, H) / 350)) * shrink;
+  const unit = Math.min(3, Math.max(1, Math.min(W, H) / 350)) * shrink * props.bead;
   const count = Math.min(4200, Math.max(320, Math.round((fw * fh) / 52)));
   g.save();
   for (let i = 0; i < count; i += 1) {
@@ -494,7 +496,7 @@ function onPointerUp(event: PointerEvent): void {
 /* ---------- 雨珠：在雾面上滑，滑过的路会变清楚 ---------- */
 
 function unitSize(): number {
-  return Math.min(3, Math.max(1, Math.min(W, H) / 350));
+  return Math.min(3, Math.max(1, Math.min(W, H) / 350)) * props.bead;
 }
 
 function newDrop(initial: boolean): Drop {
@@ -651,6 +653,14 @@ watch(
 
 watch(
   () => props.glass,
+  () => {
+    sizeCanvas();
+    drawBase();
+  },
+);
+
+watch(
+  () => props.bead,
   () => {
     sizeCanvas();
     drawBase();

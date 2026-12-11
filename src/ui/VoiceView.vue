@@ -89,6 +89,12 @@ const glassOptions = [
   { value: 'on', label: '开 · 雾面' },
   { value: 'off', label: '关 · 清晰' },
 ];
+const beadOptions = [
+  { value: '0.8', label: '小' },
+  { value: '1', label: '标准' },
+  { value: '1.3', label: '大' },
+  { value: '1.7', label: '更大' },
+];
 const jellyInterval = computed(() => (settings.voiceJelly === 'auto' ? settings.voiceJellyInterval : 0));
 const jellyStrengthOptions = [
   { value: '0.6', label: '轻' },
@@ -798,6 +804,16 @@ onBeforeUnmount(() => {
               />
             </label>
             <label class="bba-voice-field bba-voice-field-select">
+              <span>水珠</span>
+              <SelectMenu
+                :model-value="String(settings.voiceGlassBead)"
+                :options="beadOptions"
+                size="sm"
+                :disabled="!settings.voiceGlass"
+                @update:model-value="settings.voiceGlassBead = Number($event)"
+              />
+            </label>
+            <label class="bba-voice-field bba-voice-field-select">
               <span>果冻</span>
               <SelectMenu v-model="settings.voiceJelly" :options="jellyOptions" size="sm" />
             </label>
@@ -907,6 +923,7 @@ onBeforeUnmount(() => {
             ref="stageRef"
             :src="bgSrc"
             :glass="settings.voiceGlass"
+            :bead="settings.voiceGlassBead"
             :rain="settings.voiceGlass && settings.voiceGlassRain"
             @tap="onStageTap"
           />
