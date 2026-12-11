@@ -50,6 +50,14 @@ const templates = ref<VoiceTemplate[]>([]);
 const templatesError = ref('');
 const selectedPresetId = ref('');
 const brief = ref('');
+const panels = ref(new Set<string>(['tone', 'time']));
+function togglePanel(key: string): void {
+  const next = new Set(panels.value);
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
+  panels.value = next;
+}
+const templateOptions = computed(() => templates.value.map(item => ({ value: item.id, label: item.name })));
 const seed = ref(randomSeed());
 const channel = ref<'sub' | 'main'>(settings.voiceChannel);
 const imagePresets = ref<ReturnType<typeof listImagePresets>>([]);
@@ -90,6 +98,10 @@ const jellyOptions = [
 const jellyTriggerOptions = [
   { value: 'auto', label: '自己摇' },
   { value: 'tap', label: '点一下才摇' },
+];
+const jellyDragOptions = [
+  { value: 'shift', label: '整块拖走' },
+  { value: 'smudge', label: '抹开' },
 ];
 const glassOptions = [
   { value: 'on', label: '开 · 雾面' },
@@ -251,10 +263,41 @@ const bgSrc = computed(() => {
   return bg?.path ? imageSrc(bg.path) : '';
 });
 
+const timeSummary = computed(
+  () => `参考 ${settings.voiceContextMessages} 楼 · ${settings.voiceLineCount ? `约 ${settings.voiceLineCount} 句` : '篇幅不限'}`,
+);
+const bgSummary = computed(() => `${settings.voiceBgCount} 张 · ${sizeKey.value}`);
+const fxSummary = computed(() => {
+  if (settings.voiceJelly === 'off') return '不动';
+  if (settings.voiceJelly === 'local') return '局部摇';
+  return settings.voiceJellyTrigger === 'tap' ? '整幅摇 · 点一下' : '整幅摇 · 自己摇';
+});
+
 /** 轻点玻璃：擦一小块的同时弹一下，不用去设置里找按钮。 */
 function onStageTap(): void {
   if (settings.voiceJelly !== 'whole') return;
   wobbleRef.value?.kick(0.9);
+}
+
+async function toggleShake(value: boolean): Promise<void> {
+  if (!value) {
+    settings.voiceJellyShake = false;
+    return;
+  }
+  const DM = (window as unknown as { DeviceMotionEvent?: { requestPermission?: () => Promise<string> } }).DeviceMotionEvent;
+  if (DM && typeof DM.requestPermission === 'function') {
+    try {
+      const result = await DM.requestPermission();
+      settings.voiceJellyShake = result === 'granted';
+      if (result !== 'granted') showToast('没拿到动作传感器权限');
+      return;
+    } catch {
+      settings.voiceJellyShake = false;
+      showToast('请求动作传感器权限失败');
+      return;
+    }
+  }
+  settings.voiceJellyShake = true;
 }
 
 /** 控制栏的「摇一下」：手动弹一次；没开果冻就顺手打开。 */
@@ -672,41 +715,53 @@ onBeforeUnmount(() => {
 
         <div class="bba-voice-form">
           <section class="bba-voice-panel">
-            <div class="bba-voice-panel-head">
+            <button type="button" class="bba-voice-panel-head" @click="togglePanel('tone')">
               <span>01 · 语气</span>
-              <div class="bba-voice-panel-head-right">
+              <span class="bba-voice-panel-head-right">
                 <small>{{ selectedTemplate?.name || '先选一个' }}</small>
+                <Icon
+                  class="bba-voice-chevron"
+                  :class="{ 'is-open': panels.has('tone') }"
+                  name="chevronDown"
+                  :size="13"
+                />
+              </span>
+            </button>
+            <div v-show="panels.has('tone')" class="bba-voice-panel-body">
+              <label class="bba-voice-field bba-voice-field-select">
+                <span>文字预设</span>
+                <SelectMenu
+                  :model-value="selectedPresetId"
+                  :options="templateOptions"
+                  size="sm"
+                  placeholder="选一个文字预设"
+                  @update:model-value="selectedPresetId = $event"
+                />
+              </label>
+              <div class="bba-voice-tone-row">
+                <small>{{ selectedTemplate?.output === 'json' ? '结构化 JSON · 带情绪和停顿' : '纯文本' }}</small>
                 <button type="button" class="bba-voice-edit-presets" @click="editorOpen = true">
-                  <Icon name="edit" :size="12" /> 编辑
+                  <Icon name="edit" :size="12" /> 编辑预设
                 </button>
               </div>
+              <p v-if="!templates.length" class="bba-voice-hint">{{ templatesError }}</p>
             </div>
-            <div v-if="templates.length" class="bba-voice-templates">
-              <button
-                v-for="item in templates"
-                :key="item.id"
-                type="button"
-                class="bba-voice-template"
-                :class="{ 'is-on': item.id === selectedPresetId }"
-                @click="selectedPresetId = item.id"
-              >
-                <span class="bba-voice-template-top">
-                  <strong>{{ item.name }}</strong>
-                  <span class="bba-voice-template-kind">
-                    {{ item.output === 'json' ? '结构化' : '纯文本' }}
-                  </span>
-                </span>
-                <small>{{ item.id === selectedPresetId ? '已选' : '点击选择' }}</small>
-              </button>
-            </div>
-            <p v-else class="bba-voice-hint">{{ templatesError }}</p>
           </section>
 
           <section class="bba-voice-panel">
-            <div class="bba-voice-panel-head">
+            <button type="button" class="bba-voice-panel-head" @click="togglePanel('time')">
               <span>02 · 这一次</span>
-              <small>留空也可以</small>
-            </div>
+              <span class="bba-voice-panel-head-right">
+                <small>{{ timeSummary }}</small>
+                <Icon
+                  class="bba-voice-chevron"
+                  :class="{ 'is-open': panels.has('time') }"
+                  name="chevronDown"
+                  :size="13"
+                />
+              </span>
+            </button>
+            <div v-show="panels.has('time')" class="bba-voice-panel-body">
             <textarea
               v-model="brief"
               class="bba-voice-brief"
@@ -766,14 +821,24 @@ onBeforeUnmount(() => {
                 生成后自动出背景（消耗额度）
               </label>
             </div>
+            </div>
           </section>
         </div>
 
         <section class="bba-voice-panel bba-voice-bg-panel">
-          <div class="bba-voice-panel-head">
+          <button type="button" class="bba-voice-panel-head" @click="togglePanel('bg')">
             <span>03 · 背景</span>
-            <small>自动出图用这里的设置</small>
-          </div>
+            <span class="bba-voice-panel-head-right">
+              <small>{{ bgSummary }}</small>
+              <Icon
+                class="bba-voice-chevron"
+                :class="{ 'is-open': panels.has('bg') }"
+                name="chevronDown"
+                :size="13"
+              />
+            </span>
+          </button>
+          <div v-show="panels.has('bg')" class="bba-voice-panel-body">
           <div class="bba-voice-bg-grid">
             <label class="bba-voice-field bba-voice-field-select">
               <span>图片预设</span>
@@ -822,13 +887,23 @@ onBeforeUnmount(() => {
               @change="clampBgSize"
             />
           </div>
+          </div>
         </section>
 
         <section class="bba-voice-panel">
-          <div class="bba-voice-panel-head">
+          <button type="button" class="bba-voice-panel-head" @click="togglePanel('fx')">
             <span>04 · 动效</span>
-            <small>选好，进去就是这个手感</small>
-          </div>
+            <span class="bba-voice-panel-head-right">
+              <small>{{ fxSummary }}</small>
+              <Icon
+                class="bba-voice-chevron"
+                :class="{ 'is-open': panels.has('fx') }"
+                name="chevronDown"
+                :size="13"
+              />
+            </span>
+          </button>
+          <div v-show="panels.has('fx')" class="bba-voice-panel-body">
           <div class="bba-voice-bg-grid">
             <label class="bba-voice-field bba-voice-field-select">
               <span>毛玻璃</span>
@@ -873,6 +948,15 @@ onBeforeUnmount(() => {
               />
             </label>
             <label class="bba-voice-field bba-voice-field-select">
+              <span>拖动</span>
+              <SelectMenu
+                v-model="settings.voiceJellyDrag"
+                :options="jellyDragOptions"
+                size="sm"
+                :disabled="settings.voiceJelly !== 'local'"
+              />
+            </label>
+            <label class="bba-voice-field bba-voice-field-select">
               <span>自动间隔</span>
               <SelectMenu
                 :model-value="String(settings.voiceJellyInterval)"
@@ -881,6 +965,16 @@ onBeforeUnmount(() => {
                 :disabled="jellyInterval === 0"
                 @update:model-value="settings.voiceJellyInterval = Number($event)"
               />
+            </label>
+          </div>
+          <div v-if="settings.voiceJelly !== 'off'" class="bba-voice-auto">
+            <label>
+              <input
+                type="checkbox"
+                :checked="settings.voiceJellyShake"
+                @change="toggleShake(($event.target as HTMLInputElement).checked)"
+              />
+              摇手机也会动（手机要允许动作权限）
             </label>
           </div>
           <div v-if="settings.voiceJelly === 'whole'" class="bba-voice-anchor">
@@ -899,8 +993,9 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <p class="bba-voice-hint">
-            毛玻璃和果冻可以只开一个，也可以都开。「整幅摇」是整张背景一起晃，字幕和按钮不动；「局部摇」只看选区，会暂时关掉毛玻璃，进作品后点「选区」在画面上一按即可。
+            毛玻璃和果冻可以只开一个，也可以都开。「整幅摇」是整张背景一起晃，字幕和按钮不动；「局部摇」只看选区，会暂时关掉毛玻璃，进作品后点「选区」把要动的地方涂出来。
           </p>
+          </div>
         </section>
 
         <footer class="bba-voice-submit">
@@ -968,6 +1063,8 @@ onBeforeUnmount(() => {
           :playing="player.phase === 'playing'"
           :strength="settings.voiceJellyStrength"
           :interval="jellyInterval"
+          :drag="settings.voiceJellyDrag"
+          :shake="settings.voiceJellyShake"
           @update:mask="writeMask"
         />
         <VoiceWobble
@@ -1357,10 +1454,45 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-bottom: 10px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
   font-size: 10.5px;
   letter-spacing: 0.12em;
   color: var(--bba-dim);
+}
+.bba-voice-panel-head:hover {
+  color: var(--bba-text);
+}
+.bba-voice-panel-body {
+  margin-top: 10px;
+}
+.bba-voice-chevron {
+  flex: none;
+  transition: transform 0.18s ease;
+  color: var(--bba-dim);
+}
+.bba-voice-chevron.is-open {
+  transform: rotate(180deg);
+}
+.bba-voice-tone-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+}
+.bba-voice-tone-row small {
+  font-size: 10.5px;
+  color: var(--bba-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .bba-voice-panel-head small {
   letter-spacing: 0;

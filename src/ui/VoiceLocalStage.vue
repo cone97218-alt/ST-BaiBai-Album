@@ -20,6 +20,8 @@ const props = defineProps<{
   playing: boolean;
   strength: number;
   interval: number;
+  drag: 'shift' | 'smudge';
+  shake: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -77,6 +79,11 @@ let img: HTMLImageElement | null = null;
 let failed = false;
 let locPos = -1;
 let locUv = -1;
+let ofx: Float32Array | null = null;
+let ofy: Float32Array | null = null;
+let ovx: Float32Array | null = null;
+let ovy: Float32Array | null = null;
+let smudging = false;
 
 function compile(type: number, src: string): WebGLShader | null {
   if (!gl) return null;
@@ -145,6 +152,10 @@ function buildMesh(): void {
   basePos = new Float32Array(n * 2);
   positions = new Float32Array(n * 2);
   uvs = new Float32Array(n * 2);
+  ofx = new Float32Array(n);
+  ofy = new Float32Array(n);
+  ovx = new Float32Array(n);
+  ovy = new Float32Array(n);
 
   const nw = img?.naturalWidth || W.value;
   const nh = img?.naturalHeight || H.value;
@@ -235,6 +246,10 @@ function draw(): void {
       y = cy + dy * f + oy.x * g2;
     }
 
+    if (ofx && ofy) {
+      x += ofx[k];
+      y += ofy[k];
+    }
     x += shk.x * shAmp * shw;
     y += shk.y * shAmp * shw;
     positions[k * 2] = Math.max(0, Math.min(W.value, x));
@@ -278,6 +293,21 @@ function frame(now: number): void {
     shk.vy += -shk.y * 0.1;
     shk.vy *= 0.9;
     shk.y += shk.vy;
+  }
+  if (ofx && ofy && ovx && ovy) {
+    for (let k = 0; k < ofx.length; k += 1) {
+      if (!smudging) {
+        ovx[k] += -ofx[k] * 0.12;
+        ovy[k] += -ofy[k] * 0.12;
+        ovx[k] *= 0.8;
+        ovy[k] *= 0.8;
+        ofx[k] += ovx[k];
+        ofy[k] += ovy[k];
+      }
+      if (Math.abs(ofx[k]) > 0.02 || Math.abs(ofy[k]) > 0.02 || Math.abs(ovx[k]) > 0.01 || Math.abs(ovy[k]) > 0.01) {
+        alive = true;
+      }
+    }
   }
   if (Math.abs(shk.x) > 0.002 || Math.abs(shk.vx) > 0.002 || Math.abs(shk.y) > 0.002 || Math.abs(shk.vy) > 0.002) {
     alive = true;
@@ -396,6 +426,79 @@ function pointOf(event: PointerEvent): { x: number; y: number } {
 }
 
 let drag: { x: number; y: number; moved: boolean; t: number } | null = null;
+let lx = 0;
+let ly = 0;
+
+/** 抹开：手指划过的顶点被带着走，松手按参考的 0.12 / 0.8 弹簧收回。 */
+function smear(x0: number, y0: number, x1: number, y1: number): void {
+  if (!basePos || !ofx || !ofy || !ovx || !ovy) return;
+  const m = Math.min(W.value, H.value);
+  const Rb = 0.12 * m;
+  const RRb = Rb * Rb;
+  const lim = 0.12 * m * amp();
+  const mx = x1 - x0;
+  const my = y1 - y0;
+  for (let k = 0; k < ofx.length; k += 1) {
+    const px = basePos[k * 2];
+    const py = basePos[k * 2 + 1];
+    const ddx = px - x1;
+    const ddy = py - y1;
+    const wgt = Math.exp(-(ddx * ddx + ddy * ddy) / RRb) * (has ? maskAt(px / W.value, py / H.value) : 1);
+    if (wgt < 0.02) continue;
+    ofx[k] = Math.max(-lim, Math.min(lim, ofx[k] + mx * wgt * 0.9));
+    ofy[k] = Math.max(-lim, Math.min(lim, ofy[k] + my * wgt * 0.9));
+    ovx[k] = 0;
+    ovy[k] = 0;
+  }
+  wake();
+}
+
+/* ---------- 摇手机 ---------- */
+
+let motionHandler: ((event: DeviceMotionEvent) => void) | null = null;
+let gx = 0;
+let gy = 0;
+let primed = false;
+
+function attachMotion(): void {
+  if (motionHandler || !props.shake) return;
+  motionHandler = (event: DeviceMotionEvent) => {
+    let ax = 0;
+    let ay = 0;
+    const acc = event.acceleration;
+    if (acc && (acc.x != null || acc.y != null)) {
+      ax = acc.x || 0;
+      ay = acc.y || 0;
+    } else {
+      const g = event.accelerationIncludingGravity;
+      if (!g) return;
+      const vx = g.x || 0;
+      const vy = g.y || 0;
+      if (!primed) {
+        gx = vx;
+        gy = vy;
+        primed = true;
+      }
+      gx = gx * 0.9 + vx * 0.1;
+      gy = gy * 0.9 + vy * 0.1;
+      ax = vx - gx;
+      ay = vy - gy;
+    }
+    if (Math.abs(ax) + Math.abs(ay) < 1.2) return;
+    shk.vx += Math.max(-1.2, Math.min(1.2, -ax * 0.025 * amp()));
+    shk.vy += Math.max(-1.2, Math.min(1.2, ay * 0.025 * amp()));
+    shk.x = Math.max(-1.6, Math.min(1.6, shk.x));
+    shk.y = Math.max(-1.6, Math.min(1.6, shk.y));
+    wake();
+  };
+  window.addEventListener('devicemotion', motionHandler);
+}
+
+function detachMotion(): void {
+  if (!motionHandler) return;
+  window.removeEventListener('devicemotion', motionHandler);
+  motionHandler = null;
+}
 
 function onCanvasDown(event: PointerEvent): void {
   const p = pointOf(event);
@@ -410,6 +513,9 @@ function onCanvasDown(event: PointerEvent): void {
   }
   cx = p.x;
   cy = p.y;
+  lx = p.x;
+  ly = p.y;
+  smudging = props.drag === 'smudge';
   drag = { x: p.x, y: p.y, moved: false, t: Date.now() };
   dep.k = 0.3;
   dep.d = 0.6;
@@ -428,6 +534,15 @@ function onCanvasMove(event: PointerEvent): void {
   const dy = p.y - drag.y;
   if (!drag.moved && Math.hypot(dx, dy) < 6) return;
   drag.moved = true;
+  if (props.drag === 'smudge') {
+    smear(lx, ly, p.x, p.y);
+    lx = p.x;
+    ly = p.y;
+    cx = p.x;
+    cy = p.y;
+    dep.t = 0;
+    return;
+  }
   const damp = (value: number) => Math.sign(value) * Math.pow(Math.abs(value), 0.8) * 0.7;
   ox.t = damp(dx);
   oy.t = damp(dy);
@@ -446,6 +561,7 @@ function onCanvasUp(): void {
   }
   if (!drag) return;
   drag = null;
+  smudging = false;
   dep.k = 0.15;
   dep.d = 0.78;
   dep.t = 0;
@@ -507,6 +623,7 @@ onMounted(() => {
     observer.observe(box.value);
   }
   schedule();
+  attachMotion();
 });
 
 onBeforeUnmount(() => {
@@ -514,6 +631,7 @@ onBeforeUnmount(() => {
   cancelAnimationFrame(raf);
   raf = 0;
   observer?.disconnect();
+  detachMotion();
   gl?.getExtension('WEBGL_lose_context')?.loseContext();
 });
 
@@ -532,6 +650,14 @@ watch(
   () => {
     schedule();
     if (props.editable) paintSel();
+  },
+);
+
+watch(
+  () => props.shake,
+  value => {
+    if (value) attachMotion();
+    else detachMotion();
   },
 );
 

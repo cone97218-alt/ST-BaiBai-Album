@@ -65,6 +65,10 @@ export interface AlbumSettings {
   voiceJelly: 'off' | 'whole' | 'local';
   /** 留声：整幅摇的触发方式。auto = 自己摇；tap = 点一下才摇。 */
   voiceJellyTrigger: 'auto' | 'tap';
+  /** 留声：局部摇的拖动方式。shift = 整块拖走；smudge = 抹开。 */
+  voiceJellyDrag: 'shift' | 'smudge';
+  /** 留声：摇手机触发。 */
+  voiceJellyShake: boolean;
   /** 留声：果冻力度（0.6 轻 / 1 中 / 1.5 重）。 */
   voiceJellyStrength: number;
   /** 留声：自动摇的间隔（秒）；0 = 不自动。 */
@@ -107,6 +111,8 @@ export const DEFAULT_SETTINGS: AlbumSettings = {
   voiceGlassBead: 1,
   voiceJelly: 'whole',
   voiceJellyTrigger: 'auto',
+  voiceJellyDrag: 'shift',
+  voiceJellyShake: false,
   voiceJellyStrength: 1,
   voiceJellyInterval: 9,
   voiceJellyX: 0.5,
@@ -194,6 +200,8 @@ export async function loadSettings(): Promise<void> {
         legacyJelly === 'local' ? 'local' : legacyJelly === 'whole' ? 'whole' : 'off';
     }
     settings.voiceJellyTrigger = settings.voiceJellyTrigger === 'tap' ? 'tap' : 'auto';
+    settings.voiceJellyDrag = settings.voiceJellyDrag === 'smudge' ? 'smudge' : 'shift';
+    settings.voiceJellyShake = settings.voiceJellyShake === true;
     const strength = Number(settings.voiceJellyStrength);
     settings.voiceJellyStrength = Number.isFinite(strength)
       ? Math.min(2, Math.max(0.4, strength))
