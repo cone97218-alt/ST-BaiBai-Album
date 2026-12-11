@@ -7,6 +7,7 @@ import { getRecipeBackendStatus } from '@/core/recipe';
 import { settings } from '@/core/settings';
 import { voiceStatus } from '@/core/tts';
 import {
+  buildSceneSegments,
   generateVoiceBackgrounds,
   generateVoiceScript,
   imageRecipeReady,
@@ -464,8 +465,10 @@ async function runBackgrounds(work: VoiceWork, auto = false): Promise<void> {
   if (auto) showToast('文稿已生成，正在后台出背景…', 'info');
   try {
     const text = work.script.lines.map(line => `${line.speaker}：${line.text}`).join('\n');
+    const segments = buildSceneSegments(work.script.lines, settings.voiceBgCount);
     const backgrounds = await generateVoiceBackgrounds({
       text,
+      segments,
       title: work.title,
       layout: work.script.layout,
       presetId: preset.id,
@@ -621,8 +624,13 @@ watch(
   () => player.index,
   index => {
     if (autoBg.value && backgrounds.value.length > 1 && lines.value.length) {
+      // 有场景范围就按范围切；老作品没有范围才退回按句数均分。
+      const ranged = backgrounds.value.findIndex(
+        bg => Number.isFinite(bg.from) && Number.isFinite(bg.to) && index >= Number(bg.from) && index <= Number(bg.to),
+      );
       const per = Math.max(1, Math.ceil(lines.value.length / backgrounds.value.length));
-      const next = Math.min(backgrounds.value.length - 1, Math.floor(index / per));
+      const next =
+        ranged >= 0 ? ranged : Math.min(backgrounds.value.length - 1, Math.floor(index / per));
       if (next !== bgIndex.value) preloadBackground(backgrounds.value[next]);
       bgIndex.value = next;
     }

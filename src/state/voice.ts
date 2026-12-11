@@ -96,6 +96,8 @@ function normalizeWork(raw: unknown): VoiceWork | null {
             height: Number.isFinite(item.height) ? Number(item.height) : 0,
             position: String(item.position || ''),
             mask: typeof item.mask === 'string' ? item.mask : '',
+            ...(Number.isFinite(Number(item.from)) ? { from: Math.max(0, Math.round(Number(item.from))) } : {}),
+            ...(Number.isFinite(Number(item.to)) ? { to: Math.max(0, Math.round(Number(item.to))) } : {}),
           }))
       : [],
     style: o.style === 'elastic' || o.style === 'touch' ? o.style : 'wipe',

@@ -48,6 +48,8 @@ export interface VoiceScriptLine {
   translation?: string;
   emotion?: string;
   pauseAfter?: number;
+  /** 场景编号：同一场景的台词同号，背景按场景出图；老作品没有就退回均分。 */
+  scene?: number;
 }
 
 export interface VoiceScriptSpeaker {
@@ -73,6 +75,9 @@ export interface VoiceBackground {
   position: string;
   /** 局部动效选区（48×48 灰度，base64），跟着这张背景走。 */
   mask?: string;
+  /** 这张背景负责的台词范围（含首尾）；老作品没有，播放时退回均分。 */
+  from?: number;
+  to?: number;
 }
 
 interface TextResult {
@@ -231,12 +236,14 @@ export function parseVoiceScript(raw: string): VoiceScript {
     const translation = String(o.translation ?? '').replace(/\s+/g, ' ').trim().slice(0, 400);
     const emotion = String(o.emotion ?? '').trim().slice(0, 20);
     const pause = Number(o.pauseAfter);
+    const scene = Number(o.scene);
     lines.push({
       speaker,
       text: text.slice(0, 400),
       ...(translation ? { translation } : {}),
       ...(emotion ? { emotion } : {}),
       ...(Number.isFinite(pause) ? { pauseAfter: Math.max(0, Math.min(3000, Math.round(pause))) } : {}),
+      ...(Number.isFinite(scene) ? { scene: Math.max(0, Math.round(scene)) } : {}),
     });
     if (lines.length >= 120) break;
   }
@@ -307,6 +314,85 @@ const LAYOUT_NOTE: Record<VoiceLayout, string> = {
   'top-down': '俯视视角，桌面/床面占满画面，人物局部入画；不要文字、不要对白框。',
 };
 
+export interface SceneSegment {
+  from: number;
+  to: number;
+  text: string;
+}
+
+/**
+ * 按场景把台词分成刚好 count 段：
+ * - 模型标了 scene，就按 scene 的连续段拿；
+ * - 段数多于张数：合并相邻最小的两段（尽量平均）；
+ * - 段数少于张数：把最长的那段从中间拆开，直到够数；
+ * - 一句 scene 都没有：退回按句数均分（老作品）。
+ */
+export function buildSceneSegments(lines: VoiceScriptLine[], count: number): SceneSegment[] {
+  const total = Math.max(1, lines.length);
+  const want = Math.max(1, Math.min(Math.max(1, count), total));
+  const toSegment = (from: number, to: number): SceneSegment => ({
+    from,
+    to,
+    text: lines
+      .slice(from, to + 1)
+      .map(line => `${line.speaker}：${line.text}`)
+      .join('\n'),
+  });
+
+  const hasScene = lines.some(line => Number.isFinite(line.scene));
+  if (!hasScene) {
+    const out: SceneSegment[] = [];
+    for (let i = 0; i < want; i += 1) {
+      const from = Math.floor((i * total) / want);
+      const to = Math.max(from, Math.floor(((i + 1) * total) / want) - 1);
+      out.push(toSegment(from, to));
+    }
+    return out;
+  }
+
+  const groups: Array<{ from: number; to: number; scene: number | undefined }> = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const scene = lines[i].scene;
+    const last = groups[groups.length - 1];
+    if (last && last.scene === scene) last.to = i;
+    else groups.push({ from: i, to: i, scene });
+  }
+
+  const sizeOf = (g: { from: number; to: number }) => g.to - g.from + 1;
+
+  while (groups.length > want) {
+    let best = 0;
+    let bestSize = Infinity;
+    for (let i = 0; i < groups.length - 1; i += 1) {
+      const size = sizeOf(groups[i]) + sizeOf(groups[i + 1]);
+      if (size < bestSize) {
+        bestSize = size;
+        best = i;
+      }
+    }
+    const merged = { from: groups[best].from, to: groups[best + 1].to, scene: groups[best].scene };
+    groups.splice(best, 2, merged);
+  }
+
+  while (groups.length < want) {
+    let best = -1;
+    let bestSize = 0;
+    for (let i = 0; i < groups.length; i += 1) {
+      const size = sizeOf(groups[i]);
+      if (size > bestSize) {
+        bestSize = size;
+        best = i;
+      }
+    }
+    if (best < 0 || bestSize < 2) break;
+    const g = groups[best];
+    const mid = g.from + Math.floor(bestSize / 2) - 1;
+    groups.splice(best, 1, { from: g.from, to: mid, scene: g.scene }, { from: mid + 1, to: g.to, scene: g.scene });
+  }
+
+  return groups.map(g => toSegment(g.from, g.to));
+}
+
 /** 从文稿出 1–6 张背景图。预设与画师串都由柏宝绘设置决定，这里只给构图备注。 */
 export async function generateVoiceBackgrounds(options: {
   text: string;
@@ -318,6 +404,8 @@ export async function generateVoiceBackgrounds(options: {
   pages?: number;
   /** 这次出图的额外要求，接在构图提示后面。 */
   note?: string;
+  /** 按场景分好的段落：有就一段一张，没有就整篇一次出 N 张。 */
+  segments?: SceneSegment[];
   /** 自定义画幅；宽高都必须是 64 的倍数、256–2048。 */
   width?: number;
   height?: number;
@@ -329,6 +417,47 @@ export async function generateVoiceBackgrounds(options: {
   const group = `留声_${String(options.title || '未命名').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40)}`;
   const rawCount = Number(options.pages);
   const count = Number.isFinite(rawCount) ? Math.min(6, Math.max(1, Math.round(rawCount))) : 3;
+  const extra = options.note ? `\n【这次的额外要求】${options.note}` : '';
+  const baseNote = `【留声背景】${LAYOUT_NOTE[options.layout]}${extra}`;
+
+  const segments = options.segments?.filter(seg => seg.text.trim());
+  if (segments?.length) {
+    const total = segments.length;
+    const out: VoiceBackground[] = [];
+    for (let i = 0; i < total; i += 1) {
+      const seg = segments[i];
+      options.onProgress?.({ phase: 'drawing', page: i + 1, pages: total });
+      const result = await fn(
+        {
+          text: seg.text,
+          presetId: options.presetId,
+          ...(options.artistId ? { artistId: options.artistId } : {}),
+          ...(options.width && options.height ? { width: options.width, height: options.height } : {}),
+          minPages: 1,
+          maxPages: 1,
+          size: 'landscape',
+          group,
+          note: `${baseNote}\n【这一张只画第 ${i + 1}/${total} 段】只画这一段里的场景和动作，不要画后面段落的内容。`,
+          save: true,
+        },
+        { signal: options.signal, onProgress: options.onProgress },
+      );
+      const page = result.pages?.[0];
+      if (!page) continue;
+      out.push({
+        path: page.path,
+        seed: page.seed,
+        width: page.width,
+        height: page.height,
+        position: page.position || result.plan?.pages?.[0]?.position || '',
+        from: seg.from,
+        to: seg.to,
+      });
+    }
+    if (!out.length) throw new Error('没有画出任何背景图');
+    return out;
+  }
+
   const result = await fn(
     {
       text: options.text,
@@ -339,7 +468,7 @@ export async function generateVoiceBackgrounds(options: {
       maxPages: count,
       size: 'landscape',
       group,
-      note: `【留声背景】${LAYOUT_NOTE[options.layout]}${options.note ? `\n【这次的额外要求】${options.note}` : ''}`,
+      note: baseNote,
       save: true,
     },
     {
