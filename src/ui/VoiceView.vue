@@ -113,10 +113,9 @@ const beadOptions = [
   { value: '1.3', label: '大' },
   { value: '1.7', label: '更大' },
 ];
+// 触发方式对「整幅摇」和「局部摇」都生效：选了「点一下才摇」就不自动。
 const jellyInterval = computed(() =>
-  settings.voiceJelly !== 'off' && !(settings.voiceJelly === 'whole' && settings.voiceJellyTrigger === 'tap')
-    ? settings.voiceJellyInterval
-    : 0,
+  settings.voiceJelly !== 'off' && settings.voiceJellyTrigger !== 'tap' ? settings.voiceJellyInterval : 0,
 );
 const jellyStrengthOptions = [
   { value: '0.6', label: '轻' },
@@ -269,7 +268,7 @@ const timeSummary = computed(
 const bgSummary = computed(() => `${settings.voiceBgCount} 张 · ${sizeKey.value}`);
 const fxSummary = computed(() => {
   if (settings.voiceJelly === 'off') return '不动';
-  if (settings.voiceJelly === 'local') return '局部摇';
+  if (settings.voiceJelly === 'local') return settings.voiceJellyTrigger === 'tap' ? '局部摇 · 点一下' : '局部摇 · 自己摇';
   return settings.voiceJellyTrigger === 'tap' ? '整幅摇 · 点一下' : '整幅摇 · 自己摇';
 });
 
@@ -944,7 +943,7 @@ onBeforeUnmount(() => {
                 v-model="settings.voiceJellyTrigger"
                 :options="jellyTriggerOptions"
                 size="sm"
-                :disabled="settings.voiceJelly !== 'whole'"
+                :disabled="settings.voiceJelly === 'off'"
               />
             </label>
             <label class="bba-voice-field bba-voice-field-select">
@@ -1002,7 +1001,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <p class="bba-voice-hint">
-            毛玻璃和果冻可以只开一个，也可以都开。「整幅摇」是整张背景一起晃，字幕和按钮不动；「局部摇」会暂时关掉毛玻璃，默认点哪摇哪；想要只让某一块动，再点「选区」把那块涂出来（可选）。
+            毛玻璃和果冻可以只开一个，也可以都开。「整幅摇」是整张背景一起晃，字幕和按钮不动；「触发」选「点一下才摇」就两种模式都不会自己动；「局部摇」会暂时关掉毛玻璃，默认点哪摇哪；想要只让某一块动，再点「选区」把那块涂出来（可选）。
           </p>
           </div>
         </section>
