@@ -44,7 +44,11 @@ async function copyDiag(): Promise<void> {
       build: buildLabel.value,
       settingsSource,
       counts: { album: album.items.length, scroll: scroll.works.length, voice: voice.works.length },
-      settings: { ...settings },
+      settings: {
+        ...settings,
+        __logManagerSwitch: (window.parent as any)?.STLogManager?.debugSwitch?.() ?? null,
+        __catalogPresent: Boolean((window.parent as any)?.STCatalog?.jumpTo),
+      },
     });
     const ok = await copyDiagnostics(text);
     showToast(ok ? '诊断信息已复制，粘贴发我就行' : '复制失败：请长按设置页截图发我', ok ? 'success' : 'warning', 6000);
