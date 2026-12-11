@@ -291,6 +291,37 @@ function buildFog(): void {
   g.drawImage(fogCv, 0, 0, W, H);
 }
 
+/** 换图时把当前画面（底图 + 雾面）拍一张盖在上面淡出，避免雾面硬切。 */
+function captureSwitch(): void {
+  const stage = wrap.value;
+  const glass = canvas.value;
+  const img = image.value;
+  if (!stage || !W || !H || !img || !img.complete || !img.naturalWidth) return;
+  try {
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(W);
+    cv.height = Math.round(H);
+    const g = cv.getContext('2d');
+    if (!g) return;
+    const cover = Math.max(W / img.naturalWidth, H / img.naturalHeight);
+    const dw = img.naturalWidth * cover;
+    const dh = img.naturalHeight * cover;
+    g.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    if (glass) g.drawImage(glass, 0, 0, W, H);
+    cv.className = 'bba-voice-stage-snap';
+    cv.style.width = `${W}px`;
+    cv.style.height = `${H}px`;
+    stage.appendChild(cv);
+    void cv.offsetWidth;
+    requestAnimationFrame(() => {
+      cv.style.opacity = '0';
+    });
+    window.setTimeout(() => cv.remove(), 620);
+  } catch {
+    /* 快照失败不影响换图 */
+  }
+}
+
 function drawBase(): void {
   const g = begin();
   if (!g) return;
@@ -634,6 +665,7 @@ function onImageError(): void {
 watch(
   () => props.src,
   src => {
+    if (src) captureSwitch();
     strokes = [];
     edgeDots = [];
     ready.value = false;
@@ -698,19 +730,17 @@ defineExpose({ reset });
 
 <template>
   <div ref="wrap" class="bba-voice-stage" :class="{ 'is-empty': !src || failed }">
-    <Transition name="bba-voice-bg">
-      <img
-        v-if="src"
-        :key="src"
-        ref="image"
-        class="bba-voice-stage-img"
-        :src="src"
-        alt=""
-        decoding="async"
-        @load="onImageLoad"
-        @error="onImageError"
-      />
-    </Transition>
+    <img
+      v-if="src"
+      :key="src"
+      ref="image"
+      class="bba-voice-stage-img"
+      :src="src"
+      alt=""
+      decoding="async"
+      @load="onImageLoad"
+      @error="onImageError"
+    />
     <canvas
       v-if="!failed"
       ref="canvas"
@@ -764,13 +794,13 @@ defineExpose({ reset });
   display: block;
   z-index: 0;
 }
-.bba-voice-bg-enter-active,
-.bba-voice-bg-leave-active {
-  transition: opacity 0.38s ease;
-}
-.bba-voice-bg-enter-from,
-.bba-voice-bg-leave-to {
-  opacity: 0;
+.bba-voice-stage-snap {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity 0.46s ease;
 }
 .bba-voice-stage-canvas {
   position: absolute;

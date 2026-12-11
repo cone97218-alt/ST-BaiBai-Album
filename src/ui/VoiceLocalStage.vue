@@ -592,8 +592,35 @@ function measure(): void {
   }
 }
 
+/** 换背景时把当前 GL 画面拍一张盖住，淡出，别让图硬切。 */
+function captureSwitch(): void {
+  const stage = box.value;
+  const glCanvas = canvas.value;
+  if (!stage || !glCanvas || !glCanvas.width) return;
+  try {
+    const snap = document.createElement('canvas');
+    snap.width = glCanvas.width;
+    snap.height = glCanvas.height;
+    const g = snap.getContext('2d');
+    if (!g) return;
+    g.drawImage(glCanvas, 0, 0);
+    snap.className = 'bba-local-snap';
+    snap.style.width = `${W.value}px`;
+    snap.style.height = `${H.value}px`;
+    stage.appendChild(snap);
+    void snap.offsetWidth;
+    requestAnimationFrame(() => {
+      snap.style.opacity = '0';
+    });
+    window.setTimeout(() => snap.remove(), 620);
+  } catch {
+    /* 快照失败不影响换图 */
+  }
+}
+
 function loadImage(): void {
   if (!props.src) return;
+  if (texReady) captureSwitch();
   texReady = false;
   texSrc = '';
   if (gl) {
@@ -725,6 +752,14 @@ defineExpose({ kick, clearMask });
   width: 100%;
   height: 100%;
   pointer-events: none;
+}
+.bba-local-snap {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity 0.46s ease;
 }
 .bba-local-surface {
   position: absolute;
