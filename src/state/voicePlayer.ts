@@ -1,5 +1,6 @@
 import { reactive } from 'vue';
 import { settings } from '@/core/settings';
+import { effectChain, voiceEffect, type EffectChain } from '@/core/voiceEffect';
 import { synthesizeVoice, ttsReady, voiceStatus } from '@/core/tts';
 import { setVoiceProgress, type VoiceWork } from './voice';
 
@@ -36,6 +37,19 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 let ticker: ReturnType<typeof setInterval> | null = null;
 let startedAt = 0;
 let offset = 0;
+/** 电话 / 心声的音频链，每句按情绪重新搭。 */
+let fx: EffectChain | null = null;
+
+function dropFx(): void {
+  if (!fx) return;
+  const current = fx;
+  fx = null;
+  try {
+    current.dispose();
+  } catch {
+    /* ignore */
+  }
+}
 
 function clampIndex(value: number, count: number): number {
   if (!Number.isFinite(value)) return 0;
@@ -100,9 +114,12 @@ function beginPlayback(myToken: number): void {
   const ctx = ensureAudioContext();
   if (!ctx || !buffer) throw new Error('浏览器不支持网页音频，无法播放');
   stopSource();
+  dropFx();
+  const line = work?.script.lines[player.index];
+  fx = effectChain(ctx, voiceEffect(line?.emotion), ctx.destination);
   const src = ctx.createBufferSource();
   src.buffer = buffer;
-  src.connect(ctx.destination);
+  src.connect(fx ? fx.input : ctx.destination);
   source = src;
   const startOffset = Math.min(Math.max(0, offset), Math.max(0, buffer.duration - 0.01));
   startedAt = ctx.currentTime - startOffset;
@@ -160,6 +177,7 @@ export function bindVoiceWork(target: VoiceWork): void {
 
 export function stopVoice(): void {
   token += 1;
+  dropFx();
   controller?.abort();
   controller = null;
   cleanup();
