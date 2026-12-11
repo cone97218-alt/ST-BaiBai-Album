@@ -65,11 +65,13 @@ export async function openChatAtFloor(
   }
 
   const same = !chatId || chatId === currentChatId();
-  closeAlbum();
   if (!same) {
+    // 独立切档卡片是挂在宿主 body 最高层的，盖得住相册，所以不用提前关面板。
+    // 万一 LM 切失败，相册还留着，用户不会莫名其妙被踢回聊天。
     const opened = await lm.jumpToChat(chatId, opts);
     if (!opened) return false;
   }
+  closeAlbum();
   if (floor == null) return true;
   const handled = await stc.jumpTo(floor);
   return handled !== false;
