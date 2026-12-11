@@ -215,6 +215,11 @@ function hitTest(px: number, py: number): VoiceHotspot | null {
 
 function onSurfaceDown(event: PointerEvent): void {
   const p = pointOf(event);
+  try {
+    (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+  } catch {
+    /* 合成事件没有捕获能力，不影响主体 */
+  }
   if (props.editable) {
     const hit = hitTest(p.x, p.y);
     if (hit) {
@@ -255,18 +260,8 @@ function onSurfaceUp(): void {
   if (drag) {
     const s = springOf(drag.id);
     s.dragging = false;
-    const id = drag.id;
     drag = null;
-    // 松手回弹：手动位移快速收回到 0，自动往复接手。
-    const spring = springOf(id);
-    const start = spring.manual;
-    const t0 = performance.now();
-    const ease = () => {
-      const t = Math.min(1, (performance.now() - t0) / 260);
-      spring.manual = start * (1 - t) * (1 - t);
-      if (t < 1) requestAnimationFrame(ease);
-    };
-    ease();
+    // 松手后由每帧的衰减把手动位移收回 0，自动往复接手。
     wake();
   }
 }
