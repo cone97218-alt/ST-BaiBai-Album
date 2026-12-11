@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { BUILD_HASH, VERSION } from '@/core/build';
-import { settings } from '@/core/settings';
+import { buildDiagnostics, copyDiagnostics } from '@/core/diag';
+import { settings, settingsSource } from '@/core/settings';
 import { checkForUpdate, forceUpdate as runForceUpdate } from '@/core/update';
 import { album, refreshAlbum } from '@/state/album';
+import { scroll } from '@/state/scroll';
+import { voice } from '@/state/voice';
 import { allSkins } from '@/theme/skins';
 import { showToast } from './uiState';
 import Icon from './Icon.vue';
@@ -16,6 +19,39 @@ const skins = computed(() => allSkins());
 
 const buildLabel = computed(() => (/^[0-9a-f]{8,16}$/.test(BUILD_HASH) ? BUILD_HASH : 'dev'));
 const versionLabel = computed(() => (/^\d+\.\d+/.test(VERSION) ? VERSION : '0.3.0-dev'));
+
+const diagBusy = ref(false);
+/** 写盘到底有没有生效：设置改一下、localStorage 立刻能读回来才算通。 */
+const persistOk = computed(() => {
+  try {
+    const probe = JSON.stringify({ v: Date.now() });
+    const store = window.localStorage;
+    store.setItem('__bba_write_probe__', probe);
+    const back = store.getItem('__bba_write_probe__');
+    store.removeItem('__bba_write_probe__');
+    return back === probe;
+  } catch {
+    return false;
+  }
+});
+
+async function copyDiag(): Promise<void> {
+  if (diagBusy.value) return;
+  diagBusy.value = true;
+  try {
+    const text = buildDiagnostics({
+      version: versionLabel.value,
+      build: buildLabel.value,
+      settingsSource,
+      counts: { album: album.items.length, scroll: scroll.works.length, voice: voice.works.length },
+      settings: { ...settings },
+    });
+    const ok = await copyDiagnostics(text);
+    showToast(ok ? '诊断信息已复制，粘贴发我就行' : '复制失败：请长按设置页截图发我', ok ? 'success' : 'warning', 6000);
+  } finally {
+    diagBusy.value = false;
+  }
+}
 
 async function checkUpdate(): Promise<void> {
   if (checking.value) return;
@@ -247,6 +283,25 @@ function onGapInput(event: Event): void {
             </div>
             <div class="bba-set-row">
               <div class="bba-set-text"><span>相册图片</span><small>共 {{ album.items.length }} 张 · 收藏 {{ album.favorites.length }} 张</small></div>
+            </div>
+          </section>
+
+          <section class="bba-set-group">
+            <h3>诊断</h3>
+            <div class="bba-set-row">
+              <div class="bba-set-text">
+                <span>设置来自哪里</span>
+                <small>{{ settingsSource }}<template v-if="!persistOk"> · 写入可能没生效</template></small>
+              </div>
+              <button class="bba-btn" type="button" :disabled="diagBusy" @click="copyDiag">
+                {{ diagBusy ? '复制中…' : '复制诊断信息' }}
+              </button>
+            </div>
+            <div class="bba-set-row">
+              <div class="bba-set-text">
+                <span>手机上没有控制台</span>
+                <small>点「复制诊断信息」后直接粘贴到聊天里发我，包含版本、存储状态、设置快照和最近日志</small>
+              </div>
             </div>
           </section>
 

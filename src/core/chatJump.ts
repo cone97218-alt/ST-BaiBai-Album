@@ -1,5 +1,6 @@
 import { currentChatId, getSTContext, hostDocument, hostWindow, notify } from './env';
 import { jumpToFloor } from '@/state/album';
+import { closeAlbum } from '@/ui/uiState';
 
 /**
  * 跨聊天档跳转。
@@ -174,21 +175,28 @@ export async function openChatAtFloor(
     if (!opened) return false;
     await waitForChatChange();
   }
+  // 相册是全屏浮层（fixed inset:0 z-index:100000）。不收起来的话，
+  // 滚动的是它背后的聊天，用户看到的就是「点了没反应」。
+  // 放在切档成功之后：切失败时面板留着，用户还能继续看画卷。
+  closeAlbum();
   if (floor == null) return true;
   if (!same) await waitForFloor(floor);
 
-  // 优先交给 ST-Catalog：它会把还没加载的楼层取出来，也能被阅读器接管。
+  // 先用自己的实现：三行 scrollIntoView，确定、无依赖，正常情况下一步到位。
+  if (jumpToFloor(floor)) return true;
+
+  // 自己的没找到（楼层还没渲染出来 / 被阅读器接管），再问 ST-Catalog：
+  // 它会先把没加载的楼层取出来。反过来做的话，它返回 true 但其实没滚，就没救了。
   const catalog = catalogApi();
   if (catalog?.jumpTo) {
     try {
       const handled = await catalog.jumpTo(floor);
       if (handled !== false) return true;
     } catch {
-      /* 落回自己的实现 */
+      /* 落回提示 */
     }
   }
 
-  const jumped = jumpToFloor(floor);
-  if (!jumped) notify('info', `切过去了，但没找到第 ${floor + 1} 楼（可能被删了或在别的 swipe 里）`);
-  return jumped;
+  notify('info', `切过去了，但没找到第 ${floor + 1} 楼（可能被删了或在别的 swipe 里）`);
+  return false;
 }

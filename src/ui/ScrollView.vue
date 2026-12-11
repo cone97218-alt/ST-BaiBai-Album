@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { imageSrc } from '@/core/cover';
 import { openChatAtFloor } from '@/core/chatJump';
 import { listRecipeArtists } from '@/core/recipe';
@@ -172,6 +172,25 @@ function onReaderProgress(pageIndex: number): void {
 
 /** 「读最新」：跳到全作品最近一次产出的那一话·那一页（重画出来的话顺带切到新版本）。 */
 const latestActivity = computed(() => (selectedWork.value ? latestChapterActivity(selectedWork.value) : null));
+
+/**
+ * 封面按图片自己的长宽比显示。以前固定 3:4，横图会被裁成一条，
+ * 首图是横构图的作品在列表里几乎看不出内容。
+ */
+const coverRatios = reactive<Record<string, number>>({});
+
+function onCoverLoad(id: string, event: Event): void {
+  const img = event.target as HTMLImageElement | null;
+  if (!img?.naturalWidth || !img.naturalHeight) return;
+  // 夹在 0.55–2.2：太长的图（全景）和太方的图都留在可读范围，避免把整行撑坏。
+  const ratio = Math.min(2.2, Math.max(0.55, img.naturalWidth / img.naturalHeight));
+  if (Math.abs((coverRatios[id] || 0) - ratio) > 0.01) coverRatios[id] = ratio;
+}
+
+function coverStyle(id: string): Record<string, string> | undefined {
+  const ratio = coverRatios[id];
+  return ratio ? { aspectRatio: String(ratio) } : undefined;
+}
 
 function readLatest(): void {
   const work = selectedWork.value;
@@ -453,8 +472,14 @@ onMounted(() => {
             </header>
             <div class="bba-work-grid">
               <article v-for="work in series.works" :key="work.id" class="bba-work-card" @click="openWork(work)">
-                <div class="bba-work-cover">
-                  <img v-if="work.cover" :src="work.cover" :alt="work.title" loading="lazy" />
+                <div class="bba-work-cover" :style="coverStyle(work.id)">
+                  <img
+                    v-if="work.cover"
+                    :src="work.cover"
+                    :alt="work.title"
+                    loading="lazy"
+                    @load="onCoverLoad(work.id, $event)"
+                  />
                   <span v-else class="bba-work-cover-empty"><SealIcon :size="24" /></span>
                   <em v-if="work.id === scroll.activeId">当前</em>
                   <span v-if="unseenChapters(work)" class="bba-work-new">新 {{ unseenChapters(work) }}</span>
@@ -865,6 +890,7 @@ onMounted(() => {
   display: block;
 }
 .bba-work-grid {
+  align-items: start;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   align-items: start;
@@ -923,7 +949,8 @@ onMounted(() => {
 .bba-work-cover img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  /* 比例由图片自己决定（见 coverStyle），这里只保证整张都看得到 */
+  object-fit: contain;
   display: block;
 }
 .bba-work-cover-empty {

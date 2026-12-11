@@ -49,7 +49,16 @@ import { closeAlbum, showToast, ui } from './uiState';
 const mode = ref<'create' | 'library'>('create');
 const templates = ref<VoiceTemplate[]>([]);
 const templatesError = ref('');
-const selectedPresetId = ref('');
+/**
+ * 文字预设改成直接读写设置：以前是 `ref('')`，退出酒馆就丢，
+ * 每次进来都被重置成列表里的第一个。
+ */
+const selectedPresetId = computed({
+  get: () => settings.voiceTemplateId,
+  set: (value: string) => {
+    settings.voiceTemplateId = value;
+  },
+});
 const brief = ref(settings.voiceBrief);
 watch(brief, value => {
   settings.voiceBrief = value;
@@ -382,9 +391,10 @@ function randomSeed(): number {
 function refreshTemplates(): void {
   templates.value = listVoiceTemplates();
   templatesError.value = templates.value.length ? '' : '柏宝绘还没有文字预设：请先更新柏宝绘，或点右上角「编辑预设」新建一套。';
-  if (!templates.value.some(item => item.id === selectedPresetId.value)) {
-    selectedPresetId.value = templates.value[0]?.id ?? '';
-  }
+  // 列表为空（柏宝绘还没就绪）时不要清掉用户选过的模板，否则启动顺序一变就丢。
+  if (!templates.value.length) return;
+  if (templates.value.some(item => item.id === selectedPresetId.value)) return;
+  selectedPresetId.value = templates.value[0]?.id ?? '';
 }
 
 function handleImageReady(): void {

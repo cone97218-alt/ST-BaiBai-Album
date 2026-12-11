@@ -2,13 +2,15 @@ import { createApp, watch } from 'vue';
 import App from './ui/App.vue';
 import './styles/main.css';
 import { BUILD_HASH, VERSION } from './core/build';
+import { buildDiagnostics, installDiagCapture } from './core/diag';
 import { hostDocument, hostWindow } from './core/env';
-import { loadSettings, settings } from './core/settings';
+import { loadSettings, settings, settingsSource } from './core/settings';
 import { clearLegacyThumbs, kvDel, kvGet, kvSet } from './core/db';
 import { checkForUpdate } from './core/update';
 import { allSkins, ensureSkin, registerSkin } from './theme/skins';
 import { album, refreshAlbum } from './state/album';
 import { ensureScrollsLoaded, exportScrollWorks, scroll } from './state/scroll';
+import { loadVoiceWorks, voice } from './state/voice';
 import { bindScrollFloorButtons } from './ui/floorAction';
 import { closeAlbum, openAlbum, openScroll, openVoice, toggleAlbum, ui } from './ui/uiState';
 
@@ -17,6 +19,9 @@ declare global {
     STBaiBaiAlbum?: Record<string, unknown>;
   }
 }
+
+// 先把 console 拦一份：后面的加载日志、报错都会进诊断缓冲。
+installDiagCapture();
 
 const RT_KEY = '__ST_BAI_BAI_ALBUM_DISPOSE__';
 const MENU_ID = 'bba-menu-entry';
@@ -110,6 +115,15 @@ function mount(): Runtime {
     scrollLoaded: () => scroll.loaded,
     skins: () => allSkins(),
     registerSkin: (skin: Parameters<typeof registerSkin>[0]) => registerSkin(skin),
+    /** 诊断文本：手机上开不了控制台，靠这个把现场信息带出来。 */
+    diag: () =>
+      buildDiagnostics({
+        version: VERSION,
+        build: BUILD_HASH,
+        settingsSource,
+        counts: { album: album.items.length, scroll: scroll.works.length, voice: voice.works.length },
+        settings: { ...settings },
+      }),
     dispose: () => dispose(),
   };
 
@@ -270,6 +284,9 @@ void Promise.race([
 ]).then(async () => {
   settings.skin = ensureSkin(settings.skin);
   mount();
+  // 留声作品库以前只在切到留声页时才读，所以停在相册时页签角标显示「0 片」，
+  // 点进去一次才变对。启动就读，角标从第一帧起就是准的。
+  void loadVoiceWorks();
   // 0.2.x 曾把缩略图与全库索引抄进 IndexedDB；现在只保留“原数据在哪读哪”，一次性清掉。
   if (!(await kvGet('migrated:noLocalCache'))) {
     await clearLegacyThumbs();

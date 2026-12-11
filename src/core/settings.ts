@@ -39,6 +39,8 @@ export interface AlbumSettings {
   stripGap: number;
   /** 留声：默认文稿渠道。 */
   voiceChannel: 'sub' | 'main';
+  /** 留声：上次选中的文字预设（文稿模板）id。 */
+  voiceTemplateId: string;
   /** 留声：背景图使用的柏宝绘单图预设 id；空串 = 自动挑当前后端的第一个。 */
   voicePresetId: string;
   /** 留声：背景图画师串 id；空串 = 用用户当前画师串。 */
@@ -106,6 +108,7 @@ export const DEFAULT_SETTINGS: AlbumSettings = {
   readerMode: 'flip',
   stripGap: 6,
   voiceChannel: 'sub',
+  voiceTemplateId: '',
   voicePresetId: '',
   voiceArtistId: '',
   voiceBgCount: 3,
@@ -193,12 +196,28 @@ function writeLocalSettings(): void {
 
 export const settings = reactive<AlbumSettings>({ ...DEFAULT_SETTINGS });
 
+/** 这次启动的设置是从哪儿读到的——诊断用，能直接看出「是不是根本没读出来」。 */
+export let settingsSource = '默认值（没读到任何存档）';
+
+/**
+ * 读盘完成前一律不写盘。
+ *
+ * main.ts 用 `Promise.race([loadSettings(), 1.5s])` 兜底：慢设备上超时先挂载，
+ * 这时 `ensureSkin()`、各处 clamp 会改一次 settings，deep watch 立刻把**整份默认值**写回去。
+ * 等真正的存档读回来时，读到的已经是被覆盖后的默认值 —— 表现就是「退出酒馆全回默认」。
+ * 所以：没读完之前，写盘直接跳过。
+ */
+let hydrated = false;
+
 let loaded = false;
 export async function loadSettings(): Promise<void> {
   if (loaded) return;
   loaded = true;
-  // 两份都在写，优先用 localStorage：它是同步的，不会因为 iframe 换源而丢。
-  const saved = readLocalSettings() ?? (await kvGet<Partial<AlbumSettings>>(KEY));
+  try {
+    // 两份都在写，优先用 localStorage：它是同步的，不会因为 iframe 换源而丢。
+    const local = readLocalSettings();
+    const saved = local ?? (await kvGet<Partial<AlbumSettings>>(KEY));
+    settingsSource = local ? 'localStorage' : saved ? 'IndexedDB' : '默认值（没读到任何存档）';
   if (saved && typeof saved === 'object') {
     for (const [k, v] of Object.entries(saved)) {
       if (k in DEFAULT_SETTINGS) (settings as any)[k] = v;
@@ -231,6 +250,7 @@ export async function loadSettings(): Promise<void> {
     if (settings.voiceChannel !== 'main' && settings.voiceChannel !== 'sub') {
       settings.voiceChannel = DEFAULT_SETTINGS.voiceChannel;
     }
+    settings.voiceTemplateId = typeof settings.voiceTemplateId === 'string' ? settings.voiceTemplateId : '';
     settings.voicePresetId = typeof settings.voicePresetId === 'string' ? settings.voicePresetId : '';
     settings.voiceArtistId = typeof settings.voiceArtistId === 'string' ? settings.voiceArtistId : '';
     settings.voiceBgCount = Number.isFinite(Number(settings.voiceBgCount))
@@ -289,6 +309,12 @@ export async function loadSettings(): Promise<void> {
     settings.voiceEndAction = settings.voiceEndAction === 'replay' ? 'replay' : 'pause';
     settings.voiceAutoBackground = settings.voiceAutoBackground !== false;
     settings.voiceAutoTts = settings.voiceAutoTts !== false;
+    }
+  } finally {
+    // 到这里（读到存档 / 确认没有存档）才允许写盘，避免超时挂载那一下把默认值写回去。
+    hydrated = true;
+    // 迁移/裁剪过的值顺手落一次，别等用户下次改设置才写。
+    saveSettings();
   }
 }
 
@@ -297,6 +323,7 @@ export async function loadSettings(): Promise<void> {
  * 表现就是张数、画幅、背景要求这些改完又回到默认。写入很轻，逐次写没问题。
  */
 export function saveSettings(): void {
+  if (!hydrated) return;
   writeLocalSettings();
   void kvSet(KEY, { ...settings }).catch(() => {
     /* 写失败不影响界面；下次改动会再写 */
@@ -308,6 +335,8 @@ watch(settings, saveSettings, { deep: true });
 // 关页面/切后台时再补一次，防止最后一次改动还在等异步。
 if (typeof window !== 'undefined') {
   const flush = (): void => {
+    // 还没读到存档就关页面：什么都不写，否则等于用默认值覆盖真实存档。
+    if (!hydrated) return;
     writeLocalSettings();
     void kvSet(KEY, { ...settings });
   };
