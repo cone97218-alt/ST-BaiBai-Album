@@ -341,7 +341,8 @@ function kick(power = 1): void {
 function schedule(): void {
   clearTimeout(autoTimer);
   autoTimer = 0;
-  if (reduced || props.editable) return;
+  // 没涂选区时不自动摇：局部摇默认就是「点一下摇一下」，自动摇留给涂过选区的。
+  if (reduced || props.editable || !has) return;
   const sec = Math.max(2, props.interval || 9);
   if (props.interval <= 0) return;
   autoTimer = window.setTimeout(() => {
@@ -396,6 +397,7 @@ function paintAt(x: number, y: number): void {
   dirty = true;
   paintSel();
   wake();
+  schedule();
 }
 
 function clearMask(): void {
@@ -404,6 +406,7 @@ function clearMask(): void {
   dirty = true;
   paintSel();
   wake();
+  schedule();
 }
 
 function applyMask(bytes: Uint8Array): void {
@@ -415,6 +418,7 @@ function applyMask(bytes: Uint8Array): void {
   }
   paintSel();
   wake();
+  schedule();
 }
 
 /* ---------- 指针 ---------- */

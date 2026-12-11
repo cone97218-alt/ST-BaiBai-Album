@@ -1003,7 +1003,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <p class="bba-voice-hint">
-            毛玻璃和果冻可以只开一个，也可以都开。「整幅摇」是整张背景一起晃，字幕和按钮不动；「局部摇」只看选区，会暂时关掉毛玻璃，进作品后点「选区」把要动的地方涂出来。
+            毛玻璃和果冻可以只开一个，也可以都开。「整幅摇」是整张背景一起晃，字幕和按钮不动；「局部摇」会暂时关掉毛玻璃，默认点哪摇哪；想要只让某一块动，再点「选区」把那块涂出来（可选）。
           </p>
           </div>
         </section>
@@ -1132,7 +1132,7 @@ onBeforeUnmount(() => {
           v-else-if="settings.voiceJelly === 'local' && !maskHas && !maskEdit"
           class="bba-voice-status"
         >
-          点「选区」把要动的地方涂出来
+          点画面任意位置就会弹一下；想让只有某块动，再点「选区」涂出来
         </div>
 
         <button
