@@ -1250,6 +1250,16 @@ onBeforeUnmount(() => {
             <Icon name="imagePlus" :size="14" />
             {{ voice.busy === 'image' ? '出图中' : '背景' }}
           </button>
+          <button
+            v-if="bgSrc"
+            type="button"
+            class="bba-voice-chip"
+            :disabled="voice.busy === 'image'"
+            title="用这张图自己的提示词重画，其他图不动"
+            @click="redrawCurrentBackground"
+          >
+            重画这张
+          </button>
           <button type="button" class="bba-voice-chip" aria-label="收起控制" @click="hideChrome">
             <Icon name="chevronUp" :size="14" />
           </button>
@@ -1299,6 +1309,14 @@ onBeforeUnmount(() => {
                 补充几张
               </button>
             </div>
+            <button
+              v-if="bgSrc"
+              type="button"
+              class="bba-voice-confirm-redraw"
+              @click="bgConfirm = false; redrawCurrentBackground()"
+            >
+              只重画当前这张（原提示词换种子，其他图不动）
+            </button>
             <div v-if="bgMode === 'append'" class="bba-voice-confirm-range">
               <span>只补第</span>
               <input v-model.number="bgFrom" type="number" min="1" :max="lines.length" />
@@ -2291,6 +2309,16 @@ onBeforeUnmount(() => {
   font-size: 12px;
   line-height: 1.6;
   color: var(--bba-dim);
+}
+.bba-voice-confirm-redraw {
+  all: unset;
+  display: block;
+  margin: 0 0 12px;
+  font-size: 11px;
+  color: var(--bba-accent);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .bba-voice-confirm-mode {
   display: inline-flex;
