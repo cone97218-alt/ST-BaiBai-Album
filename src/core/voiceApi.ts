@@ -78,6 +78,11 @@ export interface VoiceBackground {
   /** 这张背景负责的台词范围（含首尾）；老作品没有，播放时退回均分。 */
   from?: number;
   to?: number;
+  /**
+   * 重画前被替换掉的旧图路径（新的在前，最多留 10 张）。
+   * 图片文件本来就在柏宝绘图库里，这里只是记住地址，不复制字节。
+   */
+  history?: string[];
 }
 
 interface TextResult {

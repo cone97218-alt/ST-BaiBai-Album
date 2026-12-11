@@ -1,5 +1,6 @@
 import { reactive, watch } from 'vue';
 import { kvGet, kvSet } from './db';
+import { hostWindow } from './env';
 
 export type Appearance = 'auto' | 'light' | 'dark';
 export type LightboxMeta = 'compact' | 'hidden' | 'panel';
@@ -135,6 +136,35 @@ export const DEFAULT_SETTINGS: AlbumSettings = {
 };
 
 const KEY = 'album:settings:v2';
+/**
+ * 同一份设置再写一份到**宿主页面的** localStorage。
+ *
+ * 脚本跑在酒馆助手的 iframe 里，`indexedDB` 属于 iframe 的源；某些环境（blob: 源、
+ * 每次重载重建 iframe、隐私模式）里它会变成"每次都是新库"，表现就是退出酒馆再进，
+ * 所有设置回默认。localStorage 挂在酒馆主页面源上，跨会话稳定，所以两份都写、优先读它。
+ */
+const LS_KEY = 'bba:settings:v2';
+
+function readLocalSettings(): Partial<AlbumSettings> | null {
+  try {
+    const raw = hostWindow.localStorage.getItem(LS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Partial<AlbumSettings>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalSettings(): void {
+  try {
+    hostWindow.localStorage.setItem(LS_KEY, JSON.stringify({ ...settings }));
+  } catch {
+    /* 配额满 / 隐私模式：忽略，IndexedDB 那份还在 */
+  }
+}
 
 export const settings = reactive<AlbumSettings>({ ...DEFAULT_SETTINGS });
 
@@ -142,7 +172,8 @@ let loaded = false;
 export async function loadSettings(): Promise<void> {
   if (loaded) return;
   loaded = true;
-  const saved = await kvGet<Partial<AlbumSettings>>(KEY);
+  // 两份都在写，优先用 localStorage：它是同步的，不会因为 iframe 换源而丢。
+  const saved = readLocalSettings() ?? (await kvGet<Partial<AlbumSettings>>(KEY));
   if (saved && typeof saved === 'object') {
     for (const [k, v] of Object.entries(saved)) {
       if (k in DEFAULT_SETTINGS) (settings as any)[k] = v;
@@ -241,6 +272,7 @@ export async function loadSettings(): Promise<void> {
  * 表现就是张数、画幅、背景要求这些改完又回到默认。写入很轻，逐次写没问题。
  */
 export function saveSettings(): void {
+  writeLocalSettings();
   void kvSet(KEY, { ...settings }).catch(() => {
     /* 写失败不影响界面；下次改动会再写 */
   });
@@ -251,6 +283,7 @@ watch(settings, saveSettings, { deep: true });
 // 关页面/切后台时再补一次，防止最后一次改动还在等异步。
 if (typeof window !== 'undefined') {
   const flush = (): void => {
+    writeLocalSettings();
     void kvSet(KEY, { ...settings });
   };
   window.addEventListener('pagehide', flush);

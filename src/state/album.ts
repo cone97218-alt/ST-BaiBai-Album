@@ -5,6 +5,7 @@ import {
   ARTIST_FOLDER,
   FOLDER_PREFIX,
   SCROLL_FOLDER_PREFIX,
+  VOICE_FOLDER_PREFIX,
   deleteImage,
   getImageMeta,
   listGallery,
@@ -192,7 +193,8 @@ async function doRefresh(_force: boolean): Promise<void> {
       (f) =>
         f.name.startsWith(FOLDER_PREFIX) &&
         f.name !== ARTIST_FOLDER &&
-        !f.name.startsWith(SCROLL_FOLDER_PREFIX),
+        !f.name.startsWith(SCROLL_FOLDER_PREFIX) &&
+        !f.name.startsWith(VOICE_FOLDER_PREFIX),
     );
 
     const next: AlbumItem[] = [];

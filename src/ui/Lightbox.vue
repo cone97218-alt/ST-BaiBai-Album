@@ -693,7 +693,12 @@ onBeforeUnmount(() => {
   min-height: 0;
   display: flex;
   align-items: center;
-  justify-content: center;
+  /*
+   * 必须是 flex-start，不能 center：轨道宽 300%，居中会让它整体左移一屏，
+   * 再叠加下面 translate3d(-33.3333%) 就变成「永远显示下一张」——
+   * 计数是 index+1，于是出现「显示第 1 张、实际是第 2 张」。
+   */
+  justify-content: flex-start;
   padding: 8px 76px 26px;
   user-select: none;
 }

@@ -98,6 +98,13 @@ function normalizeWork(raw: unknown): VoiceWork | null {
             mask: typeof item.mask === 'string' ? item.mask : '',
             ...(Number.isFinite(Number(item.from)) ? { from: Math.max(0, Math.round(Number(item.from))) } : {}),
             ...(Number.isFinite(Number(item.to)) ? { to: Math.max(0, Math.round(Number(item.to))) } : {}),
+            ...(Array.isArray(item.history)
+              ? {
+                  history: item.history
+                    .filter((path): path is string => typeof path === 'string' && Boolean(path))
+                    .slice(0, 10),
+                }
+              : {}),
           }))
       : [],
     style: o.style === 'elastic' || o.style === 'touch' ? o.style : 'wipe',

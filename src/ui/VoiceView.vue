@@ -576,11 +576,19 @@ async function redrawCurrentBackground(): Promise<void> {
     });
     const next = work.backgrounds.map((item, index) =>
       index === bgIndex.value
-        ? { ...item, path: page.path, seed: page.seed, width: page.width, height: page.height }
+        ? {
+            ...item,
+            path: page.path,
+            seed: page.seed,
+            width: page.width,
+            height: page.height,
+            // 旧图不删：留在柏宝绘图库里，地址记进 history，随时能切回来。
+            history: bg.path ? [bg.path, ...(item.history || [])].slice(0, 10) : item.history || [],
+          }
         : item,
     );
     updateVoiceWork(work.id, { backgrounds: next });
-    showToast('这张重画好了', 'success');
+    showToast('这张重画好了，旧图还在「上一版」里', 'success');
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     voice.error = message;
@@ -589,6 +597,31 @@ async function redrawCurrentBackground(): Promise<void> {
     voice.busy = '';
     imageProgress.value = '';
   }
+}
+
+const canRestoreBackground = computed(() => {
+  const bg = backgrounds.value[bgIndex.value];
+  return Boolean(bg?.history?.length);
+});
+
+/** 切回上一版背景：history 头部换回来，当前这张压回头部，方便来回对比。 */
+function restorePreviousBackground(): void {
+  const work = current.value;
+  const bg = backgrounds.value[bgIndex.value];
+  const previous = bg?.history?.[0];
+  if (!work || !bg || !previous) return;
+  const rest = (bg.history || []).slice(1);
+  const next = work.backgrounds.map((item, index) =>
+    index === bgIndex.value
+      ? {
+          ...item,
+          path: previous,
+          history: [item.path, ...rest].filter((path): path is string => Boolean(path)).slice(0, 10),
+        }
+      : item,
+  );
+  updateVoiceWork(work.id, { backgrounds: next });
+  showToast('已切回上一版背景', 'success');
 }
 
 function clearChromeTimer(): void {
@@ -1266,6 +1299,16 @@ onBeforeUnmount(() => {
             @click="redrawCurrentBackground"
           >
             重画这张
+          </button>
+          <button
+            v-if="canRestoreBackground"
+            type="button"
+            class="bba-voice-chip"
+            :disabled="voice.busy === 'image'"
+            title="切回上一版背景（旧图还在柏宝绘图库里）"
+            @click="restorePreviousBackground"
+          >
+            上一版
           </button>
           <button type="button" class="bba-voice-chip" aria-label="收起控制" @click="hideChrome">
             <Icon name="chevronUp" :size="14" />

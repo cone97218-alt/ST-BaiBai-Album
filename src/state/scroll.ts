@@ -1338,7 +1338,14 @@ export function cancelScrollGeneration(): void {
   controller?.abort();
 }
 
-function generationBlocked(work: ScrollWork): boolean {
+/**
+ * 开工前的公共守卫。
+ *
+ * `needsChat` 只有「要从正文楼层重写提示词」时才需要为 true：
+ * 换画师（regeneratePage）和单页重画只读那张图自己的侧写，跟当前聊天档无关，
+ * 以前一刀切地拦着，用户必须切回原聊天才能重画，纯属多余。
+ */
+function generationBlocked(work: ScrollWork, needsChat = true): boolean {
   if (scrollGen.running) {
     showToast('已有一话正在画，等它完成再点', 'warning');
     return true;
@@ -1347,6 +1354,7 @@ function generationBlocked(work: ScrollWork): boolean {
     showToast('请先把柏宝绘更新到带画卷接口的版本', 'warning');
     return true;
   }
+  if (!needsChat) return false;
   const chatId = currentChatId();
   if (work.chatId && work.chatId !== 'local' && chatId && work.chatId !== chatId) {
     showToast('这本画卷属于另一个聊天档，先切回那个聊天再画', 'warning');
@@ -1363,7 +1371,8 @@ export async function generateArtistVariant(
   artistName: string,
   seed?: number,
 ): Promise<ScrollVariant | null> {
-  if (generationBlocked(work)) return null;
+  // 换画师只重跑 regeneratePage（读图片侧写），不需要当前聊天档。
+  if (generationBlocked(work, false)) return null;
   const source = chapterPages(chapter);
   if (!source.length) {
     showToast('这一话没有可重画的页', 'warning');
@@ -1436,7 +1445,8 @@ export async function generateSinglePageRedraw(
   chapter: ScrollChapter,
   pageIndex: number,
 ): Promise<boolean> {
-  if (generationBlocked(work)) return false;
+  // 单页重画同理：只用这一页的侧写重出，跟聊天档无关。
+  if (generationBlocked(work, false)) return false;
   const source = chapterPages(chapter);
   const target = source[pageIndex];
   if (!target) {
