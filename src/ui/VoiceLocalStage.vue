@@ -1,17 +1,17 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { VoiceHotspot } from '@/core/voiceApi';
 
 /**
- * 局部动效舞台：只有一张清晰图，没有毛玻璃。
+ * 局部动效舞台，按参考扩展（duang 果冻）的 ddAttachJelly 思路重写：
  *
- * 做法不是 WebGL 网格，而是「同一张图的软边局部副本」：
- * - 每个选区是一块和底图完全对齐的方形贴片，用径向遮罩把边缘羽化；
- * - 静止时它和底图逐像素重合，看不出来；
- * - 摇动时贴片绕选区中心轻微缩放 + 位移，边界被羽化藏住，看起来就是那块肉在动；
- * - 抽插时贴片沿轴线来回平移，按住可以拖着走，松手弹回去。
+ * - 不是贴片，是 WebGL 网格：整张图切成 32×N 的顶点网格，按顶点位移重画；
+ * - 每个选区给顶点一个高斯权重 w，三根弹簧都乘这个权重，所以只影响那一块；
+ * - 按下：把选区往中心「捏」一下（dep），松手弹回；
+ * - 拖动：整块沿手指平移（ox / oy），松手回弹；
+ * - 自动：随机给一个横向速度（shk），顶点被推一下再自己荡回来。
  *
- * 这样不用重写整套渲染，也不会有网格接缝。
+ * 边缘是连续位移，不会有贴片接缝。
  */
 const props = defineProps<{
   src: string;
@@ -30,64 +30,27 @@ const emit = defineEmits<{
 }>();
 
 const box = ref<HTMLElement>();
+const canvas = ref<HTMLCanvasElement>();
 const W = ref(0);
 const H = ref(0);
-const natural = ref({ w: 0, h: 0 });
-const layers = new Map<string, HTMLElement>();
-
-const cover = computed(() => {
-  const nw = natural.value.w || 1;
-  const nh = natural.value.h || 1;
-  const scale = Math.max(W.value / nw, H.value / nh);
-  const dw = nw * scale;
-  const dh = nh * scale;
-  return { dw, dh, ox: (dw - W.value) / 2, oy: (dh - H.value) / 2 };
-});
-
-function setLayer(id: string, el: unknown): void {
-  if (el instanceof HTMLElement) layers.set(id, el);
-  else layers.delete(id);
-}
-
-function patchStyle(h: VoiceHotspot): Record<string, string> {
-  const size = Math.max(48, h.r * 2 * W.value);
-  const left = h.x * W.value - size / 2;
-  const top = h.y * H.value - size / 2;
-  const c = cover.value;
-  return {
-    left: `${left.toFixed(1)}px`,
-    top: `${top.toFixed(1)}px`,
-    width: `${size.toFixed(1)}px`,
-    height: `${size.toFixed(1)}px`,
-    backgroundImage: `url("${props.src}")`,
-    backgroundSize: `${c.dw.toFixed(1)}px ${c.dh.toFixed(1)}px`,
-    backgroundPosition: `${(-(left + c.ox)).toFixed(1)}px ${(-(top + c.oy)).toFixed(1)}px`,
-    WebkitMaskImage: 'radial-gradient(circle closest-side, #000 0 58%, transparent 82%)',
-    maskImage: 'radial-gradient(circle closest-side, #000 0 58%, transparent 82%)',
-  };
-}
-
-function markerStyle(h: VoiceHotspot): Record<string, string> {
-  const size = Math.max(48, h.r * 2 * W.value);
-  return {
-    left: `${(h.x * W.value).toFixed(1)}px`,
-    top: `${(h.y * H.value).toFixed(1)}px`,
-    width: `${size.toFixed(1)}px`,
-    height: `${size.toFixed(1)}px`,
-    marginLeft: `${(-size / 2).toFixed(1)}px`,
-    marginTop: `${(-size / 2).toFixed(1)}px`,
-  };
-}
-
-/* ---------- 弹簧 ---------- */
 
 interface Spring {
-  a: number;
-  va: number;
+  dep: number;
+  depV: number;
+  depT: number;
+  ox: number;
+  oxV: number;
+  oxT: number;
+  oy: number;
+  oyV: number;
+  oyT: number;
+  shx: number;
+  shxV: number;
+  shy: number;
+  shyV: number;
   phase: number;
-  manual: number;
-  vmanual: number;
   dragging: boolean;
+  manual: number;
 }
 
 const springs = new Map<string, Spring>();
@@ -99,74 +62,278 @@ let reduced = false;
 function springOf(id: string): Spring {
   let s = springs.get(id);
   if (!s) {
-    s = { a: 0, va: 0, phase: Math.random() * Math.PI * 2, manual: 0, vmanual: 0, dragging: false };
+    s = {
+      dep: 0,
+      depV: 0,
+      depT: 0,
+      ox: 0,
+      oxV: 0,
+      oxT: 0,
+      oy: 0,
+      oyV: 0,
+      oyT: 0,
+      shx: 0,
+      shxV: 0,
+      shy: 0,
+      shyV: 0,
+      phase: Math.random() * Math.PI * 2,
+      dragging: false,
+      manual: 0,
+    };
     springs.set(id, s);
   }
   return s;
 }
 
-function kick(id: string, power = 1): void {
-  const s = springOf(id);
-  s.va += 2.2 * Math.max(0.2, power) * props.strength;
-  wake();
+/* ---------- WebGL ---------- */
+
+let gl: WebGLRenderingContext | null = null;
+let prog: WebGLProgram | null = null;
+let uSize: WebGLUniformLocation | null = null;
+let posBuf: WebGLBuffer | null = null;
+let uvBuf: WebGLBuffer | null = null;
+let idxBuf: WebGLBuffer | null = null;
+let tex: WebGLTexture | null = null;
+let texReady = false;
+let texSrc = '';
+let indexCount = 0;
+let cols = 0;
+let rows = 0;
+let basePos: Float32Array | null = null;
+let uvs: Float32Array | null = null;
+let positions: Float32Array | null = null;
+let img: HTMLImageElement | null = null;
+let failed = false;
+let locPos = -1;
+let locUv = -1;
+
+function compile(type: number, src: string): WebGLShader | null {
+  if (!gl) return null;
+  const sh = gl.createShader(type);
+  if (!sh) return null;
+  gl.shaderSource(sh, src);
+  gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) return null;
+  return sh;
 }
 
-function applyTransform(h: VoiceHotspot, s: Spring): void {
-  const el = layers.get(h.id);
+function setupGL(): boolean {
+  const el = canvas.value;
+  if (!el) return false;
+  gl = (el.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: true }) ||
+    el.getContext('experimental-webgl')) as WebGLRenderingContext | null;
+  if (!gl) return false;
+  const vs = compile(
+    gl.VERTEX_SHADER,
+    'attribute vec2 aPos;attribute vec2 aUv;uniform vec2 uSize;varying vec2 vUv;' +
+      'void main(){vUv=aUv;gl_Position=vec4(aPos.x/uSize.x*2.0-1.0,1.0-aPos.y/uSize.y*2.0,0.0,1.0);}',
+  );
+  const fs = compile(
+    gl.FRAGMENT_SHADER,
+    'precision mediump float;uniform sampler2D uTex;varying vec2 vUv;void main(){gl_FragColor=texture2D(uTex,vUv);}',
+  );
+  if (!vs || !fs) return false;
+  prog = gl.createProgram();
+  if (!prog) return false;
+  gl.attachShader(prog, vs);
+  gl.attachShader(prog, fs);
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return false;
+  gl.useProgram(prog);
+  uSize = gl.getUniformLocation(prog, 'uSize');
+
+  tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+  posBuf = gl.createBuffer();
+  uvBuf = gl.createBuffer();
+  idxBuf = gl.createBuffer();
+  locPos = gl.getAttribLocation(prog, 'aPos');
+  locUv = gl.getAttribLocation(prog, 'aUv');
+  gl.enableVertexAttribArray(locPos);
+  return true;
+}
+
+/** 网格：位置按舞台像素，UV 按 object-fit: cover 的裁切关系算，静止时和 <img> 完全重合。 */
+function buildMesh(): void {
+  if (!gl || !W.value || !H.value) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const el = canvas.value;
   if (!el) return;
-  const size = Math.max(48, h.r * 2 * W.value);
-  if (h.type === 'wobble') {
-    const a = s.a;
-    const dx = 0;
-    const dy = -a * size * 0.03;
-    const sc = 1 + a * 0.22;
-    el.style.transform = `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0) scale(${sc.toFixed(4)}, ${sc.toFixed(4)})`;
-  } else {
-    const ax = h.ax ?? 0;
-    const ay = h.ay ?? -1;
-    const travel = s.manual * size * 0.2;
-    el.style.transform = `translate3d(${(ax * travel).toFixed(2)}px, ${(ay * travel).toFixed(2)}px, 0)`;
+  el.width = Math.round(W.value * dpr);
+  el.height = Math.round(H.value * dpr);
+  el.style.width = `${W.value}px`;
+  el.style.height = `${H.value}px`;
+
+  cols = 32;
+  rows = Math.max(16, Math.min(56, Math.round((cols * H.value) / Math.max(1, W.value))));
+  const n = (cols + 1) * (rows + 1);
+  basePos = new Float32Array(n * 2);
+  positions = new Float32Array(n * 2);
+  uvs = new Float32Array(n * 2);
+
+  const nw = img?.naturalWidth || W.value;
+  const nh = img?.naturalHeight || H.value;
+  const scale = Math.max(W.value / nw, H.value / nh);
+  const dw = nw * scale;
+  const dh = nh * scale;
+  const ox = (W.value - dw) / 2;
+  const oy = (H.value - dh) / 2;
+
+  const idx: number[] = [];
+  for (let j = 0; j <= rows; j += 1) {
+    for (let i = 0; i <= cols; i += 1) {
+      const k = j * (cols + 1) + i;
+      const px = (i / cols) * W.value;
+      const py = (j / rows) * H.value;
+      basePos[k * 2] = px;
+      basePos[k * 2 + 1] = py;
+      uvs[k * 2] = (px - ox) / dw;
+      uvs[k * 2 + 1] = (py - oy) / dh;
+    }
   }
+  for (let j = 0; j < rows; j += 1) {
+    for (let i = 0; i < cols; i += 1) {
+      const a = j * (cols + 1) + i;
+      idx.push(a, a + 1, a + cols + 1, a + 1, a + cols + 2, a + cols + 1);
+    }
+  }
+  indexCount = idx.length;
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, uvBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, uvs, gl.STATIC_DRAW);
+  gl.viewport(0, 0, el.width, el.height);
+}
+
+function uploadTexture(): void {
+  if (!gl || !img || !img.naturalWidth) return;
+  if (texSrc === img.src && texReady) return;
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+  texSrc = img.src;
+  texReady = true;
+}
+
+/** 一帧：按选区权重算顶点位移，上传，画。 */
+function draw(): void {
+  if (!gl || !prog || !basePos || !positions || !uvs) return;
+  const size = Math.min(W.value, H.value);
+  const amp = props.strength;
+
+  for (let k = 0; k < basePos.length / 2; k += 1) {
+    const px = basePos[k * 2];
+    const py = basePos[k * 2 + 1];
+    let x = px;
+    let y = py;
+
+    for (const h of props.hotspots) {
+      const s = springOf(h.id);
+      if (
+        Math.abs(s.dep) < 0.0005 &&
+        Math.abs(s.ox) < 0.05 &&
+        Math.abs(s.oy) < 0.05 &&
+        Math.abs(s.shx) < 0.002 &&
+        Math.abs(s.shy) < 0.002
+      ) {
+        continue;
+      }
+      const cx = h.x * W.value;
+      const cy = h.y * H.value;
+      const R = Math.max(24, h.r * W.value * 0.6);
+      const dx = x - cx;
+      const dy = y - cy;
+      const w = Math.exp(-(dx * dx + dy * dy) / (R * R));
+      if (w < 0.002) continue;
+      // 捏：把顶点往选区中心拉；平移；随机推
+      const f = 1 - s.dep * w;
+      x = cx + dx * f + s.ox * w;
+      y = cy + dy * f + s.oy * w;
+      x += s.shx * R * 0.34 * w;
+      y += s.shy * R * 0.34 * w;
+    }
+
+    positions[k * 2] = Math.max(0, Math.min(W.value, x));
+    positions[k * 2 + 1] = Math.max(0, Math.min(H.value, y));
+  }
+
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, positions, gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(locPos);
+  gl.vertexAttribPointer(locPos, 2, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, uvBuf);
+  gl.enableVertexAttribArray(locUv);
+  gl.vertexAttribPointer(locUv, 2, gl.FLOAT, false, 0, 0);
+  gl.uniform2f(uSize, W.value, H.value);
+  gl.drawElements(gl.TRIANGLES, indexCount, gl.UNSIGNED_SHORT, 0);
+}
+
+/* ---------- 弹簧 ---------- */
+
+function stepSpring(value: number, vel: number, target: number, k: number, d: number): [number, number] {
+  const v = vel + (target - value) * k;
+  const nv = v * d;
+  return [value + nv, nv];
 }
 
 function frame(now: number): void {
   raf = 0;
+  if (!gl || !texReady) return;
   const dt = last ? Math.min(0.05, Math.max(0, (now - last) / 1000)) : 0.016;
   last = now;
+  const steps = Math.max(1, Math.min(3, Math.round(dt / (1 / 60))));
   let alive = false;
 
   for (const h of props.hotspots) {
     const s = springOf(h.id);
-    if (h.type === 'wobble') {
-      s.va += -s.a * 62 * dt;
-      s.va *= Math.exp(-dt * 4.2);
-      s.a += s.va * dt;
-      if (Math.abs(s.a) > 0.0008 || Math.abs(s.va) > 0.0008) alive = true;
-      else {
-        s.a = 0;
-        s.va = 0;
+    for (let i = 0; i < steps; i += 1) {
+      if (h.type === 'thrust') {
+        if (props.playing && !s.dragging) s.phase += (1 / 60) * Math.PI * 2 * 1.1;
+        const R = Math.max(24, h.r * W.value * 0.6);
+        const auto = props.playing && !s.dragging ? Math.sin(s.phase) * R * 0.55 : 0;
+        const total = auto + s.manual;
+        s.oxT = (h.ax ?? 0) * total;
+        s.oyT = (h.ay ?? -1) * total;
+        s.manual *= 0.9;
+      } else {
+        s.oxT = 0;
+        s.oyT = 0;
       }
-      applyTransform(h, s);
-    } else {
-      if (props.playing && !s.dragging) s.phase += dt * Math.PI * 2 * 1.15;
-      const oscillate = props.playing && !s.dragging ? Math.sin(s.phase) * 0.5 : 0;
-      const target = s.dragging ? s.manual : s.manual * 0.9;
-      s.manual = target;
-      const total = s.manual + oscillate;
-      const el = layers.get(h.id);
-      if (el) {
-        const ax = h.ax ?? 0;
-        const ay = h.ay ?? -1;
-        const size = Math.max(48, h.r * 2 * W.value);
-        const travel = total * size * 0.2;
-        el.style.transform = `translate3d(${(ax * travel).toFixed(2)}px, ${(ay * travel).toFixed(2)}px, 0)`;
-      }
-      if (props.playing || Math.abs(s.manual) > 0.001) alive = true;
+
+      [s.dep, s.depV] = stepSpring(s.dep, s.depV, s.depT, 0.16, 0.8);
+      [s.ox, s.oxV] = stepSpring(s.ox, s.oxV, s.oxT, 0.16, 0.8);
+      [s.oy, s.oyV] = stepSpring(s.oy, s.oyV, s.oyT, 0.16, 0.8);
+      s.shxV += -s.shx * 0.1;
+      s.shxV *= 0.9;
+      s.shx += s.shxV;
+      s.shyV += -s.shy * 0.1;
+      s.shyV *= 0.9;
+      s.shy += s.shyV;
+    }
+    if (
+      Math.abs(s.dep) > 0.0006 ||
+      Math.abs(s.ox) > 0.05 ||
+      Math.abs(s.oy) > 0.05 ||
+      Math.abs(s.shx) > 0.002 ||
+      Math.abs(s.shy) > 0.002 ||
+      (h.type === 'thrust' && props.playing)
+    ) {
+      alive = true;
     }
   }
 
+  draw();
   if (alive) raf = requestAnimationFrame(frame);
-  else last = 0;
+  else {
+    last = 0;
+    draw();
+  }
 }
 
 function wake(): void {
@@ -175,7 +342,14 @@ function wake(): void {
   raf = requestAnimationFrame(frame);
 }
 
-/* ---------- 自动触发 ---------- */
+/** 自动：随机横推一把，参考里的 _ddKick。 */
+function kick(id: string, power = 1): void {
+  const s = springOf(id);
+  const sg = () => (Math.random() < 0.5 ? -1 : 1) * (0.55 + Math.random() * 0.45);
+  s.shxV += Math.max(-1.2, Math.min(1.2, sg() * 0.5 * Math.max(0.15, power) * props.strength));
+  s.shyV += Math.max(-1.2, Math.min(1.2, sg() * 0.5 * Math.max(0.15, power) * props.strength));
+  wake();
+}
 
 function schedule(): void {
   clearTimeout(autoTimer);
@@ -186,8 +360,7 @@ function schedule(): void {
   const sec = Math.max(2, props.interval || 9);
   autoTimer = window.setTimeout(() => {
     if (!document.hidden && !props.editable) {
-      const target = wobbles[Math.floor(Math.random() * wobbles.length)];
-      kick(target.id, 1);
+      kick(wobbles[Math.floor(Math.random() * wobbles.length)].id, 1);
     }
     schedule();
   }, sec * 1000 * (0.75 + Math.random() * 0.5));
@@ -195,7 +368,7 @@ function schedule(): void {
 
 /* ---------- 指针 ---------- */
 
-let drag: { id: string; startX: number; startY: number; moved: boolean; ox: number; oy: number } | null = null;
+let drag: { id: string; startX: number; startY: number; ox: number } | null = null;
 
 function pointOf(event: PointerEvent): { x: number; y: number } {
   const rect = box.value?.getBoundingClientRect();
@@ -231,14 +404,16 @@ function onSurfaceDown(event: PointerEvent): void {
   }
   const hit = hitTest(p.x, p.y);
   if (!hit) return;
+  const s = springOf(hit.id);
   if (hit.type === 'thrust') {
-    const s = springOf(hit.id);
     s.dragging = true;
-    drag = { id: hit.id, startX: p.x, startY: p.y, moved: false, ox: s.manual, oy: 0 };
-    wake();
+    drag = { id: hit.id, startX: p.x, startY: p.y, ox: s.manual };
   } else {
-    kick(hit.id, 0.9);
+    // 按下去捏一下，等 pointerup 松手弹回
+    s.depT = Math.min(0.45, 0.3 * props.strength);
+    s.dep = s.depT * 0.6;
   }
+  wake();
 }
 
 function onSurfaceMove(event: PointerEvent): void {
@@ -249,32 +424,29 @@ function onSurfaceMove(event: PointerEvent): void {
   const s = springOf(h.id);
   const ax = h.ax ?? 0;
   const ay = h.ay ?? -1;
-  const size = Math.max(48, h.r * 2 * W.value);
+  const R = Math.max(24, h.r * W.value * 0.6);
   const proj = (p.x - drag.startX) * ax + (p.y - drag.startY) * ay;
-  s.manual = Math.max(-1.6, Math.min(1.6, drag.ox + proj / (size * 0.2)));
-  drag.moved = true;
+  s.manual = Math.max(-1.6, Math.min(1.6, drag.ox + proj / Math.max(1, R * 0.5)));
   wake();
 }
 
 function onSurfaceUp(): void {
-  if (drag) {
-    const s = springOf(drag.id);
+  for (const s of springs.values()) {
+    s.depT = 0;
     s.dragging = false;
-    drag = null;
-    // 松手后由每帧的衰减把手动位移收回 0，自动往复接手。
-    wake();
   }
+  drag = null;
+  wake();
 }
 
-/* ---------- 编辑器：拖标记 ---------- */
+/* ---------- 编辑器拖标记 ---------- */
 
 function onMarkerDown(event: PointerEvent, h: VoiceHotspot): void {
   if (!props.editable) return;
   emit('update:selected', h.id);
   const p = pointOf(event);
-  const marker = event.currentTarget as HTMLElement;
-  marker.setPointerCapture?.(event.pointerId);
-  drag = { id: h.id, startX: p.x, startY: p.y, moved: false, ox: h.x, oy: h.y };
+  (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+  drag = { id: h.id, startX: p.x, startY: p.y, ox: h.x };
   event.preventDefault();
 }
 
@@ -282,36 +454,69 @@ function onMarkerMove(event: PointerEvent): void {
   if (!drag || !props.editable) return;
   const p = pointOf(event);
   emit('move', drag.id, Math.min(1, Math.max(0, p.x / W.value)), Math.min(1, Math.max(0, p.y / H.value)));
-  if (Math.abs(p.x - drag.startX) + Math.abs(p.y - drag.startY) > 3) drag.moved = true;
 }
 
 function onMarkerUp(event: PointerEvent): void {
   if (!drag) return;
-  const marker = event.currentTarget as HTMLElement;
-  marker.releasePointerCapture?.(event.pointerId);
+  (event.currentTarget as HTMLElement).releasePointerCapture?.(event.pointerId);
   drag = null;
 }
 
-/* ---------- 尺寸 ---------- */
+/* ---------- 生命周期 ---------- */
+
+function markerStyle(h: VoiceHotspot): Record<string, string> {
+  const size = Math.max(48, h.r * 2 * W.value);
+  return {
+    left: `${(h.x * W.value).toFixed(1)}px`,
+    top: `${(h.y * H.value).toFixed(1)}px`,
+    width: `${size.toFixed(1)}px`,
+    height: `${size.toFixed(1)}px`,
+    marginLeft: `${(-size / 2).toFixed(1)}px`,
+    marginTop: `${(-size / 2).toFixed(1)}px`,
+  };
+}
 
 function measure(): void {
   const rect = box.value?.getBoundingClientRect();
   if (!rect || !rect.width || !rect.height) return;
+  const changed = Math.abs(rect.width - W.value) > 0.5 || Math.abs(rect.height - H.value) > 0.5;
   W.value = rect.width;
   H.value = rect.height;
+  if (changed) {
+    buildMesh();
+    wake();
+  }
 }
 
-function onLoad(event: Event): void {
-  const img = event.target as HTMLImageElement;
-  natural.value = { w: img.naturalWidth, h: img.naturalHeight };
-  measure();
+function loadImage(): void {
+  if (!props.src) return;
+  texReady = false;
+  texSrc = '';
+  if (gl) {
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+  }
+  const el = new Image();
+  el.onload = () => {
+    img = el;
+    buildMesh();
+    uploadTexture();
+    wake();
+  };
+  el.src = props.src;
 }
 
 let observer: ResizeObserver | null = null;
 
 onMounted(() => {
   reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+  failed = !setupGL();
+  if (failed) {
+    console.warn('[留声] 局部动效不可用：这台设备没有 WebGL');
+    return;
+  }
   measure();
+  loadImage();
   if (typeof ResizeObserver !== 'undefined' && box.value) {
     observer = new ResizeObserver(() => measure());
     observer.observe(box.value);
@@ -324,7 +529,15 @@ onBeforeUnmount(() => {
   cancelAnimationFrame(raf);
   raf = 0;
   observer?.disconnect();
+  gl?.getExtension('WEBGL_lose_context')?.loseContext();
 });
+
+watch(
+  () => props.src,
+  () => {
+    loadImage();
+  },
+);
 
 watch(
   () => [props.interval, props.editable, props.hotspots.length],
@@ -343,14 +556,8 @@ defineExpose({ kick, wake });
 
 <template>
   <div ref="box" class="bba-local">
-    <img v-if="src" class="bba-local-img" :src="src" alt="" decoding="async" @load="onLoad" />
-    <div
-      v-for="h in hotspots"
-      :key="h.id"
-      :ref="el => setLayer(h.id, el)"
-      class="bba-local-patch"
-      :style="patchStyle(h)"
-    />
+    <img v-if="src" class="bba-local-img" :src="src" alt="" decoding="async" />
+    <canvas ref="canvas" class="bba-local-canvas" />
     <div
       class="bba-local-surface"
       @pointerdown="onSurfaceDown"
@@ -388,31 +595,30 @@ defineExpose({ kick, wake });
   isolation: isolate;
 }
 .bba-local-img {
-  z-index: 0;
   position: absolute;
   inset: 0;
+  z-index: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
 }
-.bba-local-patch {
-  z-index: 1;
-  position: absolute;
-  pointer-events: none;
-  will-change: transform;
-  transform-origin: 50% 50%;
-  background-repeat: no-repeat;
-}
-.bba-local-surface {
-  z-index: 2;
+.bba-local-canvas {
   position: absolute;
   inset: 0;
+  z-index: 1;
+  display: block;
+  pointer-events: none;
+}
+.bba-local-surface {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
   cursor: crosshair;
 }
 .bba-local-marker {
-  z-index: 3;
   position: absolute;
+  z-index: 3;
   border-radius: 50%;
   border: 1.5px dashed rgba(255, 255, 255, 0.75);
   background: radial-gradient(circle at 50% 40%, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.02));
