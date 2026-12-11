@@ -9,10 +9,10 @@ import { clearLegacyThumbs, kvDel, kvGet, kvSet } from './core/db';
 import { checkForUpdate } from './core/update';
 import { allSkins, ensureSkin, registerSkin } from './theme/skins';
 import { album, refreshAlbum } from './state/album';
-import { ensureScrollsLoaded, exportScrollWorks, scroll } from './state/scroll';
+import { ensureScrollsLoaded, exportScrollWorks, renameWorkChatId, scroll } from './state/scroll';
 import { loadVoiceWorks, voice } from './state/voice';
 import { bindScrollFloorButtons } from './ui/floorAction';
-import { closeAlbum, openAlbum, openScroll, openVoice, toggleAlbum, ui } from './ui/uiState';
+import { closeAlbum, openAlbum, openScroll, openVoice, showToast, toggleAlbum, ui } from './ui/uiState';
 
 declare global {
   interface Window {
@@ -251,6 +251,17 @@ function mount(): Runtime {
 
   const stopEntryWatch = watch(() => settings.entryMenu, () => syncMenu(), { immediate: true });
   disposers.push(() => stopEntryWatch());
+
+  // LogManager 里改名后广播一次，画卷这边把作品的 chatId 原地换成新名字。
+  // 不这么做的话，改名后作品详情还写着旧档名，点「打开」也找不到那个档。
+  const onChatRenamed = (event: Event): void => {
+    const detail = (event as CustomEvent<{ oldName?: string; newName?: string }>).detail;
+    if (!detail?.oldName || !detail?.newName) return;
+    const changed = renameWorkChatId(detail.oldName, detail.newName);
+    if (changed) showToast(`画卷已同步：${changed} 本作品改绑到「${detail.newName}」`, 'success', 5000);
+  };
+  hostWindow.addEventListener('st-logmanager:chat-renamed', onChatRenamed);
+  disposers.push(() => hostWindow.removeEventListener('st-logmanager:chat-renamed', onChatRenamed));
 
   const updateTimer = setTimeout(() => {
     if (!settings.autoUpdate) return;

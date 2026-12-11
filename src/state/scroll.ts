@@ -2,7 +2,7 @@ import { computed, reactive } from 'vue';
 import { coverPathFromSrc, imageSrc, isUploadedCover } from '../core/cover';
 import { extractPageTexts } from '../core/dialogue';
 import { kvGet, kvGetStrict, kvSet, kvSetStrict } from '../core/db';
-import { currentCharacterAvatar, currentCharacterName, currentChatId, currentIsGroup } from '../core/env';
+import { currentCharacterAvatar, currentCharacterName, currentChatId, currentIsGroup, getSTContext } from '../core/env';
 import { FOLDER_PREFIX, deleteImage, getImageMeta, listGallery } from '../core/images';
 import {
   generateFromRecipe,
@@ -175,6 +175,23 @@ export function workPageSize(recipe: ScrollRecipe): { width: number; height: num
   const height = Number(recipe.height);
   if (!Number.isFinite(width) || !Number.isFinite(height) || width < 64 || height < 64) return null;
   return { width: Math.round(width), height: Math.round(height) };
+}
+
+/**
+ * 老作品（0.15.43 之前建的）没有 avatar 字段，跳档时只能按「角色的当前档」猜，
+ * 一旦目标档不是那个角色的最后一个存档就跳错。这里按作品记下的角色名补回头像。
+ */
+function avatarForCharacter(name: string): string {
+  if (!name) return '';
+  try {
+    const ctx = getSTContext();
+    const list = ctx?.characters;
+    if (!Array.isArray(list)) return '';
+    const found = list.find((item: any) => String(item?.name || '') === name);
+    return String(found?.avatar || '');
+  } catch {
+    return '';
+  }
 }
 
 /** 作品详情/确认面板显示用：固定尺寸显示像素，否则显示百宝绘的方向。 */
@@ -796,7 +813,7 @@ function normalizeWork(raw: any): ScrollWork | null {
   return {
     id: asString(raw.id) || uid('scroll'),
     chatId: asString(raw.chatId, 'local') || 'local',
-    avatar: asString(raw.avatar) || undefined,
+    avatar: asString(raw.avatar) || avatarForCharacter(asString(raw.character)) || undefined,
     isGroup: raw.isGroup === true ? true : undefined,
     character: asString(raw.character).trim() || '未命名角色',
     title,
@@ -810,6 +827,23 @@ function normalizeWork(raw: any): ScrollWork | null {
     createdAt: asNumber(raw.createdAt, Date.now()),
     updatedAt: asNumber(raw.updatedAt, Date.now()),
   };
+}
+
+/**
+ * LogManager 里把聊天档改名后，画卷作品记的还是旧文件名。
+ * 收到它的广播就原地换绑（作品、话、页路径都不动，只改 chatId）。
+ */
+export function renameWorkChatId(oldName: string, newName: string): number {
+  if (!oldName || !newName || oldName === newName) return 0;
+  let changed = 0;
+  for (const work of scroll.works) {
+    if (work.chatId === oldName) {
+      work.chatId = newName;
+      changed += 1;
+    }
+  }
+  if (changed) persistScrollCatalog();
+  return changed;
 }
 
 export function exportScrollWorks(): ScrollWork[] {

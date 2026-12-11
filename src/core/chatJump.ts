@@ -25,9 +25,12 @@ function ctxAny(): any {
  * - `STLogManager.openChat`：把 char.chat 指过去再选角色，一次加载到位（最省一次请求）。
  * - `STCatalog.jumpTo`：会先把没加载的楼层取出来，还能被阅读器（ST-PageRed）接管。
  */
-function logManagerApi(): { openChat?: (chatId: string, opts?: any) => Promise<boolean> } | null {
+function logManagerApi(): {
+  jumpToChat?: (chatId: string, opts?: any) => Promise<boolean>;
+  openChat?: (chatId: string, opts?: any) => Promise<boolean>;
+} | null {
   const api = (hostWindow as any).STLogManager;
-  return api && typeof api.openChat === 'function' ? api : null;
+  return api && (typeof api.jumpToChat === 'function' || typeof api.openChat === 'function') ? api : null;
 }
 
 function catalogApi(): { jumpTo?: (mesId: number, opts?: any) => Promise<boolean> | boolean } | null {
@@ -105,8 +108,16 @@ export async function openChatById(chatId: string, avatar?: string, isGroup = fa
   }
 
   const ctx = ctxAny();
-  // 1) LogManager 有对外接口就交给它：它一次加载就到目标档，不浪费一次默认档。
+  // 1) 整条跳转流程交给 LogManager：它的切档遮罩动画、20s 看门狗和落地校验
+  //    都比相册自己写可靠。相册这边只发一个请求，不再自己调 ST 的切档接口。
   const lm = logManagerApi();
+  if (lm?.jumpToChat) {
+    try {
+      if (await lm.jumpToChat(chatId, { avatar, isGroup })) return true;
+    } catch {
+      /* 落到它的轻量接口 */
+    }
+  }
   if (lm?.openChat) {
     try {
       if (await lm.openChat(chatId, { avatar })) return true;
@@ -173,7 +184,8 @@ export async function openChatAtFloor(
   if (!same) {
     const opened = await openChatById(chatId, avatar, isGroup);
     if (!opened) return false;
-    await waitForChatChange();
+    // LogManager 的 jumpToChat 已经等落地了；再等一次 CHAT_CHANGED 会白等 12 秒。
+    if (currentChatId() !== chatId) await waitForChatChange();
   }
   // 相册是全屏浮层（fixed inset:0 z-index:100000）。不收起来的话，
   // 滚动的是它背后的聊天，用户看到的就是「点了没反应」。
