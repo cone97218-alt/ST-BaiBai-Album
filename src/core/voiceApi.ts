@@ -316,6 +316,8 @@ export async function generateVoiceBackgrounds(options: {
   artistId?: string;
   /** 张数 1–6；缺省 3。 */
   pages?: number;
+  /** 这次出图的额外要求，接在构图提示后面。 */
+  note?: string;
   /** 自定义画幅；宽高都必须是 64 的倍数、256–2048。 */
   width?: number;
   height?: number;
@@ -337,7 +339,7 @@ export async function generateVoiceBackgrounds(options: {
       maxPages: count,
       size: 'landscape',
       group,
-      note: `【留声背景】${LAYOUT_NOTE[options.layout]}`,
+      note: `【留声背景】${LAYOUT_NOTE[options.layout]}${options.note ? `\n【这次的额外要求】${options.note}` : ''}`,
       save: true,
     },
     {

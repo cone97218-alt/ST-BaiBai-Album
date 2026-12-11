@@ -44,6 +44,8 @@ export interface AlbumSettings {
   voiceArtistId: string;
   /** 留声：背景图张数。 */
   voiceBgCount: number;
+  /** 留声：背景要求，写进出图提示词的额外说明。 */
+  voiceBgNote: string;
   /** 留声：背景图画幅（宽 × 高，64 的倍数）。 */
   voiceBgWidth: number;
   voiceBgHeight: number;
@@ -100,6 +102,7 @@ export const DEFAULT_SETTINGS: AlbumSettings = {
   voicePresetId: '',
   voiceArtistId: '',
   voiceBgCount: 3,
+  voiceBgNote: '',
   voiceBgWidth: 1344,
   voiceBgHeight: 768,
   voiceContextMessages: 3,
@@ -173,6 +176,7 @@ export async function loadSettings(): Promise<void> {
       if (!Number.isFinite(n)) return fallback;
       return Math.min(2048, Math.max(256, Math.round(n / 64) * 64));
     };
+    settings.voiceBgNote = typeof settings.voiceBgNote === 'string' ? settings.voiceBgNote.slice(0, 200) : '';
     settings.voiceBgWidth = snap(settings.voiceBgWidth, DEFAULT_SETTINGS.voiceBgWidth);
     settings.voiceBgHeight = snap(settings.voiceBgHeight, DEFAULT_SETTINGS.voiceBgHeight);
     const context = Number(settings.voiceContextMessages);

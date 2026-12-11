@@ -473,6 +473,7 @@ async function runBackgrounds(work: VoiceWork, auto = false): Promise<void> {
       presetId: preset.id,
       artistId: settings.voiceArtistId || undefined,
       pages: settings.voiceBgCount,
+      note: settings.voiceBgNote,
       width: settings.voiceBgWidth,
       height: settings.voiceBgHeight,
       signal: busyController.signal,
@@ -867,6 +868,15 @@ onBeforeUnmount(() => {
               />
             </label>
           </div>
+          <label class="bba-voice-bg-note">
+            <span>背景要求</span>
+            <input
+              v-model="settings.voiceBgNote"
+              type="text"
+              maxlength="200"
+              placeholder="可选，例如：器官特写 / 只看手 / 俯视 / 雨夜霓虹"
+            />
+          </label>
           <div v-if="isCustomSize" class="bba-voice-custom-size bba-voice-custom-size-create">
             <span>自定义</span>
             <input
@@ -890,7 +900,7 @@ onBeforeUnmount(() => {
           </div>
         </section>
 
-        <section class="bba-voice-panel">
+        <section class="bba-voice-panel bba-voice-bg-panel">
           <button type="button" class="bba-voice-panel-head" @click="togglePanel('fx')">
             <span>04 · 动效</span>
             <span class="bba-voice-panel-head-right">
@@ -1230,6 +1240,15 @@ onBeforeUnmount(() => {
                 />
               </div>
             </div>
+            <label class="bba-voice-bg-note bba-voice-bg-note-dialog">
+              <span>背景要求</span>
+              <input
+                v-model="settings.voiceBgNote"
+                type="text"
+                maxlength="200"
+                placeholder="可选，例如：器官特写 / 只看手 / 俯视"
+              />
+            </label>
             <div class="bba-voice-confirm-actions">
               <button type="button" class="bba-voice-ghost" @click="bgConfirm = false">先不</button>
               <button type="button" class="bba-voice-primary" @click="generateBackgrounds">开始出图</button>
@@ -2170,6 +2189,34 @@ onBeforeUnmount(() => {
 .bba-voice-confirm-options :deep(.bba-select) {
   flex: 1;
   min-width: 0;
+}
+.bba-voice-bg-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 9px;
+  font-size: 11px;
+  color: var(--bba-dim);
+}
+.bba-voice-bg-note > span {
+  flex: none;
+  width: 54px;
+}
+.bba-voice-bg-note input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 3px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--bba-panel-border);
+  background: var(--bba-panel-solid);
+  color: var(--bba-text);
+  font: inherit;
+  font-size: 11px;
+}
+.bba-voice-bg-note-dialog {
+  margin: 0 0 12px;
 }
 .bba-voice-custom-size {
   display: flex;
