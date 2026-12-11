@@ -177,6 +177,11 @@ function setBgSize(value: string): void {
   settings.voiceBgHeight = found.height;
 }
 
+function clampBgCount(): void {
+  const n = Number(settings.voiceBgCount);
+  settings.voiceBgCount = Number.isFinite(n) ? Math.min(20, Math.max(1, Math.round(n))) : 3;
+}
+
 function clampBgSize(): void {
   const snap = (value: number, fallback: number) => {
     if (!Number.isFinite(value)) return fallback;
@@ -230,6 +235,14 @@ const localStageRef = ref<InstanceType<typeof VoiceLocalStage>>();
 const wobbleRef = ref<InstanceType<typeof VoiceWobble>>();
 const linesEl = ref<HTMLElement>();
 const bgConfirm = ref(false);
+const bgMode = ref<'replace' | 'append'>('replace');
+const bgFrom = ref(1);
+const bgTo = ref(1);
+function openBgDialog(): void {
+  bgFrom.value = 1;
+  bgTo.value = Math.max(1, lines.value.length);
+  bgConfirm.value = true;
+}
 const editorOpen = ref(false);
 const chromeVisible = ref(false);
 const linesOpen = ref(settings.voiceLinesOpen);
@@ -433,7 +446,11 @@ async function generate(): Promise<void> {
   }
 }
 
-async function runBackgrounds(work: VoiceWork, auto = false): Promise<void> {
+async function runBackgrounds(
+  work: VoiceWork,
+  auto = false,
+  append?: { from: number; to: number },
+): Promise<void> {
   if (!work) return;
   if (voice.busy === 'image') return;
   if (!imageRecipeReady()) {
@@ -463,9 +480,14 @@ async function runBackgrounds(work: VoiceWork, auto = false): Promise<void> {
   busyController = new AbortController();
   if (auto) showToast('文稿已生成，正在后台出背景…', 'info');
   try {
-    const text = work.script.lines.map(line => `${line.speaker}：${line.text}`).join('\n');
+    const all = work.script.lines;
+    const rangeFrom = append ? Math.max(0, Math.min(all.length - 1, append.from)) : 0;
+    const rangeTo = append ? Math.max(rangeFrom, Math.min(all.length - 1, append.to)) : all.length - 1;
+    const slice = all.slice(rangeFrom, rangeTo + 1);
+    const text = slice.map(line => `${line.speaker}：${line.text}`).join('\n');
     const backgrounds = await generateVoiceBackgrounds({
       text,
+      angles: settings.voiceBgAngles,
       title: work.title,
       layout: work.script.layout,
       presetId: preset.id,
@@ -484,9 +506,31 @@ async function runBackgrounds(work: VoiceWork, auto = false): Promise<void> {
               : '正在出图…';
       },
     });
-    updateVoiceWork(work.id, { backgrounds });
-    bgIndex.value = 0;
-    showToast(`背景图已生成 ${backgrounds.length} 张`, 'success');
+    if (append) {
+      // 补充：新图的位置编号是相对“这一段”的，先加回全局句号，再按起点重排。
+      const shifted = backgrounds.map(bg => ({
+        ...bg,
+        ...(bg.from != null ? { from: bg.from + rangeFrom } : {}),
+        ...(bg.to != null ? { to: bg.to + rangeFrom } : {}),
+      }));
+      const merged = [...work.backgrounds, ...shifted]
+        .slice()
+        .sort((a, b) => (a.from ?? Number.MAX_SAFE_INTEGER) - (b.from ?? Number.MAX_SAFE_INTEGER));
+      for (let i = 0; i < merged.length - 1; i += 1) {
+        const from = merged[i].from;
+        if (from == null) continue;
+        const next = merged.slice(i + 1).find(item => item.from != null);
+        const nextFrom = next?.from;
+        if (nextFrom == null) continue;
+        merged[i] = { ...merged[i], to: Math.max(from, nextFrom - 1) };
+      }
+      updateVoiceWork(work.id, { backgrounds: merged });
+      showToast(`补了 ${backgrounds.length} 张，现在共 ${merged.length} 张`, 'success');
+    } else {
+      updateVoiceWork(work.id, { backgrounds });
+      bgIndex.value = 0;
+      showToast(`背景图已生成 ${backgrounds.length} 张`, 'success');
+    }
   } catch (error) {
     if ((error as { name?: string })?.name !== 'AbortError') {
       const message = error instanceof Error ? error.message : String(error);
@@ -502,7 +546,12 @@ async function runBackgrounds(work: VoiceWork, auto = false): Promise<void> {
 
 function generateBackgrounds(): void {
   const work = current.value;
-  if (work) void runBackgrounds(work);
+  if (!work) return;
+  if (bgMode.value === 'append') {
+    void runBackgrounds(work, false, { from: bgFrom.value - 1, to: bgTo.value - 1 });
+    return;
+  }
+  void runBackgrounds(work);
 }
 
 function clearChromeTimer(): void {
@@ -858,13 +907,15 @@ onBeforeUnmount(() => {
               <span>画师串</span>
               <SelectMenu v-model="settings.voiceArtistId" :options="artistOptions" size="sm" />
             </label>
-            <label class="bba-voice-field bba-voice-field-select">
+            <label class="bba-voice-field">
               <span>张数</span>
-              <SelectMenu
-                :model-value="String(settings.voiceBgCount)"
-                :options="bgCountOptions"
-                size="sm"
-                @update:model-value="settings.voiceBgCount = Number($event)"
+              <input
+                v-model.number="settings.voiceBgCount"
+                type="number"
+                min="1"
+                max="20"
+                step="1"
+                @change="clampBgCount"
               />
             </label>
             <label class="bba-voice-field bba-voice-field-select">
@@ -886,6 +937,12 @@ onBeforeUnmount(() => {
               placeholder="可选，例如：器官特写 / 只看手 / 俯视 / 雨夜霓虹"
             />
           </label>
+          <div class="bba-voice-auto">
+            <label>
+              <input v-model="settings.voiceBgAngles" type="checkbox" />
+              同一场景多角度（同一场景可出 2–3 张不同景别）
+            </label>
+          </div>
           <div v-if="isCustomSize" class="bba-voice-custom-size bba-voice-custom-size-create">
             <span>自定义</span>
             <input
@@ -1157,7 +1214,7 @@ onBeforeUnmount(() => {
             type="button"
             class="bba-voice-chip"
             :disabled="voice.busy === 'image'"
-            @click="bgConfirm = true"
+            @click="openBgDialog"
           >
             <Icon name="imagePlus" :size="14" />
             {{ voice.busy === 'image' ? '出图中' : '背景' }}
@@ -1193,8 +1250,31 @@ onBeforeUnmount(() => {
 
         <div v-if="bgConfirm" class="bba-voice-confirm" @click.self="bgConfirm = false">
           <div class="bba-voice-confirm-card">
-            <strong>生成 {{ settings.voiceBgCount }} 张背景？</strong>
+            <strong>{{ bgMode === 'append' ? `补充 ${settings.voiceBgCount} 张？` : `生成 ${settings.voiceBgCount} 张背景？` }}</strong>
             <p>用柏宝绘的图片预设和画师串出图，可能消耗额度；图会存进柏宝绘图库的「留声_{{ current.title }}」目录。</p>
+            <div class="bba-voice-confirm-mode">
+              <button
+                type="button"
+                :class="{ 'is-on': bgMode === 'replace' }"
+                @click="bgMode = 'replace'"
+              >
+                重出全部
+              </button>
+              <button
+                type="button"
+                :class="{ 'is-on': bgMode === 'append' }"
+                @click="bgMode = 'append'"
+              >
+                补充几张
+              </button>
+            </div>
+            <div v-if="bgMode === 'append'" class="bba-voice-confirm-range">
+              <span>只补第</span>
+              <input v-model.number="bgFrom" type="number" min="1" :max="lines.length" />
+              <span>到</span>
+              <input v-model.number="bgTo" type="number" min="1" :max="lines.length" />
+              <span>句</span>
+            </div>
             <div class="bba-voice-confirm-options">
               <label>
                 <span>图片预设</span>
@@ -1206,11 +1286,13 @@ onBeforeUnmount(() => {
               </label>
               <label>
                 <span>张数</span>
-                <SelectMenu
-                  :model-value="String(settings.voiceBgCount)"
-                  :options="bgCountOptions"
-                  size="sm"
-                  @update:model-value="settings.voiceBgCount = Number($event)"
+                <input
+                  v-model.number="settings.voiceBgCount"
+                  type="number"
+                  min="1"
+                  max="20"
+                  step="1"
+                  @change="clampBgCount"
                 />
               </label>
               <label>
@@ -1252,6 +1334,12 @@ onBeforeUnmount(() => {
                 placeholder="可选，例如：器官特写 / 只看手 / 俯视"
               />
             </label>
+            <div class="bba-voice-auto">
+              <label>
+                <input v-model="settings.voiceBgAngles" type="checkbox" />
+                同一场景多角度（同一场景可出 2–3 张不同景别）
+              </label>
+            </div>
             <div class="bba-voice-confirm-actions">
               <button type="button" class="bba-voice-ghost" @click="bgConfirm = false">先不</button>
               <button type="button" class="bba-voice-primary" @click="generateBackgrounds">开始出图</button>
@@ -2162,6 +2250,46 @@ onBeforeUnmount(() => {
   font-size: 12px;
   line-height: 1.6;
   color: var(--bba-dim);
+}
+.bba-voice-confirm-mode {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(var(--bba-ink-rgb), 0.05);
+  margin-bottom: 12px;
+}
+.bba-voice-confirm-mode button {
+  all: unset;
+  padding: 5px 14px;
+  border-radius: 8px;
+  font-size: 11px;
+  color: var(--bba-dim);
+  cursor: pointer;
+}
+.bba-voice-confirm-mode button.is-on {
+  background: var(--bba-accent);
+  color: #1b1216;
+  font-weight: 600;
+}
+.bba-voice-confirm-range {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+  font-size: 11.5px;
+  color: var(--bba-dim);
+}
+.bba-voice-confirm-range input {
+  width: 64px;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 3px 7px;
+  border-radius: 8px;
+  border: 1px solid var(--bba-panel-border);
+  background: var(--bba-panel-solid);
+  color: var(--bba-text);
+  font: inherit;
+  font-size: 11px;
 }
 .bba-voice-confirm-options {
   display: flex;

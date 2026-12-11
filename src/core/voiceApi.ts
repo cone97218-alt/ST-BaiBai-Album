@@ -325,6 +325,8 @@ export async function generateVoiceBackgrounds(options: {
   pages?: number;
   /** 这次出图的额外要求，接在构图提示后面。 */
   note?: string;
+  /** 同一场景多角度。 */
+  angles?: boolean;
   /** 自定义画幅；宽高都必须是 64 的倍数、256–2048。 */
   width?: number;
   height?: number;
@@ -335,9 +337,12 @@ export async function generateVoiceBackgrounds(options: {
   if (typeof fn !== 'function') throw new Error('柏宝绘还没有“从文字出图”的接口，请先更新到 0.6.7+');
   const group = `留声_${String(options.title || '未命名').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40)}`;
   const rawCount = Number(options.pages);
-  const count = Number.isFinite(rawCount) ? Math.min(6, Math.max(1, Math.round(rawCount))) : 3;
+  const count = Number.isFinite(rawCount) ? Math.min(20, Math.max(1, Math.round(rawCount))) : 3;
+  const angleNote = options.angles
+    ? '\n【多角度】同一个场景如果戏份重，可以拆成 2–3 张，用不同景别和机位（全景 / 特写 / 侧面 / 俯视）；同一场景内的服装、光线、姿势必须一致，只换机位，不要换人换衣服。'
+    : '';
   const extra = options.note ? `\n【这次的额外要求】${options.note}` : '';
-  const baseNote = `【留声背景】${LAYOUT_NOTE[options.layout]}${extra}`;
+  const baseNote = `【留声背景】${LAYOUT_NOTE[options.layout]}${angleNote}${extra}`;
 
   const result = await fn(
     {

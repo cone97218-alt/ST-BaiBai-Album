@@ -42,8 +42,10 @@ export interface AlbumSettings {
   voicePresetId: string;
   /** 留声：背景图画师串 id；空串 = 用用户当前画师串。 */
   voiceArtistId: string;
-  /** 留声：背景图张数。 */
+  /** 留声：背景图张数（1–20）。 */
   voiceBgCount: number;
+  /** 留声：同一场景多角度。 */
+  voiceBgAngles: boolean;
   /** 留声：背景要求，写进出图提示词的额外说明。 */
   voiceBgNote: string;
   /** 留声：背景图画幅（宽 × 高，64 的倍数）。 */
@@ -102,6 +104,7 @@ export const DEFAULT_SETTINGS: AlbumSettings = {
   voicePresetId: '',
   voiceArtistId: '',
   voiceBgCount: 3,
+  voiceBgAngles: false,
   voiceBgNote: '',
   voiceBgWidth: 1344,
   voiceBgHeight: 768,
@@ -169,8 +172,9 @@ export async function loadSettings(): Promise<void> {
     settings.voicePresetId = typeof settings.voicePresetId === 'string' ? settings.voicePresetId : '';
     settings.voiceArtistId = typeof settings.voiceArtistId === 'string' ? settings.voiceArtistId : '';
     settings.voiceBgCount = Number.isFinite(Number(settings.voiceBgCount))
-      ? Math.min(6, Math.max(1, Math.round(Number(settings.voiceBgCount))))
+      ? Math.min(20, Math.max(1, Math.round(Number(settings.voiceBgCount))))
       : DEFAULT_SETTINGS.voiceBgCount;
+    settings.voiceBgAngles = settings.voiceBgAngles === true;
     const snap = (value: unknown, fallback: number): number => {
       const n = Number(value);
       if (!Number.isFinite(n)) return fallback;
