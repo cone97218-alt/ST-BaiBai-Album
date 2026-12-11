@@ -126,6 +126,35 @@ interface TextApi {
       onProgress?: (progress: { phase: string; page?: number; pages?: number }) => void;
     },
   ) => Promise<{ pages: RecipePage[]; plan?: { pages: Array<{ position?: string }> } }>;
+  regeneratePage?: (request: {
+    path: string;
+    artistId?: string;
+    seed?: number;
+    size?: 'portrait' | 'landscape';
+    width?: number;
+    height?: number;
+  }) => Promise<RecipePage>;
+}
+
+/** 单张重画：用这张图自己的侧写提示词重出一张，其他图不动。 */
+export async function regenerateVoiceBackground(
+  path: string,
+  options?: { width?: number; height?: number; artistId?: string },
+): Promise<VoiceBackground> {
+  const fn = api().regeneratePage;
+  if (typeof fn !== 'function') throw new Error('当前柏宝绘不支持单张重画，请更新到 0.4.1+');
+  const page = await fn({
+    path,
+    ...(options?.artistId ? { artistId: options.artistId } : {}),
+    ...(options?.width && options?.height ? { width: options.width, height: options.height } : {}),
+  });
+  return {
+    path: page.path,
+    seed: page.seed,
+    width: page.width,
+    height: page.height,
+    position: page.position || '',
+  };
 }
 
 function api(): TextApi {

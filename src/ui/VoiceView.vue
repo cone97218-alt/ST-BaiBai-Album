@@ -13,6 +13,7 @@ import {
   listImagePresets,
   listVoiceArtists,
   listVoiceTemplates,
+  regenerateVoiceBackground,
   textGenReady,
   type VoiceBackground,
   type VoiceTemplate,
@@ -552,6 +553,36 @@ function generateBackgrounds(): void {
     return;
   }
   void runBackgrounds(work);
+}
+
+async function redrawCurrentBackground(): Promise<void> {
+  const work = current.value;
+  const bg = backgrounds.value[bgIndex.value];
+  if (!work || !bg?.path || voice.busy === 'image') return;
+  voice.busy = 'image';
+  voice.error = '';
+  imageProgress.value = '正在重画这张…';
+  try {
+    const page = await regenerateVoiceBackground(bg.path, {
+      width: bg.width || settings.voiceBgWidth,
+      height: bg.height || settings.voiceBgHeight,
+      artistId: settings.voiceArtistId || undefined,
+    });
+    const next = work.backgrounds.map((item, index) =>
+      index === bgIndex.value
+        ? { ...item, path: page.path, seed: page.seed, width: page.width, height: page.height }
+        : item,
+    );
+    updateVoiceWork(work.id, { backgrounds: next });
+    showToast('这张重画好了', 'success');
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    voice.error = message;
+    showToast(`重画失败：${message}`, 'error', 7000);
+  } finally {
+    voice.busy = '';
+    imageProgress.value = '';
+  }
 }
 
 function clearChromeTimer(): void {
@@ -1377,6 +1408,16 @@ onBeforeUnmount(() => {
             {{ autoBg ? '自动' : '手动' }}
           </button>
         </template>
+        <button
+          v-if="backgrounds.length && bgSrc"
+          type="button"
+          class="bba-voice-pill"
+          :disabled="voice.busy === 'image'"
+          title="用这张图自己的提示词重画一张，其他图不动"
+          @click="redrawCurrentBackground"
+        >
+          重画
+        </button>
         <button
           type="button"
           class="bba-voice-pill"
