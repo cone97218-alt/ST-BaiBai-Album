@@ -5,7 +5,7 @@ import { currentChatId, hostWindow } from '@/core/env';
 import { decodeMask, emptyMask, encodeMask } from '@/core/jellyMask';
 import { getRecipeBackendStatus } from '@/core/recipe';
 import { settings } from '@/core/settings';
-import { voiceStatus } from '@/core/tts';
+import { voiceStatus, openVoicePanel as openVoice, VOICE_MISSING } from '@/core/tts';
 import {
   generateVoiceBackgrounds,
   generateVoiceScript,
@@ -375,13 +375,9 @@ const speakerRows = computed(() =>
   })),
 );
 
-function openPhone(): void {
-  const phone = (hostWindow as any).stIphonie;
-  if (phone && typeof phone.open === 'function') {
-    phone.open('chat');
-    return;
-  }
-  showToast('没有找到 ST-iPhonie（小手机）', 'warning');
+function openVoicePanel(): void {
+  if (openVoice()) return;
+  showToast(VOICE_MISSING, 'warning');
 }
 
 function randomSeed(): number {
@@ -849,7 +845,7 @@ onBeforeUnmount(() => {
           <div class="bba-voice-hero-copy">
             <span class="bba-voice-eyebrow">留声 · 听一段新的</span>
             <h2>今晚想听点什么？</h2>
-            <p>选一个语气，留一句要求。柏宝绘写稿，小手机配音，背景从文字里画出来。</p>
+            <p>选一个语气，留一句要求。柏宝绘写稿，voice 配音，背景从文字里画出来。</p>
           </div>
         </header>
 
@@ -1545,7 +1541,7 @@ onBeforeUnmount(() => {
 
       <div v-if="linesOpen && chromeVisible" ref="linesEl" class="bba-voice-lines">
         <div class="bba-voice-lines-head">
-          <span>台本 · 语种由小手机角色 App 里的设置决定</span>
+          <span>台本 · 语种由 voice 配音页里这个人的设置决定</span>
           <button type="button" class="bba-voice-mini" @click="linesOpen = false">收起</button>
         </div>
         <div class="bba-voice-voices">
@@ -1553,7 +1549,7 @@ onBeforeUnmount(() => {
             {{ row.name }} → {{ row.voiceRole }}
             <em>{{ row.status.ready ? row.status.engine || '可用' : row.status.missing }}</em>
           </span>
-          <button type="button" class="bba-voice-mini" @click="openPhone">打开小手机</button>
+          <button type="button" class="bba-voice-mini" @click="openVoicePanel">去 voice 配角色</button>
         </div>
         <button
           v-for="(line, index) in lines"
