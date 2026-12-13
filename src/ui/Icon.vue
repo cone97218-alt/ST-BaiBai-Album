@@ -10,6 +10,7 @@ const icons: Record<string, string[]> = {
   trash: ['M4 7h16', 'M9 7V4h6v3', 'M6 7l1 13h10l1-13', 'M10 11v6', 'M14 11v6'],
   settings: ['M4 7h10', 'M18 7h2', 'M4 17h2', 'M10 17h10', 'M14 7a2.5 2.5 0 1 0 0 .01', 'M6 17a2.5 2.5 0 1 0 0 .01'],
   refresh: ['M20 12a8 8 0 1 1-2.3-5.6', 'M20 4v5h-5'],
+  undo: ['M4 12a8 8 0 1 0 2.3-5.6', 'M4 4v5h5'],
   grid: ['M4 4h6v6H4z', 'M14 4h6v6h-6z', 'M4 14h6v6H4z', 'M14 14h6v6h-6z'],
   masonry: ['M4 4h6v9H4z', 'M14 4h6v5h-6z', 'M4 17h6v3H4z', 'M14 13h6v7h-6z'],
   image: ['M4 5h16v14H4z', 'M8.5 11a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z', 'M4 16l5-4 4 3 3-2 4 4'],

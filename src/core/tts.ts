@@ -84,6 +84,14 @@ export function voiceStatus(role: string): VoiceStatus {
   }
 }
 
+/** 跨 iframe 场景下 `instanceof Blob` 会因 realm 不同返回 false，改用品牌标签与方法检测。 */
+export function isBlobLike(value: unknown): value is Blob {
+  if (!value || typeof value !== 'object') return false;
+  if (value instanceof Blob) return true;
+  const tag = Object.prototype.toString.call(value);
+  return (tag === '[object Blob]' || tag === '[object File]') && typeof (value as Blob).arrayBuffer === 'function';
+}
+
 export async function synthesizeVoice(options: {
   role: string;
   text: string;
@@ -102,7 +110,7 @@ export async function synthesizeVoice(options: {
     from: '留声',
     signal: options.signal,
   });
-  if (!raw || !(raw.blob instanceof Blob)) throw new Error('配音脚本没有返回音频');
+  if (!raw || !isBlobLike(raw.blob)) throw new Error('配音脚本没有返回音频');
   return {
     blob: raw.blob,
     role: String(raw.role || options.role),

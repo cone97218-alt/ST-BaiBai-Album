@@ -1,7 +1,7 @@
 import { imageSrc } from './cover';
 import { kvDel, kvGet, kvSetStrict } from './db';
 import { hostDocument, hostWindow } from './env';
-import { synthesizeVoice, ttsReady, voiceStatus } from './tts';
+import { isBlobLike, synthesizeVoice, ttsReady, voiceStatus } from './tts';
 import { buildZip, readZip, type ZipEntry } from './zip';
 import type { VoiceWork } from '@/state/voice';
 
@@ -64,7 +64,7 @@ export async function deleteVoiceCache(workId: string): Promise<void> {
 export async function getCachedVoiceAudio(workId: string, lineIndex: number): Promise<Blob | null> {
   const cache = await loadVoiceCache(workId);
   const blob = cache?.audios?.[lineIndex];
-  return blob instanceof Blob ? blob : null;
+  return isBlobLike(blob) ? blob : null;
 }
 
 function roleOf(work: VoiceWork, speaker: string): string {
@@ -139,7 +139,7 @@ export async function cacheVoiceWork(
   for (let i = 0; i < lines.length; i += 1) {
     if (options?.signal?.aborted) throw new DOMException('已取消', 'AbortError');
     options?.onProgress?.({ phase: 'audio', done: i, total: lines.length });
-    if (audios[i] instanceof Blob) continue;
+    if (isBlobLike(audios[i])) continue;
     if (!canSynth) {
       audioSkipped += 1;
       continue;
@@ -170,7 +170,7 @@ export async function cacheVoiceWork(
   for (let i = 0; i < bgs.length; i += 1) {
     if (options?.signal?.aborted) throw new DOMException('已取消', 'AbortError');
     options?.onProgress?.({ phase: 'image', done: i, total: bgs.length });
-    if (images[i] instanceof Blob) continue;
+    if (isBlobLike(images[i])) continue;
     const bg = bgs[i];
     if (!bg?.path) continue;
     try {
@@ -220,7 +220,7 @@ export async function downloadVoiceArchive(
 
   for (let i = 0; i < work.script.lines.length; i += 1) {
     const blob = result.cache.audios[i];
-    if (!(blob instanceof Blob)) continue;
+    if (!isBlobLike(blob)) continue;
     const line = work.script.lines[i];
     const ext = extFromMime(blob.type, 'wav');
     const file = `audio/${String(i + 1).padStart(3, '0')}_${safeFilePart(line.speaker, 'line')}.${ext}`;
@@ -230,7 +230,7 @@ export async function downloadVoiceArchive(
 
   for (let i = 0; i < work.backgrounds.length; i += 1) {
     const blob = result.cache.images[i];
-    if (!(blob instanceof Blob)) continue;
+    if (!isBlobLike(blob)) continue;
     const ext = extFromMime(blob.type, 'png');
     const file = `images/${String(i + 1).padStart(2, '0')}.${ext}`;
     imageManifest[i] = file;

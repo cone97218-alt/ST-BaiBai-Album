@@ -5,7 +5,7 @@ import { currentChatId, hostWindow } from '@/core/env';
 import { decodeMask, emptyMask, encodeMask } from '@/core/jellyMask';
 import { getRecipeBackendStatus } from '@/core/recipe';
 import { settings } from '@/core/settings';
-import { voiceStatus, openVoicePanel as openVoice, VOICE_MISSING } from '@/core/tts';
+import { isBlobLike, voiceStatus, openVoicePanel as openVoice, VOICE_MISSING } from '@/core/tts';
 import {
   generateVoiceBackgrounds,
   generateVoiceScript,
@@ -19,7 +19,6 @@ import {
   type VoiceTemplate,
 } from '@/core/voiceApi';
 import {
-  cacheVoiceWork,
   downloadVoiceArchive,
   importVoiceArchive,
   loadVoiceCache,
@@ -272,7 +271,6 @@ const autoBg = ref(settings.voiceAutoBg);
 watch(autoBg, value => {
   settings.voiceAutoBg = value;
 });
-let chromeTimer: ReturnType<typeof setTimeout> | null = null;
 let busyController: AbortController | null = null;
 
 const current = computed(() => currentVoiceWork.value);
@@ -318,7 +316,7 @@ async function refreshCachedBgUrls(workId: string): Promise<void> {
   const next: Record<number, string> = {};
   for (const [key, blob] of Object.entries(cache.images)) {
     const idx = Number(key);
-    if (Number.isInteger(idx) && blob instanceof Blob) {
+    if (Number.isInteger(idx) && isBlobLike(blob)) {
       next[idx] = urlApi.createObjectURL(blob);
     }
   }
@@ -329,28 +327,6 @@ function formatArchiveProgress(p: ArchiveProgress): string {
   if (p.phase === 'audio') return `缓存语音 ${p.done}/${p.total}…`;
   if (p.phase === 'image') return `缓存背景 ${p.done}/${p.total}…`;
   return '打包离线 ZIP…';
-}
-
-async function onCacheWork(target: VoiceWork): Promise<void> {
-  if (archiveBusy.value) return;
-  archiveBusy.value = '准备缓存…';
-  try {
-    const res = await cacheVoiceWork(target, {
-      onProgress: p => {
-        archiveBusy.value = formatArchiveProgress(p);
-      },
-    });
-    updateVoiceWork(target.id, { cachedAt: res.cache.cachedAt });
-    if (current.value?.id === target.id) await refreshCachedBgUrls(target.id);
-    showToast(
-      `已离线缓存：${res.audioCount}/${res.audioTotal} 条语音 · ${res.imageCount}/${res.imageTotal} 张背景`,
-      res.audioSkipped ? 'warning' : 'success',
-    );
-  } catch (error) {
-    showToast(error instanceof Error ? error.message : String(error), 'error');
-  } finally {
-    archiveBusy.value = '';
-  }
 }
 
 async function onDownloadWork(target: VoiceWork): Promise<void> {
@@ -743,33 +719,14 @@ function restorePreviousBackground(): void {
   showToast('已切回上一版背景', 'success');
 }
 
-function clearChromeTimer(): void {
-  if (chromeTimer) {
-    clearTimeout(chromeTimer);
-    chromeTimer = null;
-  }
-}
-
 function hideChrome(): void {
-  clearChromeTimer();
   chromeVisible.value = false;
   linesOpen.value = false;
-}
-
-function resetChromeTimer(): void {
-  clearChromeTimer();
-  if (!chromeVisible.value) return;
-  chromeTimer = setTimeout(() => {
-    chromeTimer = null;
-    chromeVisible.value = false;
-    linesOpen.value = false;
-  }, 4500);
 }
 
 function showChrome(): void {
   chromeVisible.value = true;
   linesOpen.value = settings.voiceLinesOpen;
-  resetChromeTimer();
 }
 
 function toggleChrome(): void {
@@ -944,7 +901,6 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   hostWindow.removeEventListener('st-baibai-image:ready', handleImageReady);
-  clearChromeTimer();
   clearCachedBgUrls();
   stopVoice();
   ui.voiceImmersive = false;
@@ -1423,65 +1379,54 @@ onBeforeUnmount(() => {
           <Icon name="more" :size="17" />
         </button>
 
-        <div v-if="chromeVisible" class="bba-voice-stage-top" @click="resetChromeTimer">
-          <button type="button" class="bba-voice-chip" @click="backToLibrary">
-            <Icon name="chevronLeft" :size="14" /> 返回
+        <div v-if="chromeVisible" class="bba-voice-stage-top">
+          <button type="button" class="bba-voice-chip is-icon" aria-label="返回" @click="backToLibrary">
+            <Icon name="chevronLeft" :size="15" />
           </button>
           <strong class="bba-voice-stage-title">{{ current.title }}</strong>
           <button
             type="button"
-            class="bba-voice-chip"
+            class="bba-voice-chip is-icon"
+            aria-label="背景"
             :disabled="voice.busy === 'image'"
             @click="openBgDialog"
           >
-            <Icon name="imagePlus" :size="14" />
-            {{ voice.busy === 'image' ? '出图中' : '背景' }}
+            <Icon name="imagePlus" :size="15" />
           </button>
           <button
             v-if="bgSrc"
             type="button"
-            class="bba-voice-chip"
+            class="bba-voice-chip is-icon"
+            aria-label="重画这张"
             :disabled="voice.busy === 'image'"
-            title="用这张图自己的提示词重画，其他图不动"
             @click="redrawCurrentBackground"
           >
-            重画这张
+            <Icon name="refresh" :size="15" />
           </button>
           <button
             v-if="canRestoreBackground"
             type="button"
-            class="bba-voice-chip"
+            class="bba-voice-chip is-icon"
+            aria-label="上一版"
             :disabled="voice.busy === 'image'"
-            title="切回上一版背景（旧图还在柏宝绘图库里）"
             @click="restorePreviousBackground"
           >
-            上一版
+            <Icon name="undo" :size="15" />
           </button>
           <button
             type="button"
-            class="bba-voice-chip"
+            class="bba-voice-chip is-icon"
+            aria-label="打包下载"
             :disabled="!!archiveBusy"
-            title="把全部语音和背景图存进本机缓存，离线或清理后也能直接播"
-            @click="onCacheWork(current)"
-          >
-            <Icon name="check" :size="14" />
-            {{ current.cachedAt ? '更新缓存' : '离线缓存' }}
-          </button>
-          <button
-            type="button"
-            class="bba-voice-chip"
-            :disabled="!!archiveBusy"
-            title="缓存全部语音与背景图并打包下载 .zip（可随时导回）"
             @click="onDownloadWork(current)"
           >
-            <Icon name="download" :size="14" />
-            打包下载
+            <Icon name="download" :size="15" />
           </button>
-          <button type="button" class="bba-voice-chip" aria-label="收起控制" @click="hideChrome">
-            <Icon name="chevronUp" :size="14" />
+          <button type="button" class="bba-voice-chip is-icon" aria-label="收起控制" @click="hideChrome">
+            <Icon name="chevronUp" :size="15" />
           </button>
-          <button type="button" class="bba-voice-chip" aria-label="关闭相册" @click="closeAlbum">
-            <Icon name="close" :size="14" />
+          <button type="button" class="bba-voice-chip is-icon" aria-label="关闭相册" @click="closeAlbum">
+            <Icon name="close" :size="15" />
           </button>
         </div>
 
@@ -1614,7 +1559,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div v-if="chromeVisible" class="bba-voice-controls" @click="resetChromeTimer">
+      <div v-if="chromeVisible" class="bba-voice-controls">
         <button type="button" class="bba-voice-control" aria-label="上一句" @click="previousVoiceLine">
           <Icon name="skipBack" :size="16" />
         </button>
@@ -2435,6 +2380,7 @@ onBeforeUnmount(() => {
 .bba-voice-chip {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
   border: 0;
   border-radius: 999px;
@@ -2445,6 +2391,12 @@ onBeforeUnmount(() => {
   font-size: 11.5px;
   backdrop-filter: blur(8px);
   cursor: pointer;
+}
+.bba-voice-chip.is-icon {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  flex: none;
 }
 .bba-voice-chip:disabled {
   opacity: 0.6;

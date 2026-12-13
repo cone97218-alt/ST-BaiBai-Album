@@ -257,7 +257,9 @@ export async function playVoice(index?: number): Promise<void> {
 
     const bytes = await blob.arrayBuffer();
     if (myToken !== token) return;
-    const decoded = await ctx.decodeAudioData(bytes);
+    // 拷贝成当前 realm 的独立 ArrayBuffer，避免 Safari/WebKit 对跨 iframe ArrayBuffer 报解码错误
+    const owned = new Uint8Array(bytes).slice().buffer;
+    const decoded = await ctx.decodeAudioData(owned);
     if (myToken !== token) return;
 
     buffer = decoded;
