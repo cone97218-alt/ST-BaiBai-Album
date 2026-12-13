@@ -2,10 +2,7 @@ import { hostWindow } from './env';
 
 /**
  * 留声的配音后端：只生成音频，不负责播放（播放、预取、暂停、跳句由留声自己管）。
- *
- * 只接 **voice**（`window.STVoice`，独立脚本 `st-voice.js`）—— 它和相册、柏宝绘都是同一套自家的脚本，
- * 小手机（ST-iPhonie）的旧接口已经不再接：两边字段名一度相似，但语义已经分开了（音量、作用域、缓存 key）。
- *
+ * 只接 **voice**（`window.STVoice`，独立脚本 `st-voice.js`）。
  * 约定：相册不碰网络、不碰缓存、不碰密钥，一切都在 voice 里。
  */
 
@@ -27,7 +24,6 @@ interface SynthOptions {
   role: string;
   text: string;
   emotion?: string;
-  from?: string;
   signal?: AbortSignal;
 }
 
@@ -55,11 +51,6 @@ function backend(): Backend | null {
 
 export function ttsReady(): boolean {
   return backend() !== null;
-}
-
-/** 现在用的是谁（界面上说人话用）。 */
-export function ttsBackend(): string {
-  return backend() ? 'voice' : '';
 }
 
 /** 没有装 voice 时的统一说法 */
@@ -106,8 +97,6 @@ export async function synthesizeVoice(options: {
     role: options.role,
     text: options.text,
     ...(options.emotion ? { emotion: options.emotion } : {}),
-    // voice 不认 `from`，多传也无害（旧接口用它做授权判断）
-    from: '留声',
     signal: options.signal,
   });
   if (!raw || !isBlobLike(raw.blob)) throw new Error('配音脚本没有返回音频');

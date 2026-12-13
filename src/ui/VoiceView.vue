@@ -86,14 +86,6 @@ const channelOptions = [
   { value: 'sub', label: '柏宝绘副 API' },
   { value: 'main', label: '酒馆主 API' },
 ];
-const bgCountOptions = [
-  { value: '1', label: '1 张' },
-  { value: '2', label: '2 张' },
-  { value: '3', label: '3 张' },
-  { value: '4', label: '4 张' },
-  { value: '5', label: '5 张' },
-  { value: '6', label: '6 张' },
-];
 const contextOptions = [
   { value: '2', label: '最近 2 楼' },
   { value: '3', label: '最近 3 楼' },
@@ -251,7 +243,6 @@ function refreshImageOptions(): void {
 const imageProgress = ref('');
 const bgIndex = ref(0);
 const stageRef = ref<InstanceType<typeof VoiceStage>>();
-const localStageRef = ref<InstanceType<typeof VoiceLocalStage>>();
 const wobbleRef = ref<InstanceType<typeof VoiceWobble>>();
 const linesEl = ref<HTMLElement>();
 const bgConfirm = ref(false);
@@ -725,11 +716,6 @@ function hideChrome(): void {
 function showChrome(): void {
   chromeVisible.value = true;
   linesOpen.value = settings.voiceLinesOpen;
-}
-
-function toggleChrome(): void {
-  if (chromeVisible.value) hideChrome();
-  else showChrome();
 }
 
 function toggleSubtitle(): void {
@@ -1302,7 +1288,6 @@ onBeforeUnmount(() => {
       <div class="bba-voice-stage-wrap">
         <VoiceLocalStage
           v-if="settings.voiceJelly === 'local'"
-          ref="localStageRef"
           :src="bgSrc"
           :mask="currentMask"
           :editable="maskEdit"

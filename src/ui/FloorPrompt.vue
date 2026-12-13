@@ -86,11 +86,6 @@ async function start(): Promise<void> {
     ui.floorPrompt = null;
   }
 }
-
-function cancel(): void {
-  if (scrollGen.running) cancelScrollGeneration();
-  else close();
-}
 </script>
 
 <template>

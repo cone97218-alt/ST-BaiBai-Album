@@ -52,7 +52,7 @@ export async function loadVoiceCache(workId: string): Promise<VoiceOfflineCache 
   };
 }
 
-export async function saveVoiceCache(workId: string, cache: VoiceOfflineCache): Promise<void> {
+async function saveVoiceCache(workId: string, cache: VoiceOfflineCache): Promise<void> {
   if (!workId) return;
   await kvSetStrict(cacheKey(workId), cache);
 }
