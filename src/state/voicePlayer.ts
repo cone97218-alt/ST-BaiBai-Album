@@ -1,6 +1,6 @@
 import { reactive } from 'vue';
 import { settings } from '@/core/settings';
-import { synthesizeVoice, ttsReady, VOICE_MISSING, voiceStatus } from '@/core/tts';
+import { findAltCachedVoice, synthesizeVoice, ttsReady, VOICE_MISSING, voiceStatus } from '@/core/tts';
 import { getCachedVoiceAudio } from '@/core/voiceArchive';
 import { setVoiceProgress, type VoiceWork } from './voice';
 
@@ -37,6 +37,14 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 let ticker: ReturnType<typeof setInterval> | null = null;
 let startedAt = 0;
 let offset = 0;
+
+type AltReusePrompter = (info: { speaker: string; voiceName: string }) => Promise<boolean>;
+let altPrompter: AltReusePrompter | null = null;
+const altChoiceByKey = new Map<string, boolean>();
+
+export function setAltCachePrompter(fn: AltReusePrompter | null): void {
+  altPrompter = fn;
+}
 
 function clampIndex(value: number, count: number): number {
   if (!Number.isFinite(value)) return 0;
@@ -245,14 +253,28 @@ export async function playVoice(index?: number): Promise<void> {
         }
         return;
       }
-      const result = await synthesizeVoice({
-        role,
-        text: line.text,
-        emotion: line.emotion,
-        signal: controller.signal,
-      });
+      const alt = await findAltCachedVoice({ role, text: line.text, emotion: line.emotion });
       if (myToken !== token) return;
-      blob = result.blob;
+      if (alt && altPrompter) {
+        const pairKey = `${work.id}:${role}:${alt.voice}`;
+        let useAlt = altChoiceByKey.get(pairKey);
+        if (useAlt === undefined) {
+          useAlt = await altPrompter({ speaker: line.speaker, voiceName: alt.voiceName });
+          if (myToken !== token) return;
+          altChoiceByKey.set(pairKey, useAlt);
+        }
+        if (useAlt) blob = alt.blob;
+      }
+      if (!blob) {
+        const result = await synthesizeVoice({
+          role,
+          text: line.text,
+          emotion: line.emotion,
+          signal: controller.signal,
+        });
+        if (myToken !== token) return;
+        blob = result.blob;
+      }
     }
 
     const bytes = await blob.arrayBuffer();

@@ -27,10 +27,20 @@ interface SynthOptions {
   signal?: AbortSignal;
 }
 
+export interface AltCachedResult {
+  key: string;
+  blob: Blob;
+  voice: string;
+  voiceName: string;
+  engine: string;
+  model: string;
+}
+
 interface VoiceApiLike {
   apiVersion?: number;
   voiceStatus?: (role: string) => VoiceStatus;
   synthesize?: (options: SynthOptions) => Promise<SynthResult>;
+  findAltCached?: (options: { role?: string; text: string; emotion?: string }) => Promise<AltCachedResult | null>;
   open?: (options?: { tab?: string }) => void;
 }
 
@@ -106,6 +116,34 @@ export async function synthesizeVoice(options: {
     engine: String(raw.engine || ''),
     fromCache: raw.fromCache === true,
   };
+}
+
+/** 查同一句台词在其他音色下是否已有缓存（用于留声换音色后的复用提示） */
+export async function findAltCachedVoice(options: {
+  role: string;
+  text: string;
+  emotion?: string;
+}): Promise<AltCachedResult | null> {
+  const found = backend();
+  if (!found || typeof found.api.findAltCached !== 'function') return null;
+  try {
+    const raw = await found.api.findAltCached({
+      role: options.role,
+      text: options.text,
+      ...(options.emotion ? { emotion: options.emotion } : {}),
+    });
+    if (!raw || !isBlobLike(raw.blob)) return null;
+    return {
+      key: String(raw.key || ''),
+      blob: raw.blob,
+      voice: String(raw.voice || ''),
+      voiceName: String(raw.voiceName || raw.voice || '原音色'),
+      engine: String(raw.engine || ''),
+      model: String(raw.model || ''),
+    };
+  } catch {
+    return null;
+  }
 }
 
 /** 打开 voice 面板（留声里"去配角色"的入口） */

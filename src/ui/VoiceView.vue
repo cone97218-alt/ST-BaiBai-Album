@@ -40,11 +40,13 @@ import {
   player,
   playVoice,
   previousVoiceLine,
+  setAltCachePrompter,
   stopVoice,
   toggleVoice,
 } from '@/state/voicePlayer';
 import { prepare, prepareVoices } from '@/state/voicePrepare';
 import { formatShortDate } from './format';
+import AppDialog from './AppDialog.vue';
 import Icon from './Icon.vue';
 import SelectMenu from './SelectMenu.vue';
 import TextPresetEditor from './TextPresetEditor.vue';
@@ -286,6 +288,37 @@ function chatLabel(work: VoiceWork): string {
 const cachedBgUrls = ref<Record<number, string>>({});
 const archiveBusy = ref('');
 
+interface ConfirmState {
+  title: string;
+  text: string;
+  confirmText: string;
+  danger: boolean;
+  resolve: (ok: boolean) => void;
+}
+const dialog = ref<ConfirmState | null>(null);
+
+function askConfirm(options: { title: string; text: string; confirmText?: string; danger?: boolean }): Promise<boolean> {
+  if (dialog.value) {
+    dialog.value.resolve(false);
+    dialog.value = null;
+  }
+  return new Promise<boolean>((resolve) => {
+    dialog.value = {
+      title: options.title,
+      text: options.text,
+      confirmText: options.confirmText || '确定',
+      danger: options.danger === true,
+      resolve,
+    };
+  });
+}
+
+function closeConfirm(ok: boolean): void {
+  const cur = dialog.value;
+  dialog.value = null;
+  cur?.resolve(ok);
+}
+
 function clearCachedBgUrls(): void {
   const urlApi = hostWindow.URL || URL;
   for (const url of Object.values(cachedBgUrls.value)) {
@@ -322,6 +355,12 @@ function formatArchiveProgress(p: ArchiveProgress): string {
 
 async function onDownloadWork(target: VoiceWork): Promise<void> {
   if (archiveBusy.value) return;
+  const ok = await askConfirm({
+    title: `打包下载「${target.title}」？`,
+    text: `将从相册、voice 与图库收集 ${target.script.lines.length} 句语音和 ${target.backgrounds.length} 张背景图并打包为 .zip（已缓存语音直接复用，未生成的会现场合成）。`,
+    confirmText: '开始下载',
+  });
+  if (!ok) return;
   archiveBusy.value = '准备打包…';
   try {
     const res = await downloadVoiceArchive(target, {
@@ -789,8 +828,13 @@ function scrollActiveLine(): void {
   active?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 
-function confirmDelete(work: VoiceWork): void {
-  const ok = hostWindow.confirm(`删除「${work.title}」？背景图会保留在柏宝绘图库，可在那里手动删除。`);
+async function confirmDelete(work: VoiceWork): Promise<void> {
+  const ok = await askConfirm({
+    title: `删除「${work.title}」？`,
+    text: '会从留声作品库移除该文稿；背景图仍保留在柏宝绘图库，可在那里手动删除。',
+    confirmText: '删除',
+    danger: true,
+  });
   if (!ok) return;
   stopVoice();
   void deleteVoiceWork(work.id);
@@ -871,6 +915,13 @@ watch(
 );
 
 onMounted(async () => {
+  setAltCachePrompter(({ speaker, voiceName }) =>
+    askConfirm({
+      title: '发现已缓存的旧音色音频',
+      text: `「${speaker || '本句'}」曾用音色「${voiceName}」生成过缓存。要直接用原缓存播放吗？选取消将按当前音色重新生成。`,
+      confirmText: '用原缓存播',
+    }),
+  );
   await loadVoiceWorks();
   refreshTemplates();
   refreshImageOptions();
@@ -884,6 +935,8 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  setAltCachePrompter(null);
+  closeConfirm(false);
   hostWindow.removeEventListener('st-baibai-image:ready', handleImageReady);
   clearCachedBgUrls();
   stopVoice();
@@ -895,9 +948,16 @@ onBeforeUnmount(() => {
   <div class="bba-voice-view">
     <!-- 没有打开作品：新建 / 作品库 -->
     <div v-if="!current" class="bba-voice-home">
-      <div class="bba-voice-switch" role="tablist">
-        <button type="button" :class="{ 'is-on': mode === 'create' }" @click="mode = 'create'">新建</button>
-        <button type="button" :class="{ 'is-on': mode === 'library' }" @click="mode = 'library'">作品库 {{ voice.works.length }}</button>
+      <div class="bba-voice-top-row">
+        <label class="bba-voice-import-btn" :class="{ 'is-disabled': !!archiveBusy }" title="导入离线包 (.zip)" aria-label="导入离线包">
+          <Icon name="upload" :size="14" />
+          <input type="file" accept=".zip,application/zip" style="display: none" :disabled="!!archiveBusy" @change="onImportArchive" />
+        </label>
+        <div class="bba-voice-switch" role="tablist">
+          <button type="button" :class="{ 'is-on': mode === 'create' }" @click="mode = 'create'">新建</button>
+          <button type="button" :class="{ 'is-on': mode === 'library' }" @click="mode = 'library'">作品库 {{ voice.works.length }}</button>
+        </div>
+        <span v-if="archiveBusy" class="bba-voice-hint" style="margin: 0">{{ archiveBusy }}</span>
       </div>
 
       <section v-if="mode === 'create'" class="bba-voice-create">
@@ -1240,15 +1300,6 @@ onBeforeUnmount(() => {
       </section>
 
       <section v-else class="bba-voice-library">
-        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px">
-          <span class="bba-voice-hint" style="margin: 0">
-            {{ archiveBusy || '支持打包下载 .zip（含文稿、语音、背景图），也可导入离线包播放' }}
-          </span>
-          <label class="bba-voice-work-del" style="cursor: pointer; white-space: nowrap; flex: none">
-            导入离线包 (.zip)
-            <input type="file" accept=".zip,application/zip" style="display: none" :disabled="!!archiveBusy" @change="onImportArchive" />
-          </label>
-        </div>
         <div v-if="voice.loading" class="bba-voice-hint">正在读作品库…</div>
         <div v-for="group in workGroups" :key="group.character" class="bba-voice-group">
           <header class="bba-voice-group-head">
@@ -1661,6 +1712,15 @@ onBeforeUnmount(() => {
     </div>
 
     <TextPresetEditor :open="editorOpen" @close="closePresetEditor" @saved="onPresetSaved" />
+    <AppDialog
+      v-if="dialog"
+      :title="dialog.title"
+      :text="dialog.text"
+      :confirm-text="dialog.confirmText"
+      :danger="dialog.danger"
+      @confirm="closeConfirm(true)"
+      @cancel="closeConfirm(false)"
+    />
   </div>
 </template>
 
@@ -1680,13 +1740,39 @@ onBeforeUnmount(() => {
   padding: 14px 16px 22px;
 }
 
+.bba-voice-top-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.bba-voice-import-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: rgba(var(--bba-ink-rgb), 0.06);
+  color: var(--bba-dim);
+  cursor: pointer;
+  flex: none;
+  transition: background 0.16s, color 0.16s;
+}
+.bba-voice-import-btn:hover {
+  background: rgba(var(--bba-ink-rgb), 0.12);
+  color: var(--bba-text);
+}
+.bba-voice-import-btn.is-disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
 .bba-voice-switch {
   display: inline-flex;
   gap: 3px;
   padding: 3px;
   border-radius: 999px;
   background: rgba(var(--bba-ink-rgb), 0.06);
-  margin-bottom: 14px;
 }
 .bba-voice-switch button {
   border: 0;
