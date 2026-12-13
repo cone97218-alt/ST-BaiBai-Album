@@ -24,6 +24,7 @@ interface SynthOptions {
   role: string;
   text: string;
   emotion?: string;
+  scopeId?: string;
   signal?: AbortSignal;
 }
 
@@ -40,7 +41,7 @@ interface VoiceApiLike {
   apiVersion?: number;
   voiceStatus?: (role: string) => VoiceStatus;
   synthesize?: (options: SynthOptions) => Promise<SynthResult>;
-  findAltCached?: (options: { role?: string; text: string; emotion?: string }) => Promise<AltCachedResult | null>;
+  findAltCached?: (options: { role?: string; text: string; emotion?: string; scopeId?: string }) => Promise<AltCachedResult | null>;
   open?: (options?: { tab?: string }) => void;
 }
 
@@ -97,6 +98,7 @@ export async function synthesizeVoice(options: {
   role: string;
   text: string;
   emotion?: string;
+  scopeId?: string;
   signal?: AbortSignal;
 }): Promise<SynthResult> {
   const found = backend();
@@ -107,6 +109,7 @@ export async function synthesizeVoice(options: {
     role: options.role,
     text: options.text,
     ...(options.emotion ? { emotion: options.emotion } : {}),
+    ...(options.scopeId ? { scopeId: options.scopeId } : {}),
     signal: options.signal,
   });
   if (!raw || !isBlobLike(raw.blob)) throw new Error('配音脚本没有返回音频');
@@ -123,6 +126,7 @@ export async function findAltCachedVoice(options: {
   role: string;
   text: string;
   emotion?: string;
+  scopeId?: string;
 }): Promise<AltCachedResult | null> {
   const found = backend();
   if (!found || typeof found.api.findAltCached !== 'function') return null;
@@ -131,6 +135,7 @@ export async function findAltCachedVoice(options: {
       role: options.role,
       text: options.text,
       ...(options.emotion ? { emotion: options.emotion } : {}),
+      ...(options.scopeId ? { scopeId: options.scopeId } : {}),
     });
     if (!raw || !isBlobLike(raw.blob)) return null;
     return {

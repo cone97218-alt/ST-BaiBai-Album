@@ -156,6 +156,7 @@ async function collectVoiceAssets(
         role,
         text: line.text,
         emotion: line.emotion,
+        scopeId: `voice-work:${work.id}`,
         signal: options?.signal,
       });
       audios[i] = res.blob;

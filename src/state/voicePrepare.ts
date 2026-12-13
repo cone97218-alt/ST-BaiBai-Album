@@ -67,6 +67,7 @@ export async function prepareVoices(work: VoiceWork): Promise<void> {
           role,
           text: line.text,
           emotion: line.emotion,
+          scopeId: `voice-work:${work.id}`,
           signal: myController.signal,
         });
       } catch (error) {

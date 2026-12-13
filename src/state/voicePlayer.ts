@@ -157,7 +157,7 @@ function prefetch(index: number): void {
     if (!ttsReady()) return;
     const role = roleOf(targetWork, line.speaker);
     if (!voiceStatus(role).ready) return;
-    void synthesizeVoice({ role, text: line.text, emotion: line.emotion }).catch(() => {
+    void synthesizeVoice({ role, text: line.text, emotion: line.emotion, scopeId: `voice-work:${targetWork.id}` }).catch(() => {
       /* 预取失败不影响当前播放 */
     });
   });
@@ -253,7 +253,8 @@ export async function playVoice(index?: number): Promise<void> {
         }
         return;
       }
-      const alt = await findAltCachedVoice({ role, text: line.text, emotion: line.emotion });
+      const scopeId = `voice-work:${work.id}`;
+      const alt = await findAltCachedVoice({ role, text: line.text, emotion: line.emotion, scopeId });
       if (myToken !== token) return;
       if (alt && altPrompter) {
         const pairKey = `${work.id}:${role}:${alt.voice}`;
@@ -270,6 +271,7 @@ export async function playVoice(index?: number): Promise<void> {
           role,
           text: line.text,
           emotion: line.emotion,
+          scopeId,
           signal: controller.signal,
         });
         if (myToken !== token) return;
