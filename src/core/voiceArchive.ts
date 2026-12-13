@@ -6,11 +6,12 @@ import { buildZip, readZip, type ZipEntry } from './zip';
 import type { VoiceWork } from '@/state/voice';
 
 /**
- * 留声的离线缓存与打包下载/导入（语音 + 背景图 + 文稿一体化）：
+ * 留声的打包下载与离线包导入（语音 + 背景图 + 文稿一体化）：
  *
- * - 本地离线缓存存在 IndexedDB（`kv` 表的 `voice:cache:<workId>`），直接存原生 Blob；
- * - 播放器与背景视图优先命中本机离线缓存：哪怕 voice 清了缓存、图库删了原图或换了设备导入，也能直接播；
- * - 打包下载导出标准 `.zip`（`work.json` + `script.txt` + `audio/*` + `images/*`），可随时再导回留声。
+ * - 打包下载时直接按需从相册（文稿）、voice（语音，复用其自身缓存）与柏宝绘/酒馆图库（背景图）收集文件并导出 `.zip`，
+ *   **不往相册本地重复写第二份缓存**，避免与 voice / 图库重复占空间；
+ * - 只有「导入离线包 (.zip)」时会把包里的语音与背景图存进相册 IndexedDB（`voice:cache:<workId>`），
+ *   让换设备 / 无原图 / 无 voice 缓存时导入的作品也能直接播放。
  */
 
 const CACHE_PREFIX = 'voice:cache:';
@@ -118,10 +119,10 @@ function stamp(): string {
 }
 
 /**
- * 收集整篇留声的全部语音 + 背景图并写入本机 IndexedDB 离线缓存。
- * 已有缓存的条目直接复用，不重复花 TTS 额度。
+ * 仅在内存中收集整篇留声的语音 + 背景图（不往相册本地重复落盘缓存）。
+ * 语音优先复用导入离线包或 voice 自身缓存；背景图直接从图库拉取原图。
  */
-export async function cacheVoiceWork(
+async function collectVoiceAssets(
   work: VoiceWork,
   options?: {
     signal?: AbortSignal;
@@ -186,11 +187,10 @@ export async function cacheVoiceWork(
   options?.onProgress?.({ phase: 'image', done: bgs.length, total: bgs.length });
 
   const cache: VoiceOfflineCache = {
-    cachedAt: Date.now(),
+    cachedAt: existing.cachedAt,
     audios,
     images,
   };
-  await saveVoiceCache(work.id, cache);
 
   return {
     audioCount: Object.keys(audios).length,
@@ -202,7 +202,7 @@ export async function cacheVoiceWork(
   };
 }
 
-/** 先离线缓存整篇语音 + 背景图，再打包成 `.zip` 触发浏览器下载。 */
+/** 从相册、voice 与图库直接收集整篇文稿、语音与背景图并打包成 `.zip` 下载（不重复写入相册缓存）。 */
 export async function downloadVoiceArchive(
   work: VoiceWork,
   options?: {
@@ -210,7 +210,7 @@ export async function downloadVoiceArchive(
     onProgress?: (progress: ArchiveProgress) => void;
   },
 ): Promise<CacheResult> {
-  const result = await cacheVoiceWork(work, options);
+  const result = await collectVoiceAssets(work, options);
   options?.onProgress?.({ phase: 'pack', done: 0, total: 1 });
 
   const encoder = new TextEncoder();

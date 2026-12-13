@@ -324,9 +324,9 @@ async function refreshCachedBgUrls(workId: string): Promise<void> {
 }
 
 function formatArchiveProgress(p: ArchiveProgress): string {
-  if (p.phase === 'audio') return `缓存语音 ${p.done}/${p.total}…`;
-  if (p.phase === 'image') return `缓存背景 ${p.done}/${p.total}…`;
-  return '打包离线 ZIP…';
+  if (p.phase === 'audio') return `读取语音 ${p.done}/${p.total}…`;
+  if (p.phase === 'image') return `读取背景 ${p.done}/${p.total}…`;
+  return '打包 ZIP…';
 }
 
 async function onDownloadWork(target: VoiceWork): Promise<void> {
@@ -338,10 +338,8 @@ async function onDownloadWork(target: VoiceWork): Promise<void> {
         archiveBusy.value = formatArchiveProgress(p);
       },
     });
-    updateVoiceWork(target.id, { cachedAt: res.cache.cachedAt });
-    if (current.value?.id === target.id) await refreshCachedBgUrls(target.id);
     showToast(
-      `已缓存并下载离线包（${res.audioCount} 条语音 · ${res.imageCount} 张背景）`,
+      `已打包下载（${res.audioCount}/${res.audioTotal} 条语音 · ${res.imageCount}/${res.imageTotal} 张背景）`,
       res.audioSkipped ? 'warning' : 'success',
     );
   } catch (error) {
@@ -1258,7 +1256,7 @@ onBeforeUnmount(() => {
       <section v-else class="bba-voice-library">
         <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px">
           <span class="bba-voice-hint" style="margin: 0">
-            {{ archiveBusy || '支持把留声连同语音和背景图离线缓存 / 打包下载，随时导回播放' }}
+            {{ archiveBusy || '支持打包下载 .zip（含文稿、语音、背景图），也可导入离线包播放' }}
           </span>
           <label class="bba-voice-work-del" style="cursor: pointer; white-space: nowrap; flex: none">
             导入离线包 (.zip)
@@ -1276,7 +1274,7 @@ onBeforeUnmount(() => {
               <h3>{{ work.title }}</h3>
               <p>
                 {{ work.script.lines.length }} 句 · {{ work.backgrounds.length }} 张背景 · {{ formatShortDate(work.createdAt) }}
-                <span v-if="work.cachedAt"> · 已离线缓存</span>
+                <span v-if="work.cachedAt"> · 离线导入</span>
                 <span v-if="chatLabel(work)"> · {{ chatLabel(work) }}</span>
                 <span v-if="work.script.summary"> · {{ work.script.summary }}</span>
               </p>
@@ -1286,7 +1284,7 @@ onBeforeUnmount(() => {
                 type="button"
                 class="bba-voice-work-del"
                 :disabled="!!archiveBusy"
-                title="将整篇语音与背景图缓存到本机并打包下载 .zip"
+                title="打包下载整篇文稿、语音与背景图 (.zip)"
                 @click.stop="onDownloadWork(work)"
               >
                 下载
