@@ -171,6 +171,15 @@ function onReaderProgress(pageIndex: number): void {
 }
 
 /** 「读最新」：跳到全作品最近一次产出的那一话·那一页（重画出来的话顺带切到新版本）。 */
+const sortedChapters = computed(() => {
+  const list = selectedWork.value?.chapters ?? [];
+  return settings.scrollChapterOrder === 'desc' ? [...list].reverse() : list;
+});
+
+function toggleChapterOrder(): void {
+  settings.scrollChapterOrder = settings.scrollChapterOrder === 'desc' ? 'asc' : 'desc';
+}
+
 const latestActivity = computed(() => (selectedWork.value ? latestChapterActivity(selectedWork.value) : null));
 
 
@@ -386,6 +395,8 @@ function applyFocus(): void {
   markWorkSeen(work.id);
   if (focus.openRedraw) {
     redraw.value = { work, chapter, mode: focus.redrawMode };
+  } else {
+    openReader(work, chapter);
   }
 }
 
@@ -546,8 +557,17 @@ onMounted(() => {
             <h2>话</h2>
             <span>{{ selectedWork.chapters.length }}</span>
             <i />
+            <button
+              v-if="selectedWork.chapters.length > 1"
+              type="button"
+              class="bba-chapters-sort"
+              :aria-label="settings.scrollChapterOrder === 'desc' ? '切换为正序' : '切换为倒序'"
+              @click="toggleChapterOrder"
+            >
+              <Icon :name="settings.scrollChapterOrder === 'desc' ? 'sortDesc' : 'sortAsc'" :size="14" />
+            </button>
           </header>
-          <article v-for="chapter in selectedWork.chapters" :key="chapter.id" class="bba-chapter">
+          <article v-for="chapter in sortedChapters" :key="chapter.id" class="bba-chapter">
             <header class="bba-chapter-head">
               <!-- 第一行：话标题（左）+ 「继续画 / 重画 / 改名 / 删除」（右） -->
               <div class="bba-chapter-top">
@@ -869,6 +889,25 @@ onMounted(() => {
   flex: 1;
   height: 1px;
   background: linear-gradient(to right, rgba(var(--bba-ink-rgb), 0.08), transparent);
+}
+.bba-chapters-sort {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--bba-panel-border);
+  border-radius: 50%;
+  background: rgba(var(--bba-ink-rgb), 0.04);
+  color: var(--bba-dim);
+  cursor: pointer;
+  flex: none;
+  align-self: center;
+  transition: background 0.16s, color 0.16s;
+}
+.bba-chapters-sort:hover {
+  background: rgba(var(--bba-ink-rgb), 0.1);
+  color: var(--bba-text);
 }
 .bba-scroll-view img {
   display: block;

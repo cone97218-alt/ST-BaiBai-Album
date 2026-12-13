@@ -33,6 +33,8 @@ export interface AlbumSettings {
   scrollRtl: boolean;
   /** 画卷版式：两种结构不同的 UI，不是日夜配色。 */
   scrollSkin: ScrollSkin;
+  /** 画卷话列表排序：asc = 按楼层正序；desc = 倒序（最新在最前） */
+  scrollChapterOrder: 'asc' | 'desc';
   /** 画卷阅读方式：单页翻页 / 条漫上下滑动。 */
   readerMode: ReaderMode;
   /** 条漫页间留白（px，0 = 完全接缝）。只对条漫生效。 */
@@ -105,6 +107,7 @@ export const DEFAULT_SETTINGS: AlbumSettings = {
   lightboxMeta: 'compact',
   scrollRtl: false,
   scrollSkin: 'grid',
+  scrollChapterOrder: 'asc',
   readerMode: 'flip',
   stripGap: 6,
   voiceChannel: 'sub',
@@ -239,6 +242,9 @@ export async function loadSettings(): Promise<void> {
     }
     if (settings.scrollSkin !== 'grid' && settings.scrollSkin !== 'list') {
       settings.scrollSkin = 'grid';
+    }
+    if (settings.scrollChapterOrder !== 'asc' && settings.scrollChapterOrder !== 'desc') {
+      settings.scrollChapterOrder = 'asc';
     }
     // 阅读方式只有两档，旧存档没有这个键就按翻页（原行为）走。
     if (settings.readerMode !== 'flip' && settings.readerMode !== 'strip') {
