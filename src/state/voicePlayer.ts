@@ -1,17 +1,17 @@
 import { reactive } from 'vue';
 import { settings } from '@/core/settings';
-import { effectChain, voiceEffect, type EffectChain } from '@/core/voiceEffect';
-import { synthesizeVoice, ttsReady, voiceStatus } from '@/core/tts';
+import { synthesizeVoice, ttsReady, VOICE_MISSING, voiceStatus } from '@/core/tts';
+import { getCachedVoiceAudio } from '@/core/voiceArchive';
 import { setVoiceProgress, type VoiceWork } from './voice';
 
 /**
- * 留声的播放器：逐句向小手机要音频，拿到 blob 后自己播。
+ * 留声的播放器：优先读取本机离线缓存（语音 Blob），未命中时向 voice（st-voice.js）要音频。
  *
  * 用 Web Audio 而不是 <audio>：iOS 要求播放必须由用户手势触发，而 TTS 要先 await 合成。
  * 在点击时同步 resume AudioContext，合成完成后再 start，就不会被自动播放策略拦掉。
  *
- * 为什么不在相册里缓存音频：小手机已有按「角色+文本+情绪」的缓存，
- * 重播会直接命中 fromCache；相册再存一份等于第二套缓存。
+ * 电话 / 心声的音效处理统一由 voice（`core/voiceFx.ts`）在合成阶段完成并缓存，
+ * 相册播放器不再重复套第二套 DSP 链（避免重复造轮子和二次失真）。
  */
 
 export type PlayerPhase = 'idle' | 'loading' | 'playing' | 'paused' | 'error';
@@ -37,19 +37,6 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 let ticker: ReturnType<typeof setInterval> | null = null;
 let startedAt = 0;
 let offset = 0;
-/** 电话 / 心声的音频链，每句按情绪重新搭。 */
-let fx: EffectChain | null = null;
-
-function dropFx(): void {
-  if (!fx) return;
-  const current = fx;
-  fx = null;
-  try {
-    current.dispose();
-  } catch {
-    /* ignore */
-  }
-}
 
 function clampIndex(value: number, count: number): number {
   if (!Number.isFinite(value)) return 0;
@@ -114,12 +101,9 @@ function beginPlayback(myToken: number): void {
   const ctx = ensureAudioContext();
   if (!ctx || !buffer) throw new Error('浏览器不支持网页音频，无法播放');
   stopSource();
-  dropFx();
-  const line = work?.script.lines[player.index];
-  fx = effectChain(ctx, voiceEffect(line?.emotion), ctx.destination);
   const src = ctx.createBufferSource();
   src.buffer = buffer;
-  src.connect(fx ? fx.input : ctx.destination);
+  src.connect(ctx.destination);
   source = src;
   const startOffset = Math.min(Math.max(0, offset), Math.max(0, buffer.duration - 0.01));
   startedAt = ctx.currentTime - startOffset;
@@ -154,15 +138,20 @@ function beginPlayback(myToken: number): void {
   }, 200);
 }
 
-/** 预取下一句：只是让小手机提前算好，不保存 blob。 */
+/** 预取下一句：只在没有离线缓存时让 voice 提前算好。 */
 function prefetch(index: number): void {
   if (!work) return;
-  const line = work.script.lines[index];
+  const targetWork = work;
+  const line = targetWork.script.lines[index];
   if (!line) return;
-  const role = roleOf(work, line.speaker);
-  if (!voiceStatus(role).ready) return;
-  void synthesizeVoice({ role, text: line.text, emotion: line.emotion }).catch(() => {
-    /* 预取失败不影响当前播放 */
+  void getCachedVoiceAudio(targetWork.id, index).then((cached) => {
+    if (cached) return;
+    if (!ttsReady()) return;
+    const role = roleOf(targetWork, line.speaker);
+    if (!voiceStatus(role).ready) return;
+    void synthesizeVoice({ role, text: line.text, emotion: line.emotion }).catch(() => {
+      /* 预取失败不影响当前播放 */
+    });
   });
 }
 
@@ -177,7 +166,6 @@ export function bindVoiceWork(target: VoiceWork): void {
 
 export function stopVoice(): void {
   token += 1;
-  dropFx();
   controller?.abort();
   controller = null;
   cleanup();
@@ -206,11 +194,6 @@ export async function resumeVoice(): Promise<void> {
 
 export async function playVoice(index?: number): Promise<void> {
   if (!work) return;
-  if (!ttsReady()) {
-    player.phase = 'error';
-    player.error = '没有找到配音脚本：请先装 voice（st-voice.js），或启用 ST-iPhonie（小手机）0.9.76 以上';
-    return;
-  }
 
   const target = clampIndex(index ?? player.index, work.script.lines.length);
   const line = work.script.lines[target];
@@ -238,30 +221,41 @@ export async function playVoice(index?: number): Promise<void> {
   player.finished = false;
   setVoiceProgress(work.id, target);
 
-  const role = roleOf(work, line.speaker);
-  const status = voiceStatus(role);
-  if (!status.ready) {
-    // 角色没在小手机里配过：跳过这一句，不要卡住整篇。
-    player.phase = 'idle';
-    player.error = `已跳过「${line.speaker}」：${status.missing || '这个角色还没有配音'}`;
-    if (target + 1 < work.script.lines.length) {
-      setTimeout(() => {
-        if (myToken === token) void playVoice(target + 1);
-      }, 120);
-    }
-    return;
-  }
-
   try {
-    const result = await synthesizeVoice({
-      role,
-      text: line.text,
-      emotion: line.emotion,
-      signal: controller.signal,
-    });
+    // 优先命中本机离线缓存（导入包 / 离线缓存后，无需 voice 也能播）
+    let blob = await getCachedVoiceAudio(work.id, target);
     if (myToken !== token) return;
 
-    const bytes = await result.blob.arrayBuffer();
+    if (!blob) {
+      if (!ttsReady()) {
+        player.phase = 'error';
+        player.error = VOICE_MISSING;
+        return;
+      }
+      const role = roleOf(work, line.speaker);
+      const status = voiceStatus(role);
+      if (!status.ready) {
+        // 角色没在 voice 里配过：跳过这一句，不要卡住整篇。
+        player.phase = 'idle';
+        player.error = `已跳过「${line.speaker}」：${status.missing || '这个角色还没有配音'}`;
+        if (target + 1 < work.script.lines.length) {
+          setTimeout(() => {
+            if (myToken === token) void playVoice(target + 1);
+          }, 120);
+        }
+        return;
+      }
+      const result = await synthesizeVoice({
+        role,
+        text: line.text,
+        emotion: line.emotion,
+        signal: controller.signal,
+      });
+      if (myToken !== token) return;
+      blob = result.blob;
+    }
+
+    const bytes = await blob.arrayBuffer();
     if (myToken !== token) return;
     const decoded = await ctx.decodeAudioData(bytes);
     if (myToken !== token) return;

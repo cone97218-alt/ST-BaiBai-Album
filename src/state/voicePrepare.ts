@@ -1,10 +1,10 @@
 import { reactive } from 'vue';
-import { synthesizeVoice, ttsReady, voiceStatus } from '@/core/tts';
+import { synthesizeVoice, ttsReady, VOICE_MISSING, voiceStatus } from '@/core/tts';
 import type { VoiceWork } from './voice';
 
 /**
- * 文稿生成后的后台预热：逐句让小手机合成，命中它的缓存。
- * 相册不保存音频；这里只负责把「语音生成到第几条」反馈给界面。
+ * 文稿生成后的后台预热：逐句让 voice（st-voice.js）合成，命中它的缓存。
+ * 需要把语音和图片一起长期留在本机时，走 `voiceArchive.ts` 的离线缓存 / 打包下载。
  */
 
 export const prepare = reactive({
@@ -29,12 +29,12 @@ export function cancelPrepare(): void {
   prepare.running = false;
 }
 
-/** 预热一份作品的全部台词；并发 2，避免一次把小手机的 16 个并发槽占满。 */
+/** 预热一份作品的全部台词；并发 2，避免一次把 voice 的并发槽占满。 */
 export async function prepareVoices(work: VoiceWork): Promise<void> {
   if (prepare.running && prepare.workId === work.id) return;
   cancelPrepare();
   if (!ttsReady()) {
-    prepare.error = '没有找到配音脚本（voice / 小手机）';
+    prepare.error = VOICE_MISSING;
     return;
   }
 

@@ -19,9 +19,17 @@ import {
   type VoiceTemplate,
 } from '@/core/voiceApi';
 import {
+  cacheVoiceWork,
+  downloadVoiceArchive,
+  importVoiceArchive,
+  loadVoiceCache,
+  type ArchiveProgress,
+} from '@/core/voiceArchive';
+import {
   createVoiceWork,
   currentVoiceWork,
   deleteVoiceWork,
+  insertImportedVoiceWork,
   loadVoiceWorks,
   updateVoiceWork,
   voice,
@@ -286,8 +294,113 @@ function chatLabel(work: VoiceWork): string {
   if (!work.chatId) return '';
   return work.chatId === currentChatId() ? '本聊天' : '历史聊天';
 }
+const cachedBgUrls = ref<Record<number, string>>({});
+const archiveBusy = ref('');
+
+function clearCachedBgUrls(): void {
+  const urlApi = hostWindow.URL || URL;
+  for (const url of Object.values(cachedBgUrls.value)) {
+    try {
+      urlApi.revokeObjectURL(url);
+    } catch {
+      /* ignore */
+    }
+  }
+  cachedBgUrls.value = {};
+}
+
+async function refreshCachedBgUrls(workId: string): Promise<void> {
+  clearCachedBgUrls();
+  if (!workId) return;
+  const cache = await loadVoiceCache(workId);
+  if (!cache || current.value?.id !== workId) return;
+  const urlApi = hostWindow.URL || URL;
+  const next: Record<number, string> = {};
+  for (const [key, blob] of Object.entries(cache.images)) {
+    const idx = Number(key);
+    if (Number.isInteger(idx) && blob instanceof Blob) {
+      next[idx] = urlApi.createObjectURL(blob);
+    }
+  }
+  cachedBgUrls.value = next;
+}
+
+function formatArchiveProgress(p: ArchiveProgress): string {
+  if (p.phase === 'audio') return `缓存语音 ${p.done}/${p.total}…`;
+  if (p.phase === 'image') return `缓存背景 ${p.done}/${p.total}…`;
+  return '打包离线 ZIP…';
+}
+
+async function onCacheWork(target: VoiceWork): Promise<void> {
+  if (archiveBusy.value) return;
+  archiveBusy.value = '准备缓存…';
+  try {
+    const res = await cacheVoiceWork(target, {
+      onProgress: p => {
+        archiveBusy.value = formatArchiveProgress(p);
+      },
+    });
+    updateVoiceWork(target.id, { cachedAt: res.cache.cachedAt });
+    if (current.value?.id === target.id) await refreshCachedBgUrls(target.id);
+    showToast(
+      `已离线缓存：${res.audioCount}/${res.audioTotal} 条语音 · ${res.imageCount}/${res.imageTotal} 张背景`,
+      res.audioSkipped ? 'warning' : 'success',
+    );
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : String(error), 'error');
+  } finally {
+    archiveBusy.value = '';
+  }
+}
+
+async function onDownloadWork(target: VoiceWork): Promise<void> {
+  if (archiveBusy.value) return;
+  archiveBusy.value = '准备打包…';
+  try {
+    const res = await downloadVoiceArchive(target, {
+      onProgress: p => {
+        archiveBusy.value = formatArchiveProgress(p);
+      },
+    });
+    updateVoiceWork(target.id, { cachedAt: res.cache.cachedAt });
+    if (current.value?.id === target.id) await refreshCachedBgUrls(target.id);
+    showToast(
+      `已缓存并下载离线包（${res.audioCount} 条语音 · ${res.imageCount} 张背景）`,
+      res.audioSkipped ? 'warning' : 'success',
+    );
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : String(error), 'error');
+  } finally {
+    archiveBusy.value = '';
+  }
+}
+
+async function onImportArchive(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file || archiveBusy.value) return;
+  archiveBusy.value = '正在导入离线包…';
+  try {
+    const imported = await importVoiceArchive(file);
+    const saved = insertImportedVoiceWork(imported.work);
+    if (!saved) throw new Error('导入的留声作品无效');
+    openWork(saved.id);
+    showToast(
+      `已导入「${saved.title}」（${imported.audioCount} 条语音 · ${imported.imageCount} 张背景）`,
+      'success',
+    );
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : String(error), 'error');
+  } finally {
+    archiveBusy.value = '';
+  }
+}
+
 const bgSrc = computed(() => {
-  const bg = backgrounds.value[bgIndex.value] || backgrounds.value[0];
+  const idx = backgrounds.value[bgIndex.value] ? bgIndex.value : 0;
+  if (cachedBgUrls.value[idx]) return cachedBgUrls.value[idx];
+  const bg = backgrounds.value[idx];
   return bg?.path ? imageSrc(bg.path) : '';
 });
 
@@ -807,7 +920,12 @@ watch(
   () => current.value?.id,
   id => {
     ui.voiceImmersive = Boolean(id);
-    if (id) bindVoiceWork(current.value!);
+    if (id && current.value) {
+      bindVoiceWork(current.value);
+      void refreshCachedBgUrls(id);
+    } else {
+      clearCachedBgUrls();
+    }
   },
 );
 
@@ -817,6 +935,7 @@ onMounted(async () => {
   refreshImageOptions();
   if (voice.currentId && current.value) {
     bindVoiceWork(current.value);
+    void refreshCachedBgUrls(current.value.id);
     ui.voiceImmersive = true;
   }
   // 插件加载顺序不固定：柏宝绘晚到时，模板列表要能自己补上。
@@ -826,6 +945,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   hostWindow.removeEventListener('st-baibai-image:ready', handleImageReady);
   clearChromeTimer();
+  clearCachedBgUrls();
   stopVoice();
   ui.voiceImmersive = false;
 });
@@ -1180,6 +1300,15 @@ onBeforeUnmount(() => {
       </section>
 
       <section v-else class="bba-voice-library">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px">
+          <span class="bba-voice-hint" style="margin: 0">
+            {{ archiveBusy || '支持把留声连同语音和背景图离线缓存 / 打包下载，随时导回播放' }}
+          </span>
+          <label class="bba-voice-work-del" style="cursor: pointer; white-space: nowrap; flex: none">
+            导入离线包 (.zip)
+            <input type="file" accept=".zip,application/zip" style="display: none" :disabled="!!archiveBusy" @change="onImportArchive" />
+          </label>
+        </div>
         <div v-if="voice.loading" class="bba-voice-hint">正在读作品库…</div>
         <div v-for="group in workGroups" :key="group.character" class="bba-voice-group">
           <header class="bba-voice-group-head">
@@ -1191,14 +1320,26 @@ onBeforeUnmount(() => {
               <h3>{{ work.title }}</h3>
               <p>
                 {{ work.script.lines.length }} 句 · {{ work.backgrounds.length }} 张背景 · {{ formatShortDate(work.createdAt) }}
+                <span v-if="work.cachedAt"> · 已离线缓存</span>
                 <span v-if="chatLabel(work)"> · {{ chatLabel(work) }}</span>
                 <span v-if="work.script.summary"> · {{ work.script.summary }}</span>
               </p>
             </div>
-            <button type="button" class="bba-voice-work-del" @click.stop="confirmDelete(work)">删除</button>
+            <div style="display: flex; align-items: center; gap: 6px; flex: none">
+              <button
+                type="button"
+                class="bba-voice-work-del"
+                :disabled="!!archiveBusy"
+                title="将整篇语音与背景图缓存到本机并打包下载 .zip"
+                @click.stop="onDownloadWork(work)"
+              >
+                下载
+              </button>
+              <button type="button" class="bba-voice-work-del" @click.stop="confirmDelete(work)">删除</button>
+            </div>
           </article>
         </div>
-        <p v-if="!voice.works.length && !voice.loading" class="bba-voice-hint">还没有作品。先去「新建」生成一篇。</p>
+        <p v-if="!voice.works.length && !voice.loading" class="bba-voice-hint">还没有作品。先去「新建」生成一篇，或导入离线包。</p>
       </section>
     </div>
 
@@ -1270,7 +1411,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div v-if="busyStatus" class="bba-voice-status">{{ busyStatus }}</div>
+        <div v-if="busyStatus || archiveBusy" class="bba-voice-status">{{ archiveBusy || busyStatus }}</div>
 
         <button
           v-if="!chromeVisible"
@@ -1315,6 +1456,26 @@ onBeforeUnmount(() => {
             @click="restorePreviousBackground"
           >
             上一版
+          </button>
+          <button
+            type="button"
+            class="bba-voice-chip"
+            :disabled="!!archiveBusy"
+            title="把全部语音和背景图存进本机缓存，离线或清理后也能直接播"
+            @click="onCacheWork(current)"
+          >
+            <Icon name="check" :size="14" />
+            {{ current.cachedAt ? '更新缓存' : '离线缓存' }}
+          </button>
+          <button
+            type="button"
+            class="bba-voice-chip"
+            :disabled="!!archiveBusy"
+            title="缓存全部语音与背景图并打包下载 .zip（可随时导回）"
+            @click="onDownloadWork(current)"
+          >
+            <Icon name="download" :size="14" />
+            打包下载
           </button>
           <button type="button" class="bba-voice-chip" aria-label="收起控制" @click="hideChrome">
             <Icon name="chevronUp" :size="14" />

@@ -2,13 +2,14 @@ import { computed, reactive } from 'vue';
 import { kvGetStrict, kvSetStrict } from '@/core/db';
 import { currentCharacterName, currentChatId } from '@/core/env';
 import { deleteImage } from '@/core/images';
+import { deleteVoiceCache } from '@/core/voiceArchive';
 import type { VoiceBackground, VoiceScript } from '@/core/voiceApi';
 
 /**
  * 留声自己的数据：作品库。
  *
- * 只存文稿、背景图路径和播放进度；音频不落盘（小手机自己有缓存），
- * 背景图本体在柏宝绘图库里，删作品时可以选是否连图一起删。
+ * 文稿、背景图路径、播放进度存在这里；用户点「离线缓存」或「打包下载」后，
+ * 语音与背景图本体会一并存入 IndexedDB（`voice:cache:<id>`），断网或清理后也能直接播。
  */
 
 const KEY = 'voice:works:v1';
@@ -32,6 +33,8 @@ export interface VoiceWork {
   backgrounds: VoiceBackground[];
   style: VoiceStyle;
   progress: { line: number; playedAt: number };
+  /** 本机离线缓存写入时间（语音 + 背景图均已存进 IndexedDB 时有值）。 */
+  cachedAt?: number;
 }
 
 export const voice = reactive({
@@ -112,6 +115,7 @@ function normalizeWork(raw: unknown): VoiceWork | null {
       line: Number.isFinite(o.progress?.line) ? Math.max(0, Math.floor(Number(o.progress?.line))) : 0,
       playedAt: Number.isFinite(o.progress?.playedAt) ? Number(o.progress?.playedAt) : 0,
     },
+    ...(Number.isFinite(o.cachedAt) && Number(o.cachedAt) > 0 ? { cachedAt: Number(o.cachedAt) } : {}),
   };
 }
 
@@ -195,6 +199,15 @@ export function setVoiceProgress(id: string, line: number): void {
   saveVoiceWorks();
 }
 
+export function insertImportedVoiceWork(raw: VoiceWork): VoiceWork | null {
+  const work = normalizeWork(raw);
+  if (!work) return null;
+  voice.works = [work, ...voice.works.filter(item => item.id !== work.id)].slice(0, MAX_WORKS);
+  voice.currentId = work.id;
+  saveVoiceWorks(true);
+  return work;
+}
+
 export async function deleteVoiceWork(id: string, deleteImages = false): Promise<void> {
   const work = voice.works.find(item => item.id === id);
   if (!work) return;
@@ -208,6 +221,7 @@ export async function deleteVoiceWork(id: string, deleteImages = false): Promise
       }
     }
   }
+  await deleteVoiceCache(id).catch(() => {});
   voice.works = voice.works.filter(item => item.id !== id);
   if (voice.currentId === id) voice.currentId = '';
   saveVoiceWorks(true);
