@@ -169,9 +169,8 @@ export function parseChapterDialogue(floors: number[]): ChapterDialogue {
  * 从一页的画图提示词里提取 Text: 后面的台词。
  * 兼容 “Text: 第一句, Text: 第二句” 和空行分隔两种写法。
  */
-export function extractPageTexts(prompt: string): string[] {
-  const text = String(prompt || '');
-  const out: string[] = [];
+function extractTextsFromField(fieldText: string, out: string[]): void {
+  const text = String(fieldText || '');
   const re = /(?:^|[\s,，])Text\s*[:：]\s*([\s\S]*?)(?=(?:[\s,，]Text\s*[:：])|$)/gi;
   let match: RegExpExecArray | null;
   while ((match = re.exec(text))) {
@@ -189,6 +188,48 @@ export function extractPageTexts(prompt: string): string[] {
       out.push(line);
     }
   }
+}
+
+export function extractPageTexts(prompt: string): string[] {
+  const text = String(prompt || '');
+  const out: string[] = [];
+  const comicMatch = /<comic>([\s\S]*?)<\/comic>/i.exec(text);
+  if (comicMatch) {
+    try {
+      const comic = JSON.parse(comicMatch[1]) as {
+        page?: { base?: unknown; non_character?: unknown };
+        panels?: Array<{
+          description?: unknown;
+          non_character?: unknown;
+          characters?: Array<{ positive?: unknown }>;
+        }>;
+      };
+      if (comic && typeof comic === 'object') {
+        if (typeof comic.page?.base === 'string') extractTextsFromField(comic.page.base, out);
+        if (typeof comic.page?.non_character === 'string') {
+          extractTextsFromField(comic.page.non_character, out);
+        }
+        if (Array.isArray(comic.panels)) {
+          for (const panel of comic.panels) {
+            if (!panel || typeof panel !== 'object') continue;
+            if (typeof panel.description === 'string') extractTextsFromField(panel.description, out);
+            if (typeof panel.non_character === 'string') {
+              extractTextsFromField(panel.non_character, out);
+            }
+            if (Array.isArray(panel.characters)) {
+              for (const char of panel.characters) {
+                if (typeof char?.positive === 'string') extractTextsFromField(char.positive, out);
+              }
+            }
+          }
+        }
+        return out;
+      }
+    } catch {
+      /* malformed comic JSON: fall through to plain extraction */
+    }
+  }
+  extractTextsFromField(text, out);
   return out;
 }
 

@@ -1,4 +1,4 @@
-import { watchEffect } from 'vue';
+import { watch } from 'vue';
 import { getSTContext, hostDocument, hostWindow } from '@/core/env';
 import { scrollGen } from '@/state/scroll';
 import { promptFloor, showToast } from './uiState';
@@ -18,14 +18,28 @@ function isAiStory(floor: number): boolean {
   return !message.is_user && !(message.is_system && typeof message.extra?.type === 'string');
 }
 
+function applyButtonState(button: HTMLElement, running: boolean): void {
+  button.dataset.running = running ? '1' : '';
+  button.title = running ? '画卷正在生成…' : '画卷：把这一楼画成一话';
+  button.classList.toggle('fa-stamp', !running);
+  button.classList.toggle('fa-spinner', running);
+  button.classList.toggle('fa-spin', running);
+}
+
+function applyAllButtons(running: boolean): void {
+  for (const button of hostDocument.querySelectorAll<HTMLElement>(`.${BUTTON_CLASS}`)) {
+    applyButtonState(button, running);
+  }
+}
+
 function createButton(floor: number): HTMLDivElement {
   const button = hostDocument.createElement('div');
   // 和酒馆原生按钮一样用 Font Awesome，避免自绘 SVG 和宿主图标风格不一致。
   button.className = `mes_button fa-solid fa-stamp ${BUTTON_CLASS}`;
-  button.title = '画卷：把这一楼画成一话';
   button.setAttribute('role', 'button');
   button.setAttribute('tabindex', '0');
   button.dataset.floor = String(floor);
+  applyButtonState(button, Boolean(scrollGen.running));
 
   const activate = (event: Event) => {
     event.preventDefault();
@@ -33,6 +47,9 @@ function createButton(floor: number): HTMLDivElement {
     if (scrollGen.running) {
       showToast('已有一话正在画，等它完成再点', 'warning');
       return;
+    }
+    if (button.dataset.running === '1') {
+      applyAllButtons(false);
     }
     promptFloor(floor);
   };
@@ -53,6 +70,7 @@ function sync(): void {
     const wanted = Number.isInteger(floor) && isAiStory(floor);
     const existing = extra.querySelector<HTMLElement>(`.${BUTTON_CLASS}`);
     if (wanted && !existing) extra.appendChild(createButton(floor));
+    else if (wanted && existing) applyButtonState(existing, Boolean(scrollGen.running));
     else if (!wanted && existing && existing.dataset.running !== '1') existing.remove();
   }
 }
@@ -81,16 +99,11 @@ export function bindScrollFloorButtons(): () => void {
     }, 500);
   }
 
-  stopWatch = watchEffect(() => {
-    const running = Boolean(scrollGen.running);
-    for (const button of hostDocument.querySelectorAll<HTMLElement>(`.${BUTTON_CLASS}`)) {
-      button.dataset.running = running ? '1' : '';
-      button.title = running ? '画卷正在生成…' : '画卷：把这一楼画成一话';
-      button.classList.toggle('fa-stamp', !running);
-      button.classList.toggle('fa-spinner', running);
-      button.classList.toggle('fa-spin', running);
-    }
-  });
+  stopWatch = watch(
+    () => Boolean(scrollGen.running),
+    (running) => applyAllButtons(running),
+    { immediate: true, flush: 'sync' },
+  );
 
   return () => {
     observer?.disconnect();

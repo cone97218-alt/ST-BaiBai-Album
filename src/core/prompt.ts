@@ -13,7 +13,7 @@ export interface ParsedPrompt {
   plain: string;
 }
 
-const TAG_RE = /<(bbi_image|\/bbi_image|nl|\/nl|size|\/size)>/gi;
+const TAG_RE = /<(bbi_image|\/bbi_image|nl|\/nl|size|\/size|tag|\/tag|negative|\/negative|characters|\/characters|comic|\/comic)>/gi;
 
 /**
  * 优先用柏宝绘的解析（与楼层卡片一字不差）；旧版没有接口时才退回本地。
@@ -46,7 +46,11 @@ export function parsePrompt(raw: string | null | undefined): ParsedPrompt {
     .replace(/<bbi_image>/gi, '')
     .replace(/<\/bbi_image>/gi, '')
     .replace(/<nl>[\s\S]*?<\/nl>/gi, '')
+    .replace(/<negative>[\s\S]*?<\/negative>/gi, '')
+    .replace(/<characters>[\s\S]*?<\/characters>/gi, '')
+    .replace(/<comic>[\s\S]*?<\/comic>/gi, '')
     .replace(/<size>[\s\S]*?<\/size>/gi, '')
+    .replace(/<\/?tag>/gi, '')
     .replace(TAG_RE, '')
     .replace(/\r\n/g, '\n')
     .trim();
