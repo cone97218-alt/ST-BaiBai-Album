@@ -15,11 +15,17 @@ const props = defineProps<{
   title: string;
   chapterTitle: string;
   redrawing?: boolean;
+  hasPrev?: boolean;
+  hasNext?: boolean;
+  prevLabel?: string;
+  nextLabel?: string;
 }>();
 const emit = defineEmits<{
   (e: 'close'): void;
   (e: 'progress', index: number): void;
   (e: 'redraw-page', index: number): void;
+  (e: 'prev-chapter'): void;
+  (e: 'next-chapter'): void;
 }>();
 
 const HINT_KEY = 'bba:reader-tap-hint';
@@ -470,6 +476,16 @@ function onKey(event: KeyboardEvent): void {
     else emit('close');
     return;
   }
+  if (event.key === '[' && props.hasPrev) {
+    event.preventDefault();
+    emit('prev-chapter');
+    return;
+  }
+  if (event.key === ']' && props.hasNext) {
+    event.preventDefault();
+    emit('next-chapter');
+    return;
+  }
   if (strip.value) {
     if (event.key === 'ArrowDown' || event.key === 's' || event.key === 'S' || event.key === 'ArrowRight' || event.key === 'd' || event.key === 'D') {
       event.preventDefault();
@@ -653,6 +669,30 @@ onBeforeUnmount(() => {
         <span class="bba-strip-no">{{ i + 1 }}</span>
         <span v-if="zoomIndex === i" class="bba-strip-zoom-tag">放大中 · 双击还原</span>
       </div>
+
+      <div v-if="hasPrev || hasNext" class="bba-strip-end" @click.stop>
+        <p class="bba-strip-end-note">{{ chapterTitle }} · 本话完</p>
+        <div class="bba-strip-end-actions">
+          <button
+            class="bba-strip-end-btn"
+            type="button"
+            :disabled="!hasPrev"
+            @click="emit('prev-chapter')"
+          >
+            <Icon name="chevronLeft" :size="16" />
+            <span>{{ prevLabel ? `上一话：${prevLabel}` : '没有上一话了' }}</span>
+          </button>
+          <button
+            class="bba-strip-end-btn is-primary"
+            type="button"
+            :disabled="!hasNext"
+            @click="emit('next-chapter')"
+          >
+            <span>{{ nextLabel ? `下一话：${nextLabel}` : '已是最新一话' }}</span>
+            <Icon name="chevronRight" :size="16" />
+          </button>
+        </div>
+      </div>
     </div>
 
     <div v-if="redrawing" class="bba-reader-redraw"><i /><span>正在重画这一页…</span></div>
@@ -696,9 +736,36 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <footer class="bba-reader-foot" :class="{ 'is-hidden': !chromeVisible }">
+    <footer
+      class="bba-reader-foot"
+      :class="{ 'is-hidden': !chromeVisible, 'has-chapters': hasPrev || hasNext }"
+    >
       <div class="bba-reader-bar"><i :style="{ width: `${strip ? stripProgress : progress}%` }" /></div>
-      <span>{{ index + 1 }} / {{ pages.length }}</span>
+      <div class="bba-reader-foot-row">
+        <button
+          v-if="hasPrev || hasNext"
+          class="bba-reader-chap-btn"
+          type="button"
+          :disabled="!hasPrev"
+          :title="prevLabel ? `上一话：${prevLabel}` : '没有上一话了'"
+          @click.stop="emit('prev-chapter')"
+        >
+          <Icon name="chevronLeft" :size="14" />
+          <span>上一话</span>
+        </button>
+        <span class="bba-reader-count">{{ index + 1 }} / {{ pages.length }}</span>
+        <button
+          v-if="hasPrev || hasNext"
+          class="bba-reader-chap-btn is-next"
+          type="button"
+          :disabled="!hasNext"
+          :title="nextLabel ? `下一话：${nextLabel}` : '已是最新一话'"
+          @click.stop="emit('next-chapter')"
+        >
+          <span>下一话</span>
+          <Icon name="chevronRight" :size="14" />
+        </button>
+      </div>
     </footer>
 
     <Transition name="bba-prompt">
@@ -1062,8 +1129,103 @@ onBeforeUnmount(() => {
   background: #ff9d7a;
   transition: width 0.25s ease;
 }
-/* Pixiv 式阅读：去掉底部进度条，只保留顶部计数，画面更完整 */
-.bba-reader.is-list .bba-reader-foot {
+.bba-reader-foot-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: min(420px, 92%);
+}
+.bba-reader-count {
+  min-width: 56px;
+  text-align: center;
+}
+.bba-reader-chap-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.88);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.16s ease, opacity 0.16s ease;
+}
+.bba-reader-chap-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.18);
+}
+.bba-reader-chap-btn.is-next:not(:disabled) {
+  border-color: rgba(255, 157, 122, 0.45);
+  background: rgba(255, 157, 122, 0.16);
+  color: #ffc5af;
+}
+.bba-reader-chap-btn:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+.bba-strip-end {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 28px 16px calc(76px + env(safe-area-inset-bottom));
+  text-align: center;
+}
+.bba-strip-end-note {
+  margin: 0;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.48);
+}
+.bba-strip-end-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  width: min(520px, 100%);
+}
+.bba-strip-end-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: 1 1 180px;
+  max-width: 240px;
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #f4f2ef;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.bba-strip-end-btn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bba-strip-end-btn.is-primary:not(:disabled) {
+  border-color: rgba(255, 157, 122, 0.55);
+  background: rgba(255, 157, 122, 0.22);
+  color: #ffd0be;
+}
+.bba-strip-end-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+/* Pixiv 式阅读：去掉底部进度条，只保留顶部计数；有上下话时保留章节跳转按钮 */
+.bba-reader.is-list .bba-reader-foot:not(.has-chapters) {
+  display: none;
+}
+.bba-reader.is-list .bba-reader-foot.has-chapters .bba-reader-bar,
+.bba-reader.is-list .bba-reader-foot.has-chapters .bba-reader-count {
   display: none;
 }
 .bba-reader.is-list .bba-reader-head {

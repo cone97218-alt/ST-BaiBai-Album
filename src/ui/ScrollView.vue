@@ -123,6 +123,30 @@ const readerChapterTitle = computed(() => {
     ? `${title} · ${chapterVersionLabel(readerChapter.value)}`
     : title;
 });
+const readableChapters = computed(() =>
+  (readerWork.value?.chapters ?? []).filter((chapter) => chapterPages(chapter).length > 0),
+);
+const readerChapterPos = computed(() =>
+  readerChapter.value ? readableChapters.value.findIndex((c) => c.id === readerChapter.value!.id) : -1,
+);
+const prevReaderChapter = computed(() =>
+  readerChapterPos.value > 0 ? readableChapters.value[readerChapterPos.value - 1] : null,
+);
+const nextReaderChapter = computed(() =>
+  readerChapterPos.value >= 0 && readerChapterPos.value < readableChapters.value.length - 1
+    ? readableChapters.value[readerChapterPos.value + 1]
+    : null,
+);
+const prevReaderLabel = computed(() =>
+  readerWork.value && prevReaderChapter.value ? chapterDisplayTitle(readerWork.value, prevReaderChapter.value) : '',
+);
+const nextReaderLabel = computed(() =>
+  readerWork.value && nextReaderChapter.value ? chapterDisplayTitle(readerWork.value, nextReaderChapter.value) : '',
+);
+function jumpReaderChapter(target: ScrollChapter | null): void {
+  if (!readerWork.value || !target) return;
+  openReader(readerWork.value, target, 0);
+}
 
 function openWork(work: ScrollWork): void {
   selectedId.value = work.id;
@@ -668,13 +692,20 @@ onMounted(() => {
 
     <ScrollReader
       v-if="reader && readerWork && readerChapter"
+      :key="readerChapter.id"
       :pages="readerPages"
       :start-index="reader.page"
       :title="readerWork.title"
       :chapter-title="readerChapterTitle"
       :redrawing="pageRedrawing"
+      :has-prev="Boolean(prevReaderChapter)"
+      :has-next="Boolean(nextReaderChapter)"
+      :prev-label="prevReaderLabel"
+      :next-label="nextReaderLabel"
       @progress="onReaderProgress"
       @redraw-page="redrawCurrentPage"
+      @prev-chapter="jumpReaderChapter(prevReaderChapter)"
+      @next-chapter="jumpReaderChapter(nextReaderChapter)"
       @close="reader = null"
     />
   </div>
