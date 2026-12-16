@@ -1,4 +1,4 @@
-import { getSTContext } from './env';
+import { getSTContext, hostWindow } from './env';
 import { settings } from './settings';
 
 export interface StApiProfile {
@@ -71,4 +71,58 @@ export function selectedStApiLabel(): string {
   const ch = resolveSelectedStApiChannel();
   if (!ch) return '未检测到 ST-API 渠道';
   return `ST-API · ${ch.name} (${ch.model})`;
+}
+
+export function pushAlbumRouteToStApi(): void {
+  const ctx = getSTContext() as { extensionSettings?: Record<string, any>; saveSettingsDebounced?: () => void } | null;
+  const vault = ctx?.extensionSettings?.apiVault;
+  if (!vault || typeof vault !== 'object') return;
+  if (!vault.extensionRoutes || typeof vault.extensionRoutes !== 'object') vault.extensionRoutes = {};
+  const nextPid = settings.stApiProfileId.trim();
+  const nextModel = settings.stApiModel.trim();
+  const prev = vault.extensionRoutes['baibai-album'];
+  if (prev?.profileId === nextPid && prev?.model === nextModel) return;
+  vault.extensionRoutes['baibai-album'] = { profileId: nextPid, model: nextModel };
+  ctx?.saveSettingsDebounced?.();
+  try {
+    hostWindow.dispatchEvent(new CustomEvent('stapi:route-updated-from-ext', {
+      detail: { extId: 'baibai-album', profileId: nextPid, model: nextModel },
+    }));
+  } catch { /* ignore */ }
+}
+
+export function registerAlbumStApiConsumer(): () => void {
+  const ctx = getSTContext() as { extensionSettings?: Record<string, any> } | null;
+  const route = ctx?.extensionSettings?.apiVault?.extensionRoutes?.['baibai-album'];
+  if (route && typeof route === 'object') {
+    const rPid = typeof route.profileId === 'string' ? route.profileId.trim() : '';
+    const rModel = typeof route.model === 'string' ? route.model.trim() : '';
+    if (rPid) settings.stApiProfileId = rPid;
+    if (rPid || rModel) settings.stApiModel = rModel;
+  }
+  const win = hostWindow as Record<string, any>;
+  const reg = (win.__STAPI_CONSUMERS__ ||= {});
+  const entry = {
+    id: 'baibai-album',
+    name: '柏宝绘相册',
+    desc: '画卷分镜 · 留声文稿',
+    icon: 'fa-images',
+    order: 20,
+    getRoute: () => ({
+      profileId: settings.stApiProfileId.trim(),
+      model: settings.stApiModel.trim(),
+    }),
+    onRouteChange: (next: { profileId?: string; model?: string }) => {
+      settings.stApiProfileId = typeof next?.profileId === 'string' ? next.profileId.trim() : '';
+      settings.stApiModel = typeof next?.model === 'string' ? next.model.trim() : '';
+    },
+  };
+  reg['baibai-album'] = entry;
+  try { hostWindow.dispatchEvent(new CustomEvent('stapi:consumers-changed')); } catch { /* ignore */ }
+  return () => {
+    if (win.__STAPI_CONSUMERS__?.['baibai-album'] === entry) {
+      delete win.__STAPI_CONSUMERS__['baibai-album'];
+      try { hostWindow.dispatchEvent(new CustomEvent('stapi:consumers-changed')); } catch { /* ignore */ }
+    }
+  };
 }

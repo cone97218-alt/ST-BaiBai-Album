@@ -5,6 +5,7 @@ import { BUILD_HASH, VERSION } from './core/build';
 import { buildDiagnostics, installDiagCapture } from './core/diag';
 import { hostDocument, hostWindow } from './core/env';
 import { loadSettings, settings, settingsSource } from './core/settings';
+import { registerAlbumStApiConsumer } from './core/stapi';
 import { clearLegacyThumbs, kvDel, kvGet, kvSet } from './core/db';
 import { checkForUpdate } from './core/update';
 import { allSkins, ensureSkin, registerSkin } from './theme/skins';
@@ -72,6 +73,7 @@ function mount(): Runtime {
   }
 
   const disposers: Array<() => void> = [];
+  disposers.push(registerAlbumStApiConsumer());
   let disposed = false;
 
   const api = {

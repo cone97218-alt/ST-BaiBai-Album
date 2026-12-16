@@ -4,7 +4,7 @@ import { BUILD_HASH, VERSION } from '@/core/build';
 import { buildDiagnostics, copyDiagnostics } from '@/core/diag';
 import { currentChatId } from '@/core/env';
 import { settings, settingsSource } from '@/core/settings';
-import { listStApiProfiles, selectedStApiLabel, type StApiProfile } from '@/core/stapi';
+import { listStApiProfiles, pushAlbumRouteToStApi, selectedStApiLabel, type StApiProfile } from '@/core/stapi';
 import { checkForUpdate, forceUpdate as runForceUpdate } from '@/core/update';
 import { album, refreshAlbum } from '@/state/album';
 import { scroll } from '@/state/scroll';
@@ -64,7 +64,13 @@ const stApiModelOptions = computed(() => {
 function chooseStApiProfile(id: string): void {
   settings.stApiProfileId = id;
   settings.stApiModel = '';
+  pushAlbumRouteToStApi();
 }
+
+watch(
+  () => settings.stApiModel,
+  () => pushAlbumRouteToStApi(),
+);
 
 const stApiSummary = computed(() => {
   void stApiProfiles.value;
