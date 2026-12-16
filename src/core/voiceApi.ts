@@ -1,4 +1,5 @@
 import { hostWindow } from './env';
+import { resolveSelectedStApiChannel, type StApiCustomChannel } from './stapi';
 import type { RecipeArtist, RecipePage, RecipePreset } from './recipe';
 
 /**
@@ -106,6 +107,7 @@ interface TextApi {
       seed?: number;
       lineCount?: number;
       channel?: 'sub' | 'main';
+      customChannel?: StApiCustomChannel;
     },
     options?: { signal?: AbortSignal },
   ) => Promise<TextResult>;
@@ -125,6 +127,7 @@ interface TextApi {
       note?: string;
       save?: boolean;
       anchorFloor?: number;
+      customChannel?: StApiCustomChannel;
     },
     options?: {
       signal?: AbortSignal;
@@ -323,6 +326,7 @@ export async function generateVoiceScript(options: {
 }): Promise<{ script: VoiceScript; channel: 'sub' | 'main'; model: string }> {
   const fn = api().generateText;
   if (typeof fn !== 'function') throw new Error('柏宝绘还没有文字生成接口，请先更新到 0.6.7+');
+  const customChannel = options.channel === 'sub' ? resolveSelectedStApiChannel() : undefined;
   const result = await fn(
     {
       presetId: options.presetId,
@@ -330,6 +334,7 @@ export async function generateVoiceScript(options: {
       seed: options.seed,
       lineCount: options.lineCount ?? 0,
       channel: options.channel,
+      ...(customChannel ? { customChannel } : {}),
       ...(options.contextMessages ? { context: { recentFloors: options.contextMessages } } : {}),
     },
     { signal: options.signal },
@@ -378,6 +383,7 @@ export async function generateVoiceBackgrounds(options: {
   const extra = options.note ? `\n【这次的额外要求】${options.note}` : '';
   const baseNote = `【留声背景】${LAYOUT_NOTE[options.layout]}${angleNote}${extra}`;
 
+  const customChannel = resolveSelectedStApiChannel();
   const result = await fn(
     {
       text: options.text,
@@ -390,6 +396,7 @@ export async function generateVoiceBackgrounds(options: {
       group,
       note: baseNote,
       save: true,
+      ...(customChannel ? { customChannel } : {}),
     },
     {
       signal: options.signal,

@@ -39,6 +39,10 @@ export interface AlbumSettings {
   readerMode: ReaderMode;
   /** 条漫页间留白（px，0 = 完全接缝）。只对条漫生效。 */
   stripGap: number;
+  /** 全局 LLM API：选用 ST-API（apiVault）里的某条配置 id；空串 = 跟随柏宝绘默认。 */
+  stApiProfileId: string;
+  /** 全局 LLM API 模型覆盖：空串 = 使用该 ST-API 配置当前模型。 */
+  stApiModel: string;
   /** 留声：默认文稿渠道。 */
   voiceChannel: 'sub' | 'main';
   /** 留声：上次选中的文字预设（文稿模板）id。 */
@@ -110,6 +114,8 @@ export const DEFAULT_SETTINGS: AlbumSettings = {
   scrollChapterOrder: 'asc',
   readerMode: 'flip',
   stripGap: 6,
+  stApiProfileId: '',
+  stApiModel: '',
   voiceChannel: 'sub',
   voiceTemplateId: '',
   voicePresetId: '',
@@ -253,6 +259,8 @@ export async function loadSettings(): Promise<void> {
     // 页间留白：0~24 的偶数，脏值一律回默认 6。
     const gap = Number(settings.stripGap);
     settings.stripGap = Number.isFinite(gap) && gap >= 0 && gap <= 24 ? Math.round(gap) : DEFAULT_SETTINGS.stripGap;
+    settings.stApiProfileId = typeof settings.stApiProfileId === 'string' ? settings.stApiProfileId.trim() : '';
+    settings.stApiModel = typeof settings.stApiModel === 'string' ? settings.stApiModel.trim() : '';
     if (settings.voiceChannel !== 'main' && settings.voiceChannel !== 'sub') {
       settings.voiceChannel = DEFAULT_SETTINGS.voiceChannel;
     }

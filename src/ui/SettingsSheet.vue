@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { BUILD_HASH, VERSION } from '@/core/build';
 import { buildDiagnostics, copyDiagnostics } from '@/core/diag';
 import { currentChatId } from '@/core/env';
 import { settings, settingsSource } from '@/core/settings';
+import { listStApiProfiles, selectedStApiLabel, type StApiProfile } from '@/core/stapi';
 import { checkForUpdate, forceUpdate as runForceUpdate } from '@/core/update';
 import { album, refreshAlbum } from '@/state/album';
 import { scroll } from '@/state/scroll';
@@ -11,12 +12,60 @@ import { voice } from '@/state/voice';
 import { allSkins } from '@/theme/skins';
 import { showToast, ui } from './uiState';
 import Icon from './Icon.vue';
+import SelectMenu from './SelectMenu.vue';
 
-defineProps<{ open: boolean }>();
+const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ (e: 'close'): void }>();
 
 const checking = ref(false);
 const skins = computed(() => allSkins());
+const stApiProfiles = ref<StApiProfile[]>([]);
+
+function refreshStApiProfiles(): void {
+  stApiProfiles.value = listStApiProfiles();
+}
+
+watch(
+  () => props.open,
+  (isOpen) => {
+    if (isOpen) refreshStApiProfiles();
+  },
+  { immediate: true },
+);
+
+const stApiOptions = computed(() => [
+  { value: '', label: '跟随柏宝绘默认', hint: '使用柏宝绘的副 API 设置' },
+  ...stApiProfiles.value.map((p) => ({
+    value: p.id,
+    label: p.name,
+    hint: p.model || '未设默认模型',
+  })),
+]);
+
+const activeStApiProfile = computed(
+  () => stApiProfiles.value.find((p) => p.id === settings.stApiProfileId) ?? null,
+);
+
+const stApiModelOptions = computed(() => {
+  const p = activeStApiProfile.value;
+  if (!p) return [];
+  const defModel = p.model || p.models[0] || '';
+  const list = p.models.length ? p.models : defModel ? [defModel] : [];
+  return [
+    { value: '', label: defModel ? `跟随该配置默认（${defModel}）` : '跟随该配置默认' },
+    ...list.map((m) => ({ value: m, label: m })),
+  ];
+});
+
+function chooseStApiProfile(id: string): void {
+  settings.stApiProfileId = id;
+  settings.stApiModel = '';
+}
+
+const stApiSummary = computed(() => {
+  void stApiProfiles.value;
+  return selectedStApiLabel();
+});
 
 const buildLabel = computed(() => (/^[0-9a-f]{8,16}$/.test(BUILD_HASH) ? BUILD_HASH : 'dev'));
 const versionLabel = computed(() => (/^\d+\.\d+/.test(VERSION) ? VERSION : '0.3.0-dev'));
@@ -241,6 +290,64 @@ function onGapInput(event: Event): void {
             </div>
             <div class="bba-set-row">
               <div class="bba-set-text"><span>阅读器</span><small>深色沉浸式阅读，单击左右或滑动翻页；提示词按需读取侧写</small></div>
+            </div>
+          </section>
+
+          <section class="bba-set-group">
+            <h3>LLM API 渠道（画卷与留声）</h3>
+            <div class="bba-set-row is-column">
+              <div class="bba-set-text">
+                <span>接口来源</span>
+                <small>
+                  画卷写分镜/tag 与留声写文稿共用；当前生效：{{ stApiSummary }}
+                </small>
+              </div>
+              <div class="bba-stapi-row">
+                <SelectMenu
+                  :model-value="settings.stApiProfileId"
+                  :options="stApiOptions"
+                  @update:model-value="chooseStApiProfile"
+                />
+                <button
+                  class="bba-btn"
+                  type="button"
+                  title="重新读取 ST-API 中的配置列表"
+                  @click="refreshStApiProfiles"
+                >
+                  <Icon name="refresh" :size="14" />
+                </button>
+              </div>
+            </div>
+            <div v-if="activeStApiProfile" class="bba-set-row is-column">
+              <div class="bba-set-text">
+                <span>模型</span>
+                <small>留空则跟随 ST-API 里这条配置当前选中的模型</small>
+              </div>
+              <SelectMenu
+                v-if="stApiModelOptions.length > 1"
+                :model-value="settings.stApiModel"
+                :options="stApiModelOptions"
+                @update:model-value="settings.stApiModel = $event"
+              />
+              <input
+                v-else
+                v-model="settings.stApiModel"
+                class="bba-stapi-input"
+                type="text"
+                :placeholder="activeStApiProfile.model || '填写模型名'"
+              />
+            </div>
+            <div v-else-if="settings.stApiProfileId" class="bba-set-row">
+              <div class="bba-set-text">
+                <span>配置未找到</span>
+                <small>原选中的 ST-API 配置已删除或未加载，当前自动回落「跟随柏宝绘默认」</small>
+              </div>
+            </div>
+            <div v-else-if="!stApiProfiles.length" class="bba-set-row">
+              <div class="bba-set-text">
+                <span>未检测到 ST-API 配置</span>
+                <small>在 ST-API（API 管理器）里添加渠道后，点右侧刷新按钮即可直接选用</small>
+              </div>
             </div>
           </section>
 
@@ -751,6 +858,32 @@ function onGapInput(event: Event): void {
 .bba-btn:disabled {
   opacity: 0.5;
   cursor: default;
+}
+.bba-stapi-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.bba-stapi-row > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.bba-stapi-input {
+  width: 100%;
+  box-sizing: border-box;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1px solid rgba(var(--bba-ink-rgb), 0.14);
+  background: rgba(var(--bba-ink-rgb), 0.05);
+  color: rgba(var(--bba-ink-rgb), 0.9);
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+}
+.bba-stapi-input:focus {
+  border-color: var(--bba-accent, #ff9d7a);
 }
 .bba-set-actions {
   display: flex;

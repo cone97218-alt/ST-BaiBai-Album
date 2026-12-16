@@ -1,4 +1,5 @@
 import { hostWindow } from './env';
+import { resolveSelectedStApiChannel, type StApiCustomChannel } from './stapi';
 
 /**
  * 画卷只调百宝汇的“配方”接口：
@@ -75,6 +76,8 @@ export interface RecipeRequest {
   group?: string;
   note?: string;
   save?: boolean;
+  /** 可选：临时覆盖本次写 tag / 分镜用的 LLM 渠道（来自 ST-API）。 */
+  customChannel?: StApiCustomChannel;
 }
 
 export interface RecipeProgress {
@@ -156,7 +159,11 @@ export async function generateFromRecipe(
   request: RecipeRequest,
   options: { signal?: AbortSignal; onProgress?: (progress: RecipeProgress) => void } & RecipeCallbacks = {},
 ): Promise<RecipeResult> {
-  return api().generateFromRecipe!(request, options);
+  const customChannel = request.customChannel ?? resolveSelectedStApiChannel();
+  return api().generateFromRecipe!(
+    customChannel ? { ...request, customChannel } : request,
+    options,
+  );
 }
 
 export async function regeneratePage(
