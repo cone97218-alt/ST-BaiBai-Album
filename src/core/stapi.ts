@@ -51,9 +51,13 @@ export function listStApiProfiles(): StApiProfile[] {
 export function resolveSelectedStApiChannel(): StApiCustomChannel | undefined {
   const profiles = listStApiProfiles();
   if (!profiles.length) return undefined;
-  const id = settings.stApiProfileId.trim();
+  const ctx = getSTContext() as { extensionSettings?: Record<string, any> } | null;
+  const route = ctx?.extensionSettings?.apiVault?.extensionRoutes?.['baibai-album'];
+  const routePid = typeof route?.profileId === 'string' ? route.profileId.trim() : '';
+  const routeModel = typeof route?.model === 'string' ? route.model.trim() : '';
+  const id = routePid || settings.stApiProfileId.trim();
   const profile = (id ? profiles.find(item => item.id === id) : undefined) ?? profiles[0];
-  const model = settings.stApiModel.trim() || profile.model || profile.models[0] || '';
+  const model = routeModel || settings.stApiModel.trim() || profile.model || profile.models[0] || '';
   if (!profile.url || !model) return undefined;
   return {
     url: profile.url,
