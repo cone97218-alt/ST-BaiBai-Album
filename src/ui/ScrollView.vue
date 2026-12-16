@@ -13,6 +13,7 @@ import {
   chapterHasVariants,
   chapterNeedsResume,
   chapterPageCount,
+  chapterPlannedCount,
   chapterPages,
   chapterVersionLabel,
   deleteChapter,
@@ -618,7 +619,7 @@ onMounted(() => {
               <!-- 第二行：楼层 / 页数 / 读到哪里 / 画师串 / 时间，独占整行宽度 -->
               <p class="bba-chapter-meta">
                 <button type="button" title="回到这一话的来源楼层（跨聊天档也能跳）" @click="jumpToChapterFloor(selectedWork, chapter)">{{ floorText(chapter.floors) }}</button>
-                <span>{{ chapterPageCount(chapter) }}<template v-if="chapter.plan?.pages.length">/{{ chapter.plan.pages.length }}</template> 页</span>
+                <span>{{ chapterPageCount(chapter) }}<template v-if="chapterPlannedCount(chapter)">/{{ chapterPlannedCount(chapter) }}</template> 页</span>
                 <span v-if="chapterNeedsResume(chapter)">未完成</span>
                 <span v-if="chapter.lastReadPage">读到第 {{ chapter.lastReadPage + 1 }} 页</span>
                 <span>{{ chapterActiveArtistName(chapter) || '无画师串' }}</span>

@@ -64,6 +64,15 @@ export interface ScrollVariant {
   pages: ScrollPage[];
   createdAt: number;
   recipe: ScrollRecipe;
+  /** 逐页重画状态：drawing 画到一半、partial 失败/取消、done 完成。旧数据按 done 处理。 */
+  status?: 'drawing' | 'partial' | 'done';
+  /** 重写提示词中途失败时保存的计划；画完即清掉。 */
+  plan?: RecipePlan;
+  planWidth?: number;
+  planHeight?: number;
+  /** 换画师中途失败时保存的源页路径列表；画完即清掉。 */
+  sourcePaths?: string[];
+  seed?: number;
 }
 
 export interface ScrollChapter {
@@ -763,7 +772,11 @@ function normalizeChapter(raw: any, fallbackRecipe: ScrollRecipe): ScrollChapter
     .map((variant: any): ScrollVariant | null => {
       if (!variant || typeof variant !== 'object') return null;
       const variantPages = normalizePages(variant.pages);
-      if (!variantPages.length) return null;
+      const variantPlan = normalizePlan(variant.plan);
+      const sourcePaths = Array.isArray(variant.sourcePaths)
+        ? variant.sourcePaths.filter((p: unknown): p is string => typeof p === 'string' && p.length > 0)
+        : undefined;
+      if (!variantPages.length && !variantPlan && !sourcePaths?.length) return null;
       const kind: ScrollVariantKind = variant.kind === 'rewrite' ? 'rewrite' : 'artist';
       return {
         id: asString(variant.id) || uid('variant'),
@@ -774,6 +787,15 @@ function normalizeChapter(raw: any, fallbackRecipe: ScrollRecipe): ScrollChapter
         pages: variantPages,
         createdAt: asNumber(variant.createdAt, Date.now()),
         recipe: normalizeRecipe(variant.recipe, fallbackRecipe),
+        status:
+          variant.status === 'drawing' || variant.status === 'partial' || variant.status === 'done'
+            ? variant.status
+            : undefined,
+        plan: variantPlan,
+        planWidth: variant.planWidth != null ? Math.max(0, Math.round(asNumber(variant.planWidth))) : undefined,
+        planHeight: variant.planHeight != null ? Math.max(0, Math.round(asNumber(variant.planHeight))) : undefined,
+        sourcePaths: sourcePaths?.length ? sourcePaths : undefined,
+        seed: typeof variant.seed === 'number' && Number.isFinite(variant.seed) ? variant.seed : undefined,
       };
     })
     .filter((variant: ScrollVariant | null): variant is ScrollVariant => Boolean(variant))
@@ -1454,16 +1476,23 @@ export async function generateArtistVariant(
   scrollGen.error = '';
   scrollGen.workId = work.id;
 
+  const sourcePaths = source.map((item) => item.path);
+  let createdVariant: ScrollVariant | null = null;
+  const findLive = () => {
+    const liveWork = scroll.works.find((item) => item.id === work.id);
+    const liveChapter = liveWork?.chapters.find((item) => item.id === chapter.id);
+    return { liveWork, liveChapter };
+  };
+
   try {
-    const pages: ScrollPage[] = [];
     const outputs: RecipePage[] = [];
     const px = workPageSize(work.recipe);
-    for (let index = 0; index < source.length; index += 1) {
-      scrollGen.phase = `正在换画师重画 ${index + 1}/${source.length} 页…`;
+    for (let index = 0; index < sourcePaths.length; index += 1) {
+      scrollGen.phase = `正在换画师重画 ${index + 1}/${sourcePaths.length} 页…`;
       scrollGen.page = index + 1;
       const result = await regeneratePage(
         {
-          path: source[index].path,
+          path: sourcePaths[index],
           artistId,
           seed: seed ? seed + index : undefined,
           width: px?.width,
@@ -1472,29 +1501,70 @@ export async function generateArtistVariant(
         { signal: controller.signal },
       );
       outputs.push(result);
-      if (result.path) pages.push({ path: result.path, texts: extractPageTexts(result.prompt) });
+      if (!result.path) continue;
+      if (!createdVariant) {
+        const { liveWork, liveChapter } = findLive();
+        if (!liveWork || !liveChapter) {
+          throw new Error('这一话在生成期间被删除或重新读取了；图片还在柏宝绘，未写入画卷');
+        }
+        createdVariant = addChapterVariant(
+          liveWork,
+          liveChapter,
+          'artist',
+          [{ path: result.path, texts: extractPageTexts(result.prompt) }],
+          artistId,
+          artistName,
+        );
+        createdVariant.status = 'drawing';
+        createdVariant.sourcePaths = sourcePaths;
+        createdVariant.planWidth = px?.width;
+        createdVariant.planHeight = px?.height;
+        createdVariant.seed = seed;
+        await persist();
+      } else {
+        await appendVariantPage(work.id, chapter.id, createdVariant.id, result);
+      }
     }
-    if (!pages.length) throw new Error('重画没有产出可用的图片');
+    if (!createdVariant || !createdVariant.pages.length) throw new Error('重画没有产出可用的图片');
     checkPageSize(outputs, px);
-    // 生成期间画卷可能被重新读取/切换，必须挂回当前数组里的同一本、同一话。
-    const liveWork = scroll.works.find((item) => item.id === work.id);
-    const liveChapter = liveWork?.chapters.find((item) => item.id === chapter.id);
-    if (!liveWork || !liveChapter) {
-      throw new Error('这一话在生成期间被删除或重新读取了；图片还在柏宝绘，未写入画卷');
+
+    const { liveWork, liveChapter } = findLive();
+    const liveVariant = liveChapter?.variants?.find((item) => item.id === createdVariant!.id) ?? createdVariant;
+    if (liveVariant.pages.length >= sourcePaths.length) {
+      liveVariant.status = 'done';
+      delete liveVariant.sourcePaths;
+      delete liveVariant.planWidth;
+      delete liveVariant.planHeight;
+      delete liveVariant.seed;
+    } else {
+      liveVariant.status = 'partial';
     }
-    const variant = addChapterVariant(liveWork, liveChapter, 'artist', pages, artistId, artistName);
+    if (liveWork) liveWork.updatedAt = Date.now();
     const saved = await persist();
     showToast(
       saved
-        ? `已加入「${variant.label}」，在话标题旁的下拉框切换`
+        ? `已加入「${liveVariant.label}」，在话标题旁的下拉框切换`
         : '图画完了，但画卷目录没保存。先别关页面，点顶部「重新保存」。',
       saved ? 'success' : 'error',
       6000,
     );
-    return variant;
+    return liveVariant;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     scrollGen.error = message;
+    if (createdVariant) {
+      const { liveWork, liveChapter } = findLive();
+      const liveVariant = liveChapter?.variants?.find((item) => item.id === createdVariant!.id) ?? createdVariant;
+      liveVariant.status = 'partial';
+      if (liveWork) liveWork.updatedAt = Date.now();
+      await persist();
+      showToast(
+        `换画师画到 ${liveVariant.pages.length}/${sourcePaths.length} 页时停了：${message}。已画的页保留在「${liveVariant.label}」，可切换查看或点「继续画」。`,
+        'warning',
+        12000,
+      );
+      return liveVariant;
+    }
     showToast(message, 'error');
     return null;
   } finally {
@@ -1607,6 +1677,13 @@ export async function generateChapterRewrite(
   scrollGen.error = '';
   scrollGen.workId = work.id;
 
+  let createdVariant: ScrollVariant | null = null;
+  const findLive = () => {
+    const liveWork = scroll.works.find((item) => item.id === work.id);
+    const liveChapter = liveWork?.chapters.find((item) => item.id === chapter.id);
+    return { liveWork, liveChapter };
+  };
+
   try {
     const px = workPageSize(work.recipe);
     const result = await generateFromRecipe(
@@ -1631,32 +1708,100 @@ export async function generateChapterRewrite(
           scrollGen.page = progress.page ?? 0;
           scrollGen.pages = progress.pages ?? 0;
         },
+        onPlan: async (plan) => {
+          if (createdVariant) return;
+          const { liveWork, liveChapter } = findLive();
+          if (!liveWork || !liveChapter) {
+            throw new Error('这一话在生成期间被删除或重新读取了');
+          }
+          createdVariant = addChapterVariant(liveWork, liveChapter, 'rewrite', [], artistId, artistName);
+          createdVariant.status = 'drawing';
+          createdVariant.plan = plan;
+          createdVariant.planWidth = px?.width;
+          createdVariant.planHeight = px?.height;
+          scrollGen.pages = plan.pages.length;
+          await persist();
+          const shortNote =
+            plan.pages.length < work.recipe.minPages
+              ? `（少于设定的 ${work.recipe.minPages} 页，已直接保留）`
+              : '';
+          showToast(`提示词好了：${plan.pages.length} 页${shortNote}，开始逐页重画`, 'success', 5000);
+        },
+        onPage: async (page, index, total) => {
+          if (!createdVariant) return;
+          await appendVariantPage(work.id, chapter.id, createdVariant.id, page);
+          scrollGen.page = Math.max(scrollGen.page, index + 1);
+          scrollGen.pages = total;
+        },
       },
     );
     checkPageSize(result.pages, px);
 
-    const pages: ScrollPage[] = result.pages
-      .filter((page) => Boolean(page.path))
-      .map((page) => ({ path: page.path!, texts: extractPageTexts(page.prompt) }));
-    if (!pages.length) throw new Error('重写后没有产出可用的图片');
-    const liveWork = scroll.works.find((item) => item.id === work.id);
-    const liveChapter = liveWork?.chapters.find((item) => item.id === chapter.id);
+    const { liveWork, liveChapter } = findLive();
     if (!liveWork || !liveChapter) {
       throw new Error('这一话在生成期间被删除或重新读取了；图片还在柏宝绘，未写入画卷');
     }
-    const variant = addChapterVariant(liveWork, liveChapter, 'rewrite', pages, artistId, artistName);
+    const variantNow = createdVariant as ScrollVariant | null;
+    if (!variantNow) {
+      const pages: ScrollPage[] = result.pages
+        .filter((page) => Boolean(page.path))
+        .map((page) => ({ path: page.path!, texts: extractPageTexts(page.prompt) }));
+      if (!pages.length) throw new Error('重写后没有产出可用的图片');
+      createdVariant = addChapterVariant(liveWork, liveChapter, 'rewrite', pages, artistId, artistName);
+      createdVariant.status = 'done';
+    } else {
+      for (const page of result.pages) {
+        await appendVariantPage(work.id, chapter.id, variantNow.id, page);
+      }
+      const liveVariant = liveChapter.variants?.find((item) => item.id === variantNow.id) ?? variantNow;
+      const planned = liveVariant.plan?.pages.length ?? liveVariant.pages.length;
+      if (liveVariant.pages.length >= planned) {
+        liveVariant.status = 'done';
+        delete liveVariant.plan;
+        delete liveVariant.planWidth;
+        delete liveVariant.planHeight;
+      } else {
+        liveVariant.status = 'partial';
+      }
+      createdVariant = liveVariant;
+    }
+    liveWork.updatedAt = Date.now();
     const saved = await persist();
-    showToast(
-      saved
-        ? `已重写并加入「${variant.label}」，在话标题旁的下拉框切换`
-        : '重写画完了，但画卷目录没保存。先别关页面，点顶部「重新保存」。',
-      saved ? 'success' : 'error',
-      6000,
-    );
-    return variant;
+    const finalVariant = createdVariant;
+    if (finalVariant.status === 'partial') {
+      const planned = finalVariant.plan?.pages.length ?? finalVariant.pages.length;
+      showToast(
+        `重写画了 ${finalVariant.pages.length}/${planned} 页，还有页没落盘；在「${finalVariant.label}」下点「继续画」可补齐。`,
+        'warning',
+        12000,
+      );
+    } else {
+      showToast(
+        saved
+          ? `已重写并加入「${finalVariant.label}」，在话标题旁的下拉框切换`
+          : '重写画完了，但画卷目录没保存。先别关页面，点顶部「重新保存」。',
+        saved ? 'success' : 'error',
+        6000,
+      );
+    }
+    return finalVariant;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     scrollGen.error = message;
+    if (createdVariant) {
+      const { liveWork, liveChapter } = findLive();
+      const liveVariant = liveChapter?.variants?.find((item) => item.id === createdVariant!.id) ?? createdVariant;
+      liveVariant.status = 'partial';
+      if (liveWork) liveWork.updatedAt = Date.now();
+      await persist();
+      const planned = liveVariant.plan?.pages.length ?? 0;
+      showToast(
+        `重写画到 ${liveVariant.pages.length}/${planned} 页时停了：${message}。已画的页保留在「${liveVariant.label}」，可切换查看或点「继续画」。`,
+        'warning',
+        12000,
+      );
+      return liveVariant;
+    }
     showToast(message, 'error');
     return null;
   } finally {
@@ -1690,7 +1835,44 @@ async function appendChapterPage(
 }
 
 /** 这一话是否还没画完、可以继续。 */
+/** 一页重画完就写进对应版本并落库；中途失败也不会丢已经画好的页。 */
+async function appendVariantPage(
+  workId: string,
+  chapterId: string,
+  variantId: string,
+  page: RecipePage,
+): Promise<boolean> {
+  if (!page.path) return false;
+  const liveWork = scroll.works.find((item) => item.id === workId);
+  const liveChapter = liveWork?.chapters.find((item) => item.id === chapterId);
+  const liveVariant = liveChapter?.variants?.find((item) => item.id === variantId);
+  if (!liveWork || !liveChapter || !liveVariant) return false;
+  if (liveVariant.pages.some((item) => item.path === page.path)) return true;
+  liveVariant.pages.push({ path: page.path, texts: extractPageTexts(page.prompt) });
+  touchChapterActivity(liveChapter, liveVariant.pages.length - 1, liveVariant.id);
+  liveWork.updatedAt = Date.now();
+  await persist();
+  return true;
+}
+
+/** 这一话（或当前选中的版本）计划的总页数；已完成返回 0。 */
+export function chapterPlannedCount(chapter: ScrollChapter): number {
+  const active = chapterActiveVariant(chapter);
+  if (active) {
+    if (active.status === 'done') return 0;
+    return active.plan?.pages.length || active.sourcePaths?.length || 0;
+  }
+  if (chapter.status === 'done') return 0;
+  return chapter.plan?.pages.length ?? 0;
+}
+
+/** 这一话（或当前选中的重画版本）是否画了一半、可以点「继续画」。 */
 export function chapterNeedsResume(chapter: ScrollChapter): boolean {
+  const active = chapterActiveVariant(chapter);
+  if (active) {
+    const total = chapterPlannedCount(chapter);
+    return total > 0 && active.status !== 'done' && active.pages.length < total;
+  }
   const total = chapter.plan?.pages.length ?? 0;
   return total > 0 && chapter.status !== 'done' && chapter.pages.length < total;
 }
@@ -1777,7 +1959,11 @@ export async function generateScrollChapter(
           created = chapter;
           scrollGen.pages = plan.pages.length;
           await persist();
-          showToast(`提示词好了：${plan.pages.length} 页，开始一页一页画`, 'success', 5000);
+          const shortNote =
+            plan.pages.length < work.recipe.minPages
+              ? `（少于设定的 ${work.recipe.minPages} 页，已直接保留）`
+              : '';
+          showToast(`提示词好了：${plan.pages.length} 页${shortNote}，开始一页一页画`, 'success', 5000);
         },
         onPage: async (page, index, total) => {
           if (!created) return;
@@ -1894,6 +2080,181 @@ export async function resumeChapter(
   if (scrollGen.running) {
     showToast('已有话正在画，等它结束再继续', 'warning');
     return null;
+  }
+  const activeVariant = chapterActiveVariant(chapter);
+  if (activeVariant && activeVariant.status !== 'done') {
+    if (activeVariant.kind === 'artist' && activeVariant.sourcePaths?.length) {
+      const sourcePaths = activeVariant.sourcePaths;
+      if (activeVariant.pages.length >= sourcePaths.length) {
+        activeVariant.status = 'done';
+        delete activeVariant.sourcePaths;
+        await persist();
+        return chapter;
+      }
+      controller = new AbortController();
+      scrollGen.running = true;
+      scrollGen.phase = '正在继续换画师重画…';
+      scrollGen.page = activeVariant.pages.length;
+      scrollGen.pages = sourcePaths.length;
+      scrollGen.error = '';
+      scrollGen.workId = work.id;
+      const findLive = () => {
+        const liveWork = scroll.works.find((item) => item.id === work.id);
+        const liveChapter = liveWork?.chapters.find((item) => item.id === chapter.id);
+        const liveVariant = liveChapter?.variants?.find((item) => item.id === activeVariant.id);
+        return { liveWork, liveChapter, liveVariant };
+      };
+      try {
+        const px =
+          activeVariant.planWidth && activeVariant.planHeight
+            ? { width: activeVariant.planWidth, height: activeVariant.planHeight }
+            : workPageSize(work.recipe);
+        for (let index = activeVariant.pages.length; index < sourcePaths.length; index += 1) {
+          scrollGen.phase = `正在继续换画师 ${index + 1}/${sourcePaths.length} 页…`;
+          scrollGen.page = index + 1;
+          const result = await regeneratePage(
+            {
+              path: sourcePaths[index],
+              artistId: activeVariant.artistId,
+              seed: activeVariant.seed ? activeVariant.seed + index : undefined,
+              width: px?.width,
+              height: px?.height,
+            },
+            { signal: controller.signal },
+          );
+          if (result.path) {
+            await appendVariantPage(work.id, chapter.id, activeVariant.id, result);
+          }
+        }
+        const { liveWork, liveChapter, liveVariant } = findLive();
+        if (liveVariant) {
+          if (liveVariant.pages.length >= sourcePaths.length) {
+            liveVariant.status = 'done';
+            delete liveVariant.sourcePaths;
+            delete liveVariant.planWidth;
+            delete liveVariant.planHeight;
+            delete liveVariant.seed;
+          } else {
+            liveVariant.status = 'partial';
+          }
+        }
+        if (liveWork) liveWork.updatedAt = Date.now();
+        await persist();
+        showToast(
+          `「${activeVariant.label}」继续画完了 · ${liveVariant?.pages.length ?? activeVariant.pages.length} 页`,
+          'success',
+          6000,
+        );
+        return liveChapter ?? chapter;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        scrollGen.error = message;
+        const { liveWork, liveChapter, liveVariant } = findLive();
+        if (liveVariant) liveVariant.status = 'partial';
+        if (liveWork) liveWork.updatedAt = Date.now();
+        await persist();
+        showToast(
+          `继续换画师到 ${liveVariant?.pages.length ?? activeVariant.pages.length}/${sourcePaths.length} 页时停了：${message}。已画的页都在。`,
+          'warning',
+          12000,
+        );
+        return liveChapter ?? chapter;
+      } finally {
+        scrollGen.running = false;
+        scrollGen.phase = '';
+        scrollGen.page = 0;
+        scrollGen.pages = 0;
+        controller = null;
+      }
+    }
+    if (activeVariant.plan?.pages.length) {
+      const plan = activeVariant.plan;
+      controller = new AbortController();
+      scrollGen.running = true;
+      scrollGen.phase = '正在继续画…';
+      scrollGen.page = activeVariant.pages.length;
+      scrollGen.pages = plan.pages.length;
+      scrollGen.error = '';
+      scrollGen.workId = work.id;
+      const findLive = () => {
+        const liveWork = scroll.works.find((item) => item.id === work.id);
+        const liveChapter = liveWork?.chapters.find((item) => item.id === chapter.id);
+        const liveVariant = liveChapter?.variants?.find((item) => item.id === activeVariant.id);
+        return { liveWork, liveChapter, liveVariant };
+      };
+      try {
+        const px =
+          activeVariant.planWidth && activeVariant.planHeight
+            ? { width: activeVariant.planWidth, height: activeVariant.planHeight }
+            : workPageSize(work.recipe);
+        await generateFromRecipe(
+          {
+            floors: [...chapter.floors],
+            presetId: work.recipe.presetId,
+            artistId: activeVariant.artistId,
+            size: work.recipe.size === 'auto' ? undefined : work.recipe.size,
+            width: px?.width,
+            height: px?.height,
+            plan,
+            startIndex: activeVariant.pages.length,
+            group: workGroupName(work),
+            note: work.note || undefined,
+            save: true,
+          },
+          {
+            signal: controller.signal,
+            onProgress: (progress) => {
+              scrollGen.phase = progressText(progress);
+              scrollGen.page = progress.page ?? scrollGen.page;
+              scrollGen.pages = progress.pages ?? plan.pages.length;
+            },
+            onPage: async (page, index, total) => {
+              await appendVariantPage(work.id, chapter.id, activeVariant.id, page);
+              scrollGen.page = Math.max(scrollGen.page, index + 1);
+              scrollGen.pages = total;
+            },
+          },
+        );
+        const { liveWork, liveChapter, liveVariant } = findLive();
+        if (liveVariant) {
+          if (liveVariant.pages.length >= plan.pages.length) {
+            liveVariant.status = 'done';
+            delete liveVariant.plan;
+            delete liveVariant.planWidth;
+            delete liveVariant.planHeight;
+          } else {
+            liveVariant.status = 'partial';
+          }
+        }
+        if (liveWork) liveWork.updatedAt = Date.now();
+        await persist();
+        showToast(
+          `「${activeVariant.label}」继续画完了 · ${liveVariant?.pages.length ?? activeVariant.pages.length} 页`,
+          'success',
+          6000,
+        );
+        return liveChapter ?? chapter;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        scrollGen.error = message;
+        const { liveWork, liveChapter, liveVariant } = findLive();
+        if (liveVariant) liveVariant.status = 'partial';
+        if (liveWork) liveWork.updatedAt = Date.now();
+        await persist();
+        showToast(
+          `继续画到 ${liveVariant?.pages.length ?? activeVariant.pages.length}/${plan.pages.length} 页时停了：${message}。已画的页都在。`,
+          'warning',
+          12000,
+        );
+        return liveChapter ?? chapter;
+      } finally {
+        scrollGen.running = false;
+        scrollGen.phase = '';
+        scrollGen.page = 0;
+        scrollGen.pages = 0;
+        controller = null;
+      }
+    }
   }
   if (!chapter.plan?.pages.length) {
     showToast('这一话没有可续画的计划，只能重画', 'warning');
