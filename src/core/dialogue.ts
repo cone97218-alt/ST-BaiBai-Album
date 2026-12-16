@@ -197,11 +197,13 @@ export function extractPageTexts(prompt: string): string[] {
   if (comicMatch) {
     try {
       const comic = JSON.parse(comicMatch[1]) as {
-        page?: { base?: unknown; non_character?: unknown };
+        page?: { base?: unknown; non_character?: unknown; Text?: unknown; text?: unknown };
         panels?: Array<{
           description?: unknown;
           non_character?: unknown;
-          characters?: Array<{ positive?: unknown }>;
+          Text?: unknown;
+          text?: unknown;
+          characters?: Array<{ positive?: unknown; Text?: unknown; text?: unknown }>;
         }>;
       };
       if (comic && typeof comic === 'object') {
@@ -209,6 +211,8 @@ export function extractPageTexts(prompt: string): string[] {
         if (typeof comic.page?.non_character === 'string') {
           extractTextsFromField(comic.page.non_character, out);
         }
+        const pageExtra = typeof comic.page?.Text === 'string' ? comic.page.Text : typeof comic.page?.text === 'string' ? comic.page.text : '';
+        if (pageExtra.trim()) out.push(pageExtra.trim());
         if (Array.isArray(comic.panels)) {
           for (const panel of comic.panels) {
             if (!panel || typeof panel !== 'object') continue;
@@ -216,9 +220,13 @@ export function extractPageTexts(prompt: string): string[] {
             if (typeof panel.non_character === 'string') {
               extractTextsFromField(panel.non_character, out);
             }
+            const panelExtra = typeof panel.Text === 'string' ? panel.Text : typeof panel.text === 'string' ? panel.text : '';
+            if (panelExtra.trim()) out.push(panelExtra.trim());
             if (Array.isArray(panel.characters)) {
               for (const char of panel.characters) {
                 if (typeof char?.positive === 'string') extractTextsFromField(char.positive, out);
+                const charExtra = typeof char?.Text === 'string' ? char.Text : typeof char?.text === 'string' ? char.text : '';
+                if (charExtra.trim()) out.push(charExtra.trim());
               }
             }
           }
