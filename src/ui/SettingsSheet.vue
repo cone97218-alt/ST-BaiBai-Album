@@ -33,17 +33,21 @@ watch(
   { immediate: true },
 );
 
-const stApiOptions = computed(() => [
-  { value: '', label: '跟随柏宝绘默认', hint: '使用柏宝绘的副 API 设置' },
-  ...stApiProfiles.value.map((p) => ({
-    value: p.id,
-    label: p.name,
-    hint: p.model || '未设默认模型',
-  })),
-]);
+const stApiOptions = computed(() =>
+  stApiProfiles.value.length
+    ? stApiProfiles.value.map((p) => ({
+        value: p.id,
+        label: p.name,
+        hint: p.model || '未设默认模型',
+      }))
+    : [{ value: '', label: '未检测到 ST-API 渠道', hint: '请先在 ST-API 中添加渠道' }],
+);
 
 const activeStApiProfile = computed(
-  () => stApiProfiles.value.find((p) => p.id === settings.stApiProfileId) ?? null,
+  () =>
+    stApiProfiles.value.find((p) => p.id === settings.stApiProfileId) ??
+    stApiProfiles.value[0] ??
+    null,
 );
 
 const stApiModelOptions = computed(() => {
@@ -304,7 +308,7 @@ function onGapInput(event: Event): void {
               </div>
               <div class="bba-stapi-row">
                 <SelectMenu
-                  :model-value="settings.stApiProfileId"
+                  :model-value="activeStApiProfile?.id || ''"
                   :options="stApiOptions"
                   @update:model-value="chooseStApiProfile"
                 />
@@ -336,12 +340,6 @@ function onGapInput(event: Event): void {
                 type="text"
                 :placeholder="activeStApiProfile.model || '填写模型名'"
               />
-            </div>
-            <div v-else-if="settings.stApiProfileId" class="bba-set-row">
-              <div class="bba-set-text">
-                <span>配置未找到</span>
-                <small>原选中的 ST-API 配置已删除或未加载，当前自动回落「跟随柏宝绘默认」</small>
-              </div>
             </div>
             <div v-else-if="!stApiProfiles.length" class="bba-set-row">
               <div class="bba-set-text">

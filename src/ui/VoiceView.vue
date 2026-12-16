@@ -81,13 +81,8 @@ function togglePanel(key: string): void {
 }
 const templateOptions = computed(() => templates.value.map(item => ({ value: item.id, label: item.name })));
 const seed = ref(randomSeed());
-const channel = ref<'sub' | 'main'>(settings.voiceChannel);
 const imagePresets = ref<ReturnType<typeof listImagePresets>>([]);
 const artists = ref<ReturnType<typeof listVoiceArtists>>([]);
-const channelOptions = [
-  { value: 'sub', label: '柏宝绘副 API' },
-  { value: 'main', label: '酒馆主 API' },
-];
 const contextOptions = [
   { value: '2', label: '最近 2 楼' },
   { value: '3', label: '最近 3 楼' },
@@ -548,7 +543,7 @@ async function generate(): Promise<void> {
       brief: brief.value.trim(),
       seed: seed.value,
       lineCount: settings.voiceLineCount,
-      channel: channel.value,
+      channel: 'sub',
       contextMessages: settings.voiceContextMessages,
       signal: busyController.signal,
     });
@@ -886,17 +881,6 @@ watch(
   },
 );
 
-watch(channel, value => {
-  settings.voiceChannel = value;
-});
-
-watch(
-  () => settings.voiceChannel,
-  value => {
-    if (channel.value !== value) channel.value = value;
-  },
-);
-
 watch(bgConfirm, open => {
   if (open) refreshImageOptions();
 });
@@ -1030,10 +1014,6 @@ onBeforeUnmount(() => {
                 <span>变化种子</span>
                 <input v-model.number="seed" type="number" min="0" step="1" />
                 <button type="button" class="bba-voice-mini" @click="seed = randomSeed()">换一个</button>
-              </label>
-              <label class="bba-voice-field bba-voice-field-select">
-                <span>文稿渠道</span>
-                <SelectMenu v-model="channel" :options="channelOptions" size="sm" />
               </label>
               <label class="bba-voice-field bba-voice-field-select">
                 <span>参考楼层</span>
@@ -1274,7 +1254,7 @@ onBeforeUnmount(() => {
         <footer class="bba-voice-submit">
           <div class="bba-voice-submit-info">
             <strong>{{ selectedTemplate?.name || '未选择模板' }}</strong>
-            <small>{{ templates.length }} 个模板 · {{ channel === 'sub' ? '柏宝绘副 API' : '酒馆主 API' }}</small>
+            <small>{{ templates.length }} 个模板 · ST-API</small>
           </div>
           <div class="bba-voice-actions">
             <button v-if="voice.busy === 'text'" type="button" class="bba-voice-ghost" @click="cancelBusy">

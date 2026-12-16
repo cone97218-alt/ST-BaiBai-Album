@@ -49,10 +49,10 @@ export function listStApiProfiles(): StApiProfile[] {
  * - 已选用但配置被删或缺少模型：同样返回 undefined（回落柏宝绘默认），避免静默报错卡死。
  */
 export function resolveSelectedStApiChannel(): StApiCustomChannel | undefined {
+  const profiles = listStApiProfiles();
+  if (!profiles.length) return undefined;
   const id = settings.stApiProfileId.trim();
-  if (!id) return undefined;
-  const profile = listStApiProfiles().find(item => item.id === id);
-  if (!profile) return undefined;
+  const profile = (id ? profiles.find(item => item.id === id) : undefined) ?? profiles[0];
   const model = settings.stApiModel.trim() || profile.model || profile.models[0] || '';
   if (!profile.url || !model) return undefined;
   return {
@@ -65,6 +65,6 @@ export function resolveSelectedStApiChannel(): StApiCustomChannel | undefined {
 
 export function selectedStApiLabel(): string {
   const ch = resolveSelectedStApiChannel();
-  if (!ch) return '跟随柏宝绘默认';
+  if (!ch) return '未检测到 ST-API 渠道';
   return `ST-API · ${ch.name} (${ch.model})`;
 }
