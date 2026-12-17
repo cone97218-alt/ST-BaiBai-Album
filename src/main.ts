@@ -8,7 +8,7 @@ import { loadSettings, settings, settingsSource } from './core/settings';
 import { registerAlbumStApiConsumer } from './core/stapi';
 import { clearLegacyThumbs, kvDel, kvGet, kvSet } from './core/db';
 import { checkForUpdate } from './core/update';
-import { allSkins, ensureSkin, registerSkin } from './theme/skins';
+import { allSkins, ensureSkin, registerSkin, unregisterSkin } from './theme/skins';
 import { album, refreshAlbum } from './state/album';
 import { ensureScrollsLoaded, exportScrollWorks, renameWorkChatId, scroll } from './state/scroll';
 import { loadVoiceWorks, voice } from './state/voice';
@@ -117,6 +117,7 @@ function mount(): Runtime {
     scrollLoaded: () => scroll.loaded,
     skins: () => allSkins(),
     registerSkin: (skin: Parameters<typeof registerSkin>[0]) => registerSkin(skin),
+    unregisterSkin: (id: string) => unregisterSkin(id),
     /** 诊断文本：手机上开不了控制台，靠这个把现场信息带出来。 */
     diag: () =>
       buildDiagnostics({

@@ -1,5 +1,6 @@
 import { reactive } from 'vue';
 import { hostDocument } from '@/core/env';
+import { settings } from '@/core/settings';
 
 /**
  * 皮肤系统：
@@ -52,6 +53,17 @@ export function registerSkin(skin: AlbumSkin): boolean {
   const entry: AlbumSkin = { ...skin, builtin: false };
   customSkins.push(entry);
   injectSkinCss(entry);
+  return true;
+}
+
+export function unregisterSkin(id: string): boolean {
+  if (!id || builtinSkins.some((s) => s.id === id)) return false;
+  const idx = customSkins.findIndex((s) => s.id === id);
+  if (idx < 0) return false;
+  customSkins.splice(idx, 1);
+  const el = hostDocument.getElementById(`bba-skin-${id}`);
+  if (el) el.remove();
+  if (settings.skin === id) settings.skin = 'gallery';
   return true;
 }
 
