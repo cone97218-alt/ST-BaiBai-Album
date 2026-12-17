@@ -40,7 +40,15 @@ function injectSkinCss(skin: AlbumSkin): void {
 
 export function registerSkin(skin: AlbumSkin): boolean {
   if (!skin || typeof skin.id !== 'string' || !/^[a-zA-Z0-9_-]{2,40}$/.test(skin.id)) return false;
-  if (builtinSkins.some((s) => s.id === skin.id) || customSkins.some((s) => s.id === skin.id)) return false;
+  if (builtinSkins.some((s) => s.id === skin.id)) return false;
+  const existing = customSkins.find((s) => s.id === skin.id);
+  if (existing) {
+    existing.name = skin.name;
+    existing.hint = skin.hint;
+    existing.css = skin.css;
+    injectSkinCss(existing);
+    return true;
+  }
   const entry: AlbumSkin = { ...skin, builtin: false };
   customSkins.push(entry);
   injectSkinCss(entry);
