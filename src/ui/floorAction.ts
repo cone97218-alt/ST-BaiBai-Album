@@ -74,9 +74,16 @@ function createButton(floor: number): HTMLDivElement {
 function sync(): void {
   const chat = getSTContext()?.chat;
   if (!Array.isArray(chat)) return;
-  for (const mesEl of hostDocument.querySelectorAll<HTMLElement>('#chat .mes')) {
-    const floor = Number(mesEl.getAttribute('mesid'));
-    const wanted = Number.isInteger(floor) && isAiStory(floor);
+  const seen = new Set<number>();
+  // 隐藏楼（/hide）可能不在 #chat 里面，或没有 .extraMesButtons；两种都兜一下（与 voice 对齐）
+  const list = hostDocument.querySelectorAll<HTMLElement>('#chat .mes, .mes[is_system="true"], .mes.is_system');
+  for (const mesEl of list) {
+    const mesidAttr = mesEl.getAttribute('mesid');
+    if (mesidAttr === null || mesidAttr.trim() === '') continue;
+    const floor = Number(mesidAttr);
+    if (!Number.isInteger(floor) || floor < 0 || seen.has(floor)) continue;
+    seen.add(floor);
+    const wanted = isAiStory(floor);
     const existing = mesEl.querySelector<HTMLElement>(`.${BUTTON_CLASS}`);
     if (!wanted) {
       if (existing && existing.dataset.running !== '1') existing.remove();
