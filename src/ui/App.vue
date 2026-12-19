@@ -25,9 +25,15 @@ import SettingsSheet from './SettingsSheet.vue';
 import Tile from './Tile.vue';
 import ViewMenu from './ViewMenu.vue';
 import VoiceView from './VoiceView.vue';
-import { loadScrolls, totalUnseen } from '@/state/scroll';
+import { dismissScrollAlert, loadScrolls, scrollAlerts, totalUnseen, type ScrollFailureAlert } from '@/state/scroll';
+import { promptFloor } from './uiState';
 import { loadVoiceWorks, voice } from '@/state/voice';
 import { player } from '@/state/voicePlayer';
+
+function inspectAlert(alert: ScrollFailureAlert): void {
+  dismissScrollAlert(alert.id);
+  promptFloor(alert.floor);
+}
 
 const scrollEl = ref<HTMLElement>();
 const searchEl = ref<HTMLInputElement>();
@@ -751,6 +757,23 @@ onBeforeUnmount(() => {
     <SettingsSheet :open="ui.settingsOpen" @close="ui.settingsOpen = false" />
 
     <BackupSheet v-if="backupOpen" @close="backupOpen = false" />
+
+    <div v-if="scrollAlerts.length" class="bba-alerts" role="alert">
+      <div v-for="alert in scrollAlerts" :key="alert.id" class="bba-alert-card">
+        <div class="bba-alert-head">
+          <Icon name="alert" :size="14" />
+          <strong>#{{ alert.floor }} · {{ alert.workTitle }} 生成失败</strong>
+          <button type="button" aria-label="关闭提醒" @click="dismissScrollAlert(alert.id)">
+            <Icon name="close" :size="13" />
+          </button>
+        </div>
+        <p class="bba-alert-msg">{{ alert.message }}</p>
+        <div class="bba-alert-actions">
+          <button type="button" @click="inspectAlert(alert)">查看详情</button>
+          <button type="button" @click="dismissScrollAlert(alert.id)">知道了</button>
+        </div>
+      </div>
+    </div>
 
     <Transition name="bba-toast">
       <div
@@ -1557,6 +1580,71 @@ onBeforeUnmount(() => {
   .bba-scrim-leave-active {
     transition-duration: 0.01ms;
   }
+}
+.bba-alerts {
+  position: fixed;
+  right: 16px;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  z-index: 100030;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(320px, calc(100vw - 24px));
+}
+.bba-alert-card {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 120, 110, 0.36);
+  background: var(--bba-panel-solid);
+  box-shadow: var(--bba-shadow-panel);
+  color: var(--bba-text);
+}
+.bba-alert-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #ff9c94;
+  font-size: 12px;
+}
+.bba-alert-head strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bba-alert-head button {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--bba-dim);
+  cursor: pointer;
+}
+.bba-alert-msg {
+  margin: 5px 0 8px;
+  color: var(--bba-dim);
+  font-size: 11px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+.bba-alert-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.bba-alert-actions button {
+  height: 25px;
+  padding: 0 9px;
+  border: 1px solid var(--bba-panel-border);
+  border-radius: 999px;
+  background: rgba(var(--bba-ink-rgb), 0.05);
+  color: var(--bba-text);
+  font-size: 10.5px;
+  cursor: pointer;
 }
 .bba-no-motion .bba-hero-img,
 .bba-no-motion .bba-tile,

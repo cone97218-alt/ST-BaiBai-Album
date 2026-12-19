@@ -3,14 +3,14 @@ import { computed, onMounted } from 'vue';
 import { currentChatId } from '@/core/env';
 import {
   activeWork,
-  cancelScrollGeneration,
+  cancelFloorGeneration,
   chapterDisplayTitle,
   chapterInsertionNumber,
   focusScrollChapter,
   generateScrollChapter,
+  getFloorTask,
   loadScrolls,
   scroll,
-  scrollGen,
   setActiveWork,
   workSizeLabel,
 } from '@/state/scroll';
@@ -52,9 +52,21 @@ onMounted(async () => {
   else setActiveWork('');
 });
 
+const floorTask = computed(() => getFloorTask(props.floor));
+const floorRunning = computed(() => Boolean(floorTask.value?.running));
+const floorStage = computed(() => floorTask.value?.stage ?? 'preparing');
+const floorError = computed(() => (floorRunning.value ? '' : floorTask.value?.error || ''));
+const isTaggingStage = computed(
+  () => floorRunning.value && (floorStage.value === 'preparing' || floorStage.value === 'tagging'),
+);
+const isDrawingStage = computed(
+  () => floorRunning.value && (floorStage.value === 'generating' || floorStage.value === 'saving'),
+);
+
 const progress = computed(() => {
-  if (!scrollGen.pages) return 0;
-  return Math.min(100, (scrollGen.page / scrollGen.pages) * 100);
+  const t = floorTask.value;
+  if (!t || !t.pages) return 0;
+  return Math.min(100, (t.page / t.pages) * 100);
 });
 
 function close(): void {
@@ -80,7 +92,7 @@ function openExisting(mode: 'artist' | 'rewrite' | 'view'): void {
 }
 
 async function start(): Promise<void> {
-  if (!work.value || scrollGen.running || drawnChapters.value.length) return;
+  if (!work.value || floorRunning.value || drawnChapters.value.length) return;
   const chapter = await generateScrollChapter(work.value, [props.floor]);
   if (chapter) {
     ui.floorPrompt = null;
@@ -147,18 +159,29 @@ async function start(): Promise<void> {
           </div>
         </div>
 
-        <div v-if="scrollGen.running" class="bba-floor-progress">
-          <div class="bba-floor-progress-top">
-            <span><i />{{ scrollGen.phase || '正在生成…' }}</span>
-            <button type="button" @click="cancelScrollGeneration">取消</button>
+        <div v-if="floorRunning" class="bba-floor-progress">
+          <div class="bba-floor-stages">
+            <span class="bba-floor-stage" :class="{ 'is-active': isTaggingStage, 'is-done': isDrawingStage }">
+              <b>1</b> 写 tag / 分镜
+            </span>
+            <span class="bba-floor-stage-sep" />
+            <span class="bba-floor-stage" :class="{ 'is-active': isDrawingStage }">
+              <b>2</b> NAI 生图
+            </span>
           </div>
-          <div class="bba-floor-bar"><i :style="{ width: `${progress}%` }" /></div>
+          <div class="bba-floor-progress-top">
+            <span><i />{{ floorTask?.phase || '正在生成…' }}</span>
+            <button type="button" @click="cancelFloorGeneration(floor)">取消</button>
+          </div>
+          <div class="bba-floor-bar" :class="{ 'is-indeterminate': isTaggingStage || !floorTask?.pages }">
+            <i :style="{ width: isTaggingStage || !floorTask?.pages ? '42%' : `${progress}%` }" />
+          </div>
         </div>
 
-        <p v-if="scrollGen.error" class="bba-floor-error">{{ scrollGen.error }}</p>
+        <p v-if="floorError" class="bba-floor-error">{{ floorError }}</p>
 
         <p class="bba-floor-tip">
-          画完的图会进「画卷」，不会出现在相册的图片网格里。
+          画完的图会进「画卷」，不会出现在相册的图片网格里；可切去其他楼层继续画，不阻塞。
         </p>
 
         <div class="bba-floor-actions">
@@ -167,10 +190,10 @@ async function start(): Promise<void> {
             v-if="!drawnChapters.length"
             class="bba-floor-primary"
             type="button"
-            :disabled="scrollGen.running"
+            :disabled="floorRunning"
             @click="start"
           >
-            {{ scrollGen.running ? '正在画…' : '开始画这一话' }}
+            {{ floorRunning ? (isTaggingStage ? '写 tag 中…' : '生图中…') : '开始画这一话' }}
           </button>
           <button v-else class="bba-floor-primary" type="button" @click="openExisting('view')">
             打开这一话
@@ -398,6 +421,57 @@ async function start(): Promise<void> {
 }
 .bba-floor-progress {
   margin-top: 14px;
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(var(--bba-ink-rgb), 0.08);
+  background: rgba(var(--bba-ink-rgb), 0.03);
+}
+.bba-floor-stages {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.bba-floor-stage {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--bba-dim);
+  opacity: 0.65;
+  transition: color 0.16s, opacity 0.16s;
+}
+.bba-floor-stage b {
+  display: inline-grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  font-size: 9px;
+  font-weight: 700;
+  background: rgba(var(--bba-ink-rgb), 0.1);
+}
+.bba-floor-stage.is-active {
+  color: var(--bba-accent);
+  opacity: 1;
+  font-weight: 600;
+}
+.bba-floor-stage.is-active b {
+  background: var(--bba-accent);
+  color: #fff;
+}
+.bba-floor-stage.is-done {
+  color: var(--bba-text);
+  opacity: 0.9;
+}
+.bba-floor-stage.is-done b {
+  background: rgba(82, 196, 120, 0.25);
+  color: #6ee79a;
+}
+.bba-floor-stage-sep {
+  flex: 1;
+  height: 1px;
+  background: rgba(var(--bba-ink-rgb), 0.12);
 }
 .bba-floor-progress-top {
   display: flex;
@@ -441,6 +515,13 @@ async function start(): Promise<void> {
   height: 100%;
   background: var(--bba-accent);
   transition: width 0.25s ease;
+}
+.bba-floor-bar.is-indeterminate i {
+  animation: bba-floor-slide 1.2s ease-in-out infinite;
+}
+@keyframes bba-floor-slide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(260%); }
 }
 .bba-floor-actions {
   display: flex;

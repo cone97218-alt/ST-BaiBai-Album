@@ -159,6 +159,33 @@ export const scroll = reactive({
   seenLoaded: false,
 });
 
+export type ScrollTaskStage = 'preparing' | 'tagging' | 'generating' | 'saving';
+
+export interface ScrollFloorTask {
+  key: string;
+  chatId: string;
+  floor: number;
+  workId: string;
+  workTitle: string;
+  running: boolean;
+  stage: ScrollTaskStage;
+  phase: string;
+  page: number;
+  pages: number;
+  error: string;
+  updatedAt: number;
+}
+
+export interface ScrollFailureAlert {
+  id: string;
+  chatId: string;
+  floor: number;
+  workId: string;
+  workTitle: string;
+  message: string;
+  at: number;
+}
+
 export const scrollGen = reactive({
   running: false,
   phase: '',
@@ -168,8 +195,58 @@ export const scrollGen = reactive({
   workId: '',
 });
 
+export const scrollFloorTasks = reactive<Record<string, ScrollFloorTask>>({});
+export const scrollAlerts = reactive<ScrollFailureAlert[]>([]);
+
 let controller: AbortController | null = null;
+const floorControllers = new Map<string, AbortController>();
+const floorTaskListeners = new Set<() => void>();
 let persistQueue: Promise<boolean> = Promise.resolve(true);
+
+function normalizeChatKey(chatId?: string): string {
+  return String(chatId || currentChatId() || 'local').trim().replace(/\.jsonl$/i, '') || 'local';
+}
+
+export function floorTaskKey(floor: number, chatId?: string): string {
+  return `${normalizeChatKey(chatId)}:${floor}`;
+}
+
+export function getFloorTask(floor: number, chatId?: string): ScrollFloorTask | null {
+  return scrollFloorTasks[floorTaskKey(floor, chatId)] ?? null;
+}
+
+export function isFloorRunning(floor: number, chatId?: string): boolean {
+  return Boolean(getFloorTask(floor, chatId)?.running);
+}
+
+export function anyFloorRunning(): boolean {
+  return Object.values(scrollFloorTasks).some((item) => item.running);
+}
+
+export function onFloorTasksChange(listener: () => void): () => void {
+  floorTaskListeners.add(listener);
+  return () => floorTaskListeners.delete(listener);
+}
+
+function notifyFloorTasks(): void {
+  for (const listener of floorTaskListeners) {
+    try {
+      listener();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+export function dismissScrollAlert(id: string): void {
+  const index = scrollAlerts.findIndex((item) => item.id === id);
+  if (index >= 0) scrollAlerts.splice(index, 1);
+}
+
+export function cancelFloorGeneration(floor: number, chatId?: string): void {
+  const key = floorTaskKey(floor, chatId);
+  floorControllers.get(key)?.abort();
+}
 
 function uid(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -1402,6 +1479,12 @@ function safeFolder(title: string): string {
   );
 }
 
+function progressStage(progress: RecipeProgress): ScrollTaskStage {
+  if (progress.phase === 'tagging') return 'tagging';
+  if (progress.phase === 'saving') return 'saving';
+  return 'generating';
+}
+
 function progressText(progress: RecipeProgress): string {
   switch (progress.phase) {
     case 'tagging':
@@ -1425,6 +1508,7 @@ function progressText(progress: RecipeProgress): string {
 
 export function cancelScrollGeneration(): void {
   controller?.abort();
+  for (const ctrl of floorControllers.values()) ctrl.abort();
 }
 
 /**
@@ -1881,10 +1965,6 @@ export async function generateScrollChapter(
   work: ScrollWork,
   floors: number[],
 ): Promise<ScrollChapter | null> {
-  if (scrollGen.running) {
-    showToast('上一话还在画，等它结束再点', 'warning');
-    return null;
-  }
   if (!recipeReady()) {
     showToast('请先把柏宝绘更新到带画卷接口的版本', 'warning');
     return null;
@@ -1899,13 +1979,41 @@ export async function generateScrollChapter(
     return null;
   }
 
-  controller = new AbortController();
+  const primaryFloor = floors[0];
+  const taskKey = Number.isInteger(primaryFloor) ? floorTaskKey(primaryFloor, chatId) : '';
+  if (taskKey && scrollFloorTasks[taskKey]?.running) {
+    showToast(`#${primaryFloor} 正在画，点印章可查看进度`, 'warning');
+    return null;
+  }
+
+  const taskCtrl = new AbortController();
+  if (taskKey) floorControllers.set(taskKey, taskCtrl);
+  else controller = taskCtrl;
+
+  const task: ScrollFloorTask | null = taskKey
+    ? (scrollFloorTasks[taskKey] = reactive({
+        key: taskKey,
+        chatId: normalizeChatKey(chatId),
+        floor: primaryFloor,
+        workId: work.id,
+        workTitle: work.title,
+        running: true,
+        stage: 'preparing',
+        phase: '正在准备…',
+        page: 0,
+        pages: 0,
+        error: '',
+        updatedAt: Date.now(),
+      }))
+    : null;
+
   scrollGen.running = true;
   scrollGen.phase = '正在准备…';
   scrollGen.page = 0;
   scrollGen.pages = 0;
   scrollGen.error = '';
   scrollGen.workId = work.id;
+  notifyFloorTasks();
 
   let created: ScrollChapter | null = null;
   const findWork = (): ScrollWork | null =>
@@ -1930,11 +2038,21 @@ export async function generateScrollChapter(
         save: true,
       },
       {
-        signal: controller.signal,
+        signal: taskCtrl.signal,
         onProgress: (progress) => {
-          scrollGen.phase = progressText(progress);
+          const text = progressText(progress);
+          const stage = progressStage(progress);
+          if (task) {
+            task.stage = stage;
+            task.phase = text;
+            task.page = progress.page ?? task.page;
+            task.pages = progress.pages ?? task.pages;
+            task.updatedAt = Date.now();
+          }
+          scrollGen.phase = text;
           scrollGen.page = progress.page ?? 0;
           scrollGen.pages = progress.pages ?? 0;
+          notifyFloorTasks();
         },
         // 提示词一出来就先建章节并落库：后面哪一页失败/退出，这一话都还在。
         onPlan: async (plan) => {
@@ -1957,7 +2075,13 @@ export async function generateScrollChapter(
           sortChapters(liveWork);
           liveWork.updatedAt = Date.now();
           created = chapter;
+          if (task) {
+            task.stage = 'generating';
+            task.pages = plan.pages.length;
+            task.updatedAt = Date.now();
+          }
           scrollGen.pages = plan.pages.length;
+          notifyFloorTasks();
           await persist();
           const shortNote =
             plan.pages.length < work.recipe.minPages
@@ -2042,8 +2166,15 @@ export async function generateScrollChapter(
     }
     return finalChapter;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    scrollGen.error = message;
+    const isAborted =
+      (error instanceof DOMException && error.name === 'AbortError') ||
+      (error as { code?: string })?.code === 'aborted';
+    const message = isAborted ? '已取消生成' : error instanceof Error ? error.message : String(error);
+    if (task) {
+      task.error = isAborted ? '' : message;
+      task.updatedAt = Date.now();
+    }
+    scrollGen.error = isAborted ? '' : message;
     if (created) {
       const liveWork = findWork();
       const liveChapter = liveWork?.chapters.find((item) => item.id === created!.id) ?? null;
@@ -2054,6 +2185,17 @@ export async function generateScrollChapter(
       await persist();
       const done = liveChapter?.pages.length ?? 0;
       const total = liveChapter?.plan?.pages.length ?? 0;
+      if (!isAborted && Number.isInteger(primaryFloor)) {
+        scrollAlerts.push({
+          id: uid('alert'),
+          chatId: normalizeChatKey(chatId),
+          floor: primaryFloor,
+          workId: work.id,
+          workTitle: work.title,
+          message: `画到 ${done}/${total} 页时停了：${message}`,
+          at: Date.now(),
+        });
+      }
       showToast(
         `画到 ${done}/${total} 页时停了：${message}。已画的页都保存了，可以点「继续画」接着画。`,
         'warning',
@@ -2061,14 +2203,34 @@ export async function generateScrollChapter(
       );
       return liveChapter;
     }
-    showToast(message, 'error');
+    if (!isAborted && Number.isInteger(primaryFloor)) {
+      scrollAlerts.push({
+        id: uid('alert'),
+        chatId: normalizeChatKey(chatId),
+        floor: primaryFloor,
+        workId: work.id,
+        workTitle: work.title,
+        message,
+        at: Date.now(),
+      });
+    }
+    showToast(message, isAborted ? 'info' : 'error');
     return null;
   } finally {
-    scrollGen.running = false;
-    scrollGen.phase = '';
-    scrollGen.page = 0;
-    scrollGen.pages = 0;
-    controller = null;
+    if (taskKey) floorControllers.delete(taskKey);
+    else controller = null;
+    if (task) {
+      task.running = false;
+      task.updatedAt = Date.now();
+    }
+    const stillRunning = anyFloorRunning();
+    scrollGen.running = stillRunning;
+    if (!stillRunning) {
+      scrollGen.phase = '';
+      scrollGen.page = 0;
+      scrollGen.pages = 0;
+    }
+    notifyFloorTasks();
   }
 }
 

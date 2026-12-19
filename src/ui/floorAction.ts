@@ -1,12 +1,12 @@
 import { watch } from 'vue';
 import { getSTContext, hostDocument, hostWindow } from '@/core/env';
-import { scrollGen } from '@/state/scroll';
-import { promptFloor, showToast } from './uiState';
+import { getFloorTask, onFloorTasksChange, scrollFloorTasks, type ScrollFloorTask } from '@/state/scroll';
+import { promptFloor } from './uiState';
 
 /**
  * 楼层「画卷」按钮：
  * 只放在 AI 剧情楼的 .extraMesButtons 里，和百宝汇的调色板按钮并排。
- * 点击后打开画卷确认面板，不直接开画；生图花钱，先让用户确认。
+ * 点击后打开画卷确认面板（如果本楼正在生成，点开可直接看到进度与阶段）。
  */
 
 const BUTTON_CLASS = 'bba-scroll-action';
@@ -18,17 +18,25 @@ function isAiStory(floor: number): boolean {
   return !message.is_user && !(message.is_system && typeof message.extra?.type === 'string');
 }
 
-function applyButtonState(button: HTMLElement, running: boolean): void {
+function applyButtonState(button: HTMLElement, task: ScrollFloorTask | null): void {
+  const running = Boolean(task?.running);
+  const failed = !running && Boolean(task?.error);
   button.dataset.running = running ? '1' : '';
-  button.title = running ? '画卷正在生成…' : '画卷：把这一楼画成一话';
+  button.dataset.stage = running ? task!.stage : failed ? 'error' : '';
+  button.title = running
+    ? `画卷生成中：${task!.phase || '正在处理…'}（点开查看）`
+    : failed
+      ? `上次生成失败：${task!.error}（点开查看）`
+      : '画卷：把这一楼画成一话';
   button.classList.toggle('fa-stamp', !running);
   button.classList.toggle('fa-spinner', running);
   button.classList.toggle('fa-spin', running);
 }
 
-function applyAllButtons(running: boolean): void {
+function applyAllButtons(): void {
   for (const button of hostDocument.querySelectorAll<HTMLElement>(`.${BUTTON_CLASS}`)) {
-    applyButtonState(button, running);
+    const floor = Number(button.dataset.floor);
+    applyButtonState(button, Number.isInteger(floor) ? getFloorTask(floor) : null);
   }
 }
 
@@ -39,18 +47,11 @@ function createButton(floor: number): HTMLDivElement {
   button.setAttribute('role', 'button');
   button.setAttribute('tabindex', '0');
   button.dataset.floor = String(floor);
-  applyButtonState(button, Boolean(scrollGen.running));
+  applyButtonState(button, getFloorTask(floor));
 
   const activate = (event: Event) => {
     event.preventDefault();
     event.stopPropagation();
-    if (scrollGen.running) {
-      showToast('已有一话正在画，等它完成再点', 'warning');
-      return;
-    }
-    if (button.dataset.running === '1') {
-      applyAllButtons(false);
-    }
     promptFloor(floor);
   };
   button.addEventListener('click', activate);
@@ -70,7 +71,7 @@ function sync(): void {
     const wanted = Number.isInteger(floor) && isAiStory(floor);
     const existing = extra.querySelector<HTMLElement>(`.${BUTTON_CLASS}`);
     if (wanted && !existing) extra.appendChild(createButton(floor));
-    else if (wanted && existing) applyButtonState(existing, Boolean(scrollGen.running));
+    else if (wanted && existing) applyButtonState(existing, getFloorTask(floor));
     else if (!wanted && existing && existing.dataset.running !== '1') existing.remove();
   }
 }
@@ -79,6 +80,7 @@ export function bindScrollFloorButtons(): () => void {
   let observer: MutationObserver | null = null;
   let retry: ReturnType<typeof setInterval> | null = null;
   let stopWatch: (() => void) | null = null;
+  let stopTaskSub: (() => void) | null = null;
 
   const attach = (): boolean => {
     const chat = hostDocument.getElementById('chat');
@@ -99,9 +101,10 @@ export function bindScrollFloorButtons(): () => void {
     }, 500);
   }
 
+  stopTaskSub = onFloorTasksChange(() => applyAllButtons());
   stopWatch = watch(
-    () => Boolean(scrollGen.running),
-    (running) => applyAllButtons(running),
+    () => Object.values(scrollFloorTasks).map((item) => `${item.key}:${item.running}:${item.stage}:${item.error}`),
+    () => applyAllButtons(),
     { immediate: true, flush: 'sync' },
   );
 
@@ -110,6 +113,8 @@ export function bindScrollFloorButtons(): () => void {
     observer = null;
     if (retry) clearInterval(retry);
     retry = null;
+    stopTaskSub?.();
+    stopTaskSub = null;
     stopWatch?.();
     stopWatch = null;
     for (const button of hostDocument.querySelectorAll(`.${BUTTON_CLASS}`)) button.remove();
