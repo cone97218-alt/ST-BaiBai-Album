@@ -1965,9 +1965,7 @@ export async function generateChapterRewrite(
     }
     return finalVariant;
   } catch (error) {
-    const isAborted =
-      (error instanceof DOMException && error.name === 'AbortError') ||
-      (error as { code?: string })?.code === 'aborted';
+    const isAborted = taskCtrl.signal.aborted;
     const message = isAborted ? '已取消重写' : error instanceof Error ? error.message : String(error);
     if (task) {
       task.error = isAborted ? '' : message;
@@ -2299,9 +2297,7 @@ export async function generateScrollChapter(
     }
     return finalChapter;
   } catch (error) {
-    const isAborted =
-      (error instanceof DOMException && error.name === 'AbortError') ||
-      (error as { code?: string })?.code === 'aborted';
+    const isAborted = taskCtrl.signal.aborted;
     const message = isAborted ? '已取消生成' : error instanceof Error ? error.message : String(error);
     if (task) {
       task.error = isAborted ? '' : message;

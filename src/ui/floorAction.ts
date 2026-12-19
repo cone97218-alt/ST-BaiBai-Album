@@ -1,6 +1,5 @@
-import { watch } from 'vue';
 import { getSTContext, hostDocument, hostWindow } from '@/core/env';
-import { getFloorTask, onFloorTasksChange, scrollFloorTasks, type ScrollFloorTask } from '@/state/scroll';
+import { getFloorTask, onFloorTasksChange, type ScrollFloorTask } from '@/state/scroll';
 import { promptFloor } from './uiState';
 
 /**
@@ -21,13 +20,24 @@ function isAiStory(floor: number): boolean {
 function applyButtonState(button: HTMLElement, task: ScrollFloorTask | null): void {
   const running = Boolean(task?.running);
   const failed = !running && Boolean(task?.error);
-  button.dataset.running = running ? '1' : '';
-  button.dataset.stage = running ? task!.stage : failed ? 'error' : '';
-  button.title = running
+  const nextRunning = running ? '1' : '';
+  const nextStage = running ? task!.stage : failed ? 'error' : '';
+  const nextTitle = running
     ? `画卷生成中：${task!.phase || '正在处理…'}（点开查看）`
     : failed
       ? `上次生成失败：${task!.error}（点开查看）`
       : '画卷：把这一楼画成一话';
+  // 未变化时直接跳过 DOM 写入，避免频繁重绘和样式重算。
+  if (
+    button.dataset.running === nextRunning &&
+    button.dataset.stage === nextStage &&
+    button.title === nextTitle
+  ) {
+    return;
+  }
+  button.dataset.running = nextRunning;
+  button.dataset.stage = nextStage;
+  button.title = nextTitle;
   button.classList.toggle('fa-stamp', !running);
   button.classList.toggle('fa-spinner', running);
   button.classList.toggle('fa-spin', running);
@@ -79,13 +89,21 @@ function sync(): void {
 export function bindScrollFloorButtons(): () => void {
   let observer: MutationObserver | null = null;
   let retry: ReturnType<typeof setInterval> | null = null;
-  let stopWatch: (() => void) | null = null;
   let stopTaskSub: (() => void) | null = null;
+  let syncRaf: number | null = null;
+
+  const scheduleSync = (): void => {
+    if (syncRaf !== null) return;
+    syncRaf = hostWindow.requestAnimationFrame(() => {
+      syncRaf = null;
+      sync();
+    });
+  };
 
   const attach = (): boolean => {
     const chat = hostDocument.getElementById('chat');
     if (!chat) return false;
-    observer = new hostWindow.MutationObserver(() => sync());
+    observer = new hostWindow.MutationObserver(() => scheduleSync());
     observer.observe(chat, { childList: true, subtree: true });
     sync();
     return true;
@@ -102,21 +120,19 @@ export function bindScrollFloorButtons(): () => void {
   }
 
   stopTaskSub = onFloorTasksChange(() => applyAllButtons());
-  stopWatch = watch(
-    () => Object.values(scrollFloorTasks).map((item) => `${item.key}:${item.running}:${item.stage}:${item.error}`),
-    () => applyAllButtons(),
-    { immediate: true, flush: 'sync' },
-  );
+  applyAllButtons();
 
   return () => {
     observer?.disconnect();
     observer = null;
+    if (syncRaf !== null) {
+      hostWindow.cancelAnimationFrame(syncRaf);
+      syncRaf = null;
+    }
     if (retry) clearInterval(retry);
     retry = null;
     stopTaskSub?.();
     stopTaskSub = null;
-    stopWatch?.();
-    stopWatch = null;
     for (const button of hostDocument.querySelectorAll(`.${BUTTON_CLASS}`)) button.remove();
   };
 }

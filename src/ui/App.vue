@@ -487,12 +487,17 @@ watch(
 );
 
 let themeObserver: MutationObserver | null = null;
+let themeRaf: number | null = null;
 
 onMounted(() => {
   hostDark.value = detectHostMode();
   const Observer = hostWindow.MutationObserver || MutationObserver;
   themeObserver = new Observer(() => {
-    hostDark.value = detectHostMode();
+    if (themeRaf !== null) return;
+    themeRaf = hostWindow.requestAnimationFrame(() => {
+      themeRaf = null;
+      hostDark.value = detectHostMode();
+    });
   });
   themeObserver.observe(hostDocument.documentElement, {
     attributes: true,
@@ -509,6 +514,10 @@ onBeforeUnmount(() => {
   stopHero();
   themeObserver?.disconnect();
   themeObserver = null;
+  if (themeRaf !== null) {
+    hostWindow.cancelAnimationFrame(themeRaf);
+    themeRaf = null;
+  }
   hostWindow.removeEventListener('keydown', onKey);
   hostWindow.removeEventListener('focus', onWindowFocus);
   hostDocument.removeEventListener('visibilitychange', onVisibilityChange);
