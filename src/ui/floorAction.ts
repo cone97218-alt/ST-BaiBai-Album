@@ -12,9 +12,8 @@ const BUTTON_CLASS = 'bba-scroll-action';
 
 function isAiStory(floor: number): boolean {
   const message = getSTContext()?.chat?.[floor];
-  if (!message || typeof message.mes !== 'string' || !message.mes.trim()) return false;
-  // 与柏宝绘同一个判据：隐藏的普通楼仍是剧情楼；带 extra.type 的 ST 系统楼不算。
-  return !message.is_user && !(message.is_system && typeof message.extra?.type === 'string');
+  // 与 voice 的 isAiMessage 完全对齐：隐藏楼（is_system）只要有正文且不是用户发言，也挂画卷按钮。
+  return !!message && message.is_user !== true && String(message.mes || '').trim().length > 0;
 }
 
 function applyButtonState(button: HTMLElement, task: ScrollFloorTask | null): void {
