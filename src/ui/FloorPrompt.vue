@@ -11,12 +11,13 @@ import {
   getFloorTask,
   loadScrolls,
   scroll,
+  scrollFloorTasks,
   setActiveWork,
   workSizeLabel,
 } from '@/state/scroll';
 import Icon from './Icon.vue';
 import SealIcon from './SealIcon.vue';
-import { openScroll, ui } from './uiState';
+import { openScroll, promptFloor, ui } from './uiState';
 
 const props = defineProps<{ floor: number }>();
 
@@ -67,6 +68,13 @@ const progress = computed(() => {
   const t = floorTask.value;
   if (!t || !t.pages) return 0;
   return Math.min(100, (t.page / t.pages) * 100);
+});
+
+const otherRunningTasks = computed(() => {
+  const chatKey = currentChatId().trim().replace(/\.jsonl$/i, '') || 'local';
+  return Object.values(scrollFloorTasks)
+    .filter((t) => t.running && t.floor !== props.floor && (!t.chatId || t.chatId === chatKey))
+    .sort((a, b) => b.updatedAt - a.updatedAt);
 });
 
 function close(): void {
@@ -198,6 +206,23 @@ async function start(): Promise<void> {
           <button v-else class="bba-floor-primary" type="button" @click="openExisting('view')">
             打开这一话
           </button>
+        </div>
+
+        <div v-if="otherRunningTasks.length" class="bba-floor-others">
+          <div class="bba-floor-others-head">其他正在画的楼层（{{ otherRunningTasks.length }}）</div>
+          <div v-for="task in otherRunningTasks" :key="task.key" class="bba-floor-other">
+            <button type="button" class="bba-floor-other-main" @click="promptFloor(task.floor)">
+              <b>#{{ task.floor }}</b>
+              <span>{{ task.phase || (task.stage === 'tagging' ? '写 tag 中…' : '生图中…') }}</span>
+            </button>
+            <button
+              type="button"
+              class="bba-floor-other-cancel"
+              @click="cancelFloorGeneration(task.floor, task.chatId)"
+            >
+              取消
+            </button>
+          </div>
         </div>
       </template>
     </section>
@@ -522,6 +547,64 @@ async function start(): Promise<void> {
 @keyframes bba-floor-slide {
   0% { transform: translateX(-100%); }
   100% { transform: translateX(260%); }
+}
+.bba-floor-others {
+  margin-top: 14px;
+  padding-top: 11px;
+  border-top: 1px solid rgba(var(--bba-ink-rgb), 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.bba-floor-others-head {
+  font-size: 10.5px;
+  color: var(--bba-dim);
+}
+.bba-floor-other {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(var(--bba-ink-rgb), 0.04);
+  border: 1px solid rgba(var(--bba-ink-rgb), 0.08);
+}
+.bba-floor-other-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--bba-text);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+.bba-floor-other-main b {
+  flex: none;
+  color: var(--bba-accent);
+}
+.bba-floor-other-main span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--bba-dim);
+}
+.bba-floor-other-cancel {
+  flex: none;
+  border: 0;
+  background: none;
+  color: var(--bba-dim);
+  font-size: 10px;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+.bba-floor-other-cancel:hover {
+  color: #ff9c94;
 }
 .bba-floor-actions {
   display: flex;
