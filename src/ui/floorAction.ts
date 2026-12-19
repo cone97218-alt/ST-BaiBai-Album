@@ -75,14 +75,28 @@ function sync(): void {
   const chat = getSTContext()?.chat;
   if (!Array.isArray(chat)) return;
   for (const mesEl of hostDocument.querySelectorAll<HTMLElement>('#chat .mes')) {
-    const extra = mesEl.querySelector('.extraMesButtons');
-    if (!extra) continue;
     const floor = Number(mesEl.getAttribute('mesid'));
     const wanted = Number.isInteger(floor) && isAiStory(floor);
-    const existing = extra.querySelector<HTMLElement>(`.${BUTTON_CLASS}`);
-    if (wanted && !existing) extra.appendChild(createButton(floor));
-    else if (wanted && existing) applyButtonState(existing, getFloorTask(floor));
-    else if (!wanted && existing && existing.dataset.running !== '1') existing.remove();
+    const existing = mesEl.querySelector<HTMLElement>(`.${BUTTON_CLASS}`);
+    if (!wanted) {
+      if (existing && existing.dataset.running !== '1') existing.remove();
+      continue;
+    }
+    const isHiddenFloor =
+      mesEl.getAttribute('is_system') === 'true' ||
+      mesEl.classList.contains('is_system') ||
+      chat[floor]?.is_system === true;
+    const extra = mesEl.querySelector('.extraMesButtons');
+    const visibleBar = mesEl.querySelector('.mes_buttons');
+    // 普通楼固定只挂 .extraMesButtons（与 voice / 柏宝绘一致）；隐藏楼优先挂 .mes_buttons（否则 .extraMesButtons 默认被酒馆隐藏）
+    const desiredHolder = isHiddenFloor ? visibleBar || extra : extra;
+    if (!desiredHolder) continue;
+    if (!existing) {
+      desiredHolder.appendChild(createButton(floor));
+    } else {
+      if (existing.parentElement !== desiredHolder) desiredHolder.appendChild(existing);
+      applyButtonState(existing, getFloorTask(floor));
+    }
   }
 }
 
