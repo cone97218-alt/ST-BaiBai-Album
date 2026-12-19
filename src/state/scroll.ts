@@ -1552,13 +1552,40 @@ export async function generateArtistVariant(
     return null;
   }
 
-  controller = new AbortController();
+  const primaryFloor = chapter.floors[0];
+  const chatId = currentChatId();
+  const taskKey = Number.isInteger(primaryFloor) ? floorTaskKey(primaryFloor, chatId) : '';
+  if (taskKey && scrollFloorTasks[taskKey]?.running) {
+    showToast(`#${primaryFloor} 正在画，点印章可查看进度`, 'warning');
+    return null;
+  }
+
+  const taskCtrl = new AbortController();
+  controller = taskCtrl;
+  if (taskKey) floorControllers.set(taskKey, taskCtrl);
+  const task: ScrollFloorTask | null = taskKey
+    ? (scrollFloorTasks[taskKey] = reactive({
+        key: taskKey,
+        chatId: normalizeChatKey(chatId),
+        floor: primaryFloor,
+        workId: work.id,
+        workTitle: work.title,
+        running: true,
+        stage: 'generating',
+        phase: '正在准备重画…',
+        page: 0,
+        pages: source.length,
+        error: '',
+        updatedAt: Date.now(),
+      }))
+    : null;
   scrollGen.running = true;
   scrollGen.phase = '正在准备重画…';
   scrollGen.page = 0;
   scrollGen.pages = source.length;
   scrollGen.error = '';
   scrollGen.workId = work.id;
+  notifyFloorTasks();
 
   const sourcePaths = source.map((item) => item.path);
   let createdVariant: ScrollVariant | null = null;
@@ -1572,8 +1599,17 @@ export async function generateArtistVariant(
     const outputs: RecipePage[] = [];
     const px = workPageSize(work.recipe);
     for (let index = 0; index < sourcePaths.length; index += 1) {
-      scrollGen.phase = `正在换画师重画 ${index + 1}/${sourcePaths.length} 页…`;
+      const phaseText = `正在换画师重画 ${index + 1}/${sourcePaths.length} 页…`;
+      if (task) {
+        task.stage = 'generating';
+        task.phase = phaseText;
+        task.page = index + 1;
+        task.pages = sourcePaths.length;
+        task.updatedAt = Date.now();
+      }
+      scrollGen.phase = phaseText;
       scrollGen.page = index + 1;
+      notifyFloorTasks();
       const result = await regeneratePage(
         {
           path: sourcePaths[index],
@@ -1582,7 +1618,7 @@ export async function generateArtistVariant(
           width: px?.width,
           height: px?.height,
         },
-        { signal: controller.signal },
+        { signal: taskCtrl.signal },
       );
       outputs.push(result);
       if (!result.path) continue;
@@ -1652,11 +1688,20 @@ export async function generateArtistVariant(
     showToast(message, 'error');
     return null;
   } finally {
-    scrollGen.running = false;
-    scrollGen.phase = '';
-    scrollGen.page = 0;
-    scrollGen.pages = 0;
-    controller = null;
+    if (taskKey) floorControllers.delete(taskKey);
+    if (controller === taskCtrl) controller = null;
+    if (task) {
+      task.running = false;
+      task.updatedAt = Date.now();
+    }
+    const stillRunning = anyFloorRunning();
+    scrollGen.running = stillRunning;
+    if (!stillRunning) {
+      scrollGen.phase = '';
+      scrollGen.page = 0;
+      scrollGen.pages = 0;
+    }
+    notifyFloorTasks();
   }
 }
 
@@ -1753,13 +1798,40 @@ export async function generateChapterRewrite(
     return null;
   }
 
-  controller = new AbortController();
+  const primaryFloor = chapter.floors[0];
+  const chatId = currentChatId();
+  const taskKey = Number.isInteger(primaryFloor) ? floorTaskKey(primaryFloor, chatId) : '';
+  if (taskKey && scrollFloorTasks[taskKey]?.running) {
+    showToast(`#${primaryFloor} 正在画，点印章可查看进度`, 'warning');
+    return null;
+  }
+
+  const taskCtrl = new AbortController();
+  controller = taskCtrl;
+  if (taskKey) floorControllers.set(taskKey, taskCtrl);
+  const task: ScrollFloorTask | null = taskKey
+    ? (scrollFloorTasks[taskKey] = reactive({
+        key: taskKey,
+        chatId: normalizeChatKey(chatId),
+        floor: primaryFloor,
+        workId: work.id,
+        workTitle: work.title,
+        running: true,
+        stage: 'preparing',
+        phase: '正在准备重写…',
+        page: 0,
+        pages: 0,
+        error: '',
+        updatedAt: Date.now(),
+      }))
+    : null;
   scrollGen.running = true;
   scrollGen.phase = '正在准备重写…';
   scrollGen.page = 0;
   scrollGen.pages = 0;
   scrollGen.error = '';
   scrollGen.workId = work.id;
+  notifyFloorTasks();
 
   let createdVariant: ScrollVariant | null = null;
   const findLive = () => {
@@ -1786,11 +1858,21 @@ export async function generateChapterRewrite(
         save: true,
       },
       {
-        signal: controller.signal,
+        signal: taskCtrl.signal,
         onProgress: (progress) => {
-          scrollGen.phase = progressText(progress);
+          const text = progressText(progress);
+          const stage = progressStage(progress);
+          if (task) {
+            task.stage = stage;
+            task.phase = text;
+            task.page = progress.page ?? task.page;
+            task.pages = progress.pages ?? task.pages;
+            task.updatedAt = Date.now();
+          }
+          scrollGen.phase = text;
           scrollGen.page = progress.page ?? 0;
           scrollGen.pages = progress.pages ?? 0;
+          notifyFloorTasks();
         },
         onPlan: async (plan) => {
           if (createdVariant) return;
@@ -1803,7 +1885,13 @@ export async function generateChapterRewrite(
           createdVariant.plan = plan;
           createdVariant.planWidth = px?.width;
           createdVariant.planHeight = px?.height;
+          if (task) {
+            task.stage = 'generating';
+            task.pages = plan.pages.length;
+            task.updatedAt = Date.now();
+          }
           scrollGen.pages = plan.pages.length;
+          notifyFloorTasks();
           await persist();
           const shortNote =
             plan.pages.length < work.recipe.minPages
@@ -1814,8 +1902,15 @@ export async function generateChapterRewrite(
         onPage: async (page, index, total) => {
           if (!createdVariant) return;
           await appendVariantPage(work.id, chapter.id, createdVariant.id, page);
+          if (task) {
+            task.stage = 'generating';
+            task.page = Math.max(task.page, index + 1);
+            task.pages = total;
+            task.updatedAt = Date.now();
+          }
           scrollGen.page = Math.max(scrollGen.page, index + 1);
           scrollGen.pages = total;
+          notifyFloorTasks();
         },
       },
     );
@@ -1870,8 +1965,15 @@ export async function generateChapterRewrite(
     }
     return finalVariant;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    scrollGen.error = message;
+    const isAborted =
+      (error instanceof DOMException && error.name === 'AbortError') ||
+      (error as { code?: string })?.code === 'aborted';
+    const message = isAborted ? '已取消重写' : error instanceof Error ? error.message : String(error);
+    if (task) {
+      task.error = isAborted ? '' : message;
+      task.updatedAt = Date.now();
+    }
+    scrollGen.error = isAborted ? '' : message;
     if (createdVariant) {
       const { liveWork, liveChapter } = findLive();
       const liveVariant = liveChapter?.variants?.find((item) => item.id === createdVariant!.id) ?? createdVariant;
@@ -1879,6 +1981,17 @@ export async function generateChapterRewrite(
       if (liveWork) liveWork.updatedAt = Date.now();
       await persist();
       const planned = liveVariant.plan?.pages.length ?? 0;
+      if (!isAborted && Number.isInteger(primaryFloor)) {
+        scrollAlerts.push({
+          id: uid('alert'),
+          chatId: normalizeChatKey(chatId),
+          floor: primaryFloor,
+          workId: work.id,
+          workTitle: work.title,
+          message: `重写画到 ${liveVariant.pages.length}/${planned} 页时停了：${message}`,
+          at: Date.now(),
+        });
+      }
       showToast(
         `重写画到 ${liveVariant.pages.length}/${planned} 页时停了：${message}。已画的页保留在「${liveVariant.label}」，可切换查看或点「继续画」。`,
         'warning',
@@ -1886,14 +1999,34 @@ export async function generateChapterRewrite(
       );
       return liveVariant;
     }
-    showToast(message, 'error');
+    if (!isAborted && Number.isInteger(primaryFloor)) {
+      scrollAlerts.push({
+        id: uid('alert'),
+        chatId: normalizeChatKey(chatId),
+        floor: primaryFloor,
+        workId: work.id,
+        workTitle: work.title,
+        message,
+        at: Date.now(),
+      });
+    }
+    showToast(message, isAborted ? 'info' : 'error');
     return null;
   } finally {
-    scrollGen.running = false;
-    scrollGen.phase = '';
-    scrollGen.page = 0;
-    scrollGen.pages = 0;
-    controller = null;
+    if (taskKey) floorControllers.delete(taskKey);
+    if (controller === taskCtrl) controller = null;
+    if (task) {
+      task.running = false;
+      task.updatedAt = Date.now();
+    }
+    const stillRunning = anyFloorRunning();
+    scrollGen.running = stillRunning;
+    if (!stillRunning) {
+      scrollGen.phase = '';
+      scrollGen.page = 0;
+      scrollGen.pages = 0;
+    }
+    notifyFloorTasks();
   }
 }
 
