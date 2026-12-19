@@ -114,7 +114,7 @@ async function start(): Promise<void> {
       <header class="bba-floor-head">
         <span class="bba-floor-seal"><SealIcon :size="20" /></span>
         <div>
-          <h2>画这一话</h2>
+          <h2>{{ floorRunning ? '正在画这一话' : '画这一话' }}</h2>
           <p>来源：#{{ floor }}</p>
         </div>
         <button class="bba-floor-x" type="button" aria-label="关闭" @click="close">
@@ -147,7 +147,7 @@ async function start(): Promise<void> {
 
         <p v-if="work.note" class="bba-floor-note">{{ work.note }}</p>
 
-        <div v-if="drawnChapters.length" class="bba-floor-dupe">
+        <div v-if="drawnChapters.length && !floorRunning" class="bba-floor-dupe">
           <div class="bba-floor-dupe-text">
             <span><Icon name="alert" :size="16" /></span>
             <div>
@@ -193,15 +193,17 @@ async function start(): Promise<void> {
         </p>
 
         <div class="bba-floor-actions">
-          <button class="bba-floor-quiet" type="button" @click="openScrollPanel">换作品 / 设置</button>
+          <button v-if="!floorRunning" class="bba-floor-quiet" type="button" @click="openScrollPanel">换作品 / 设置</button>
+          <button v-if="floorRunning" class="bba-floor-primary" type="button" @click="close">
+            后台继续画
+          </button>
           <button
-            v-if="!drawnChapters.length"
+            v-else-if="!drawnChapters.length"
             class="bba-floor-primary"
             type="button"
-            :disabled="floorRunning"
             @click="start"
           >
-            {{ floorRunning ? (isTaggingStage ? '写 tag 中…' : '生图中…') : '开始画这一话' }}
+            开始画这一话
           </button>
           <button v-else class="bba-floor-primary" type="button" @click="openExisting('view')">
             打开这一话
