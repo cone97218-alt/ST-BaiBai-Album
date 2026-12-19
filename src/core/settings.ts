@@ -13,6 +13,8 @@ export type ScrollSkin = 'grid' | 'list';
  * 两者读的是同一份 chapter.pages，只换排布，不换数据。
  */
 export type ReaderMode = 'flip' | 'strip';
+/** 画卷话列表排序：asc = 按楼层正序；desc = 倒序；latest = 最新产出/更新在最前 */
+export type ScrollChapterOrder = 'asc' | 'desc' | 'latest';
 
 export interface AlbumSettings {
   /** 魔法棒菜单入口 */
@@ -33,8 +35,8 @@ export interface AlbumSettings {
   scrollRtl: boolean;
   /** 画卷版式：两种结构不同的 UI，不是日夜配色。 */
   scrollSkin: ScrollSkin;
-  /** 画卷话列表排序：asc = 按楼层正序；desc = 倒序（最新在最前） */
-  scrollChapterOrder: 'asc' | 'desc';
+  /** 画卷话列表排序：asc = 正序；desc = 倒序；latest = 最新在最前 */
+  scrollChapterOrder: ScrollChapterOrder;
   /** 画卷阅读方式：单页翻页 / 条漫上下滑动。 */
   readerMode: ReaderMode;
   /** 条漫页间留白（px，0 = 完全接缝）。只对条漫生效。 */
@@ -249,7 +251,11 @@ export async function loadSettings(): Promise<void> {
     if (settings.scrollSkin !== 'grid' && settings.scrollSkin !== 'list') {
       settings.scrollSkin = 'grid';
     }
-    if (settings.scrollChapterOrder !== 'asc' && settings.scrollChapterOrder !== 'desc') {
+    if (
+      settings.scrollChapterOrder !== 'asc' &&
+      settings.scrollChapterOrder !== 'desc' &&
+      settings.scrollChapterOrder !== 'latest'
+    ) {
       settings.scrollChapterOrder = 'asc';
     }
     // 阅读方式只有两档，旧存档没有这个键就按翻页（原行为）走。

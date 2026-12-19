@@ -198,11 +198,35 @@ function onReaderProgress(pageIndex: number): void {
 /** 「读最新」：跳到全作品最近一次产出的那一话·那一页（重画出来的话顺带切到新版本）。 */
 const sortedChapters = computed(() => {
   const list = selectedWork.value?.chapters ?? [];
-  return settings.scrollChapterOrder === 'desc' ? [...list].reverse() : list;
+  if (settings.scrollChapterOrder === 'desc') return [...list].reverse();
+  if (settings.scrollChapterOrder === 'latest') {
+    return [...list].sort(
+      (a, b) => Math.max(b.lastActivityAt ?? 0, b.createdAt ?? 0) - Math.max(a.lastActivityAt ?? 0, a.createdAt ?? 0),
+    );
+  }
+  return list;
+});
+
+const chapterOrderLabel = computed(() => {
+  if (settings.scrollChapterOrder === 'desc') return '倒序';
+  if (settings.scrollChapterOrder === 'latest') return '最新';
+  return '正序';
+});
+
+const chapterOrderIcon = computed(() => {
+  if (settings.scrollChapterOrder === 'desc') return 'sortDesc';
+  if (settings.scrollChapterOrder === 'latest') return 'clock';
+  return 'sortAsc';
 });
 
 function toggleChapterOrder(): void {
-  settings.scrollChapterOrder = settings.scrollChapterOrder === 'desc' ? 'asc' : 'desc';
+  const next =
+    settings.scrollChapterOrder === 'asc'
+      ? 'desc'
+      : settings.scrollChapterOrder === 'desc'
+        ? 'latest'
+        : 'asc';
+  settings.scrollChapterOrder = next;
 }
 
 const latestActivity = computed(() => (selectedWork.value ? latestChapterActivity(selectedWork.value) : null));
@@ -586,10 +610,12 @@ onMounted(() => {
               v-if="selectedWork.chapters.length > 1"
               type="button"
               class="bba-chapters-sort"
-              :aria-label="settings.scrollChapterOrder === 'desc' ? '切换为正序' : '切换为倒序'"
+              :aria-label="`当前：${chapterOrderLabel}，点击切换排序`"
+              :title="`当前：${chapterOrderLabel}（点击切换：正序 / 倒序 / 最新）`"
               @click="toggleChapterOrder"
             >
-              <Icon :name="settings.scrollChapterOrder === 'desc' ? 'sortDesc' : 'sortAsc'" :size="14" />
+              <Icon :name="chapterOrderIcon" :size="13" />
+              <span>{{ chapterOrderLabel }}</span>
             </button>
           </header>
           <article v-for="chapter in sortedChapters" :key="chapter.id" class="bba-chapter">
@@ -926,12 +952,15 @@ onMounted(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
   border: 1px solid var(--bba-panel-border);
-  border-radius: 50%;
+  border-radius: 999px;
   background: rgba(var(--bba-ink-rgb), 0.04);
   color: var(--bba-dim);
+  font-size: 11px;
+  line-height: 1;
   cursor: pointer;
   flex: none;
   align-self: center;
