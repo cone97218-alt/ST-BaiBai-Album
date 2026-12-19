@@ -109,6 +109,8 @@ export function syncNowChat(id: string): void {
 
 /** 楼层按钮只弹确认框，不打开画卷全屏；全屏必须由用户自己进。 */
 export function promptFloor(floor: number): void {
+  ui.jumping = false;
+  syncNowChat(currentChatId());
   ui.floorPrompt = floor;
 }
 
